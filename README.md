@@ -43,7 +43,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 The controller gets:
 
-- **ClusterRole**: get/list/watch/update/patch on Sartor CRs and their status/finalizers. Read-only on deployments/statefulsets/daemonsets, HPAs and resource quotas. `tokenreviews`/`subjectaccessreviews` create when `controller.metrics.secure=true`.
+- **ClusterRole**: get/list/watch/update/patch on Sartor CRs and their status/finalizers. Read-only on deployments/statefulsets/daemonsets, resource quotas and limit ranges, and get/list on autoscalers (HPAs, VPAs `autoscaling.k8s.io` and KEDA `scaledobjects.keda.sh`) to detect what already scales a workload. VPA and KEDA rules are harmless when those CRDs are not installed. `tokenreviews`/`subjectaccessreviews` create when `controller.metrics.secure=true`.
 - **Role in the release namespace**: `get` on Secrets, leader-election leases, and events.
 
 There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets anywhere. Credentials referenced by an Atelier (`prometheus.secretRef`, `gitProvider.secretRef`, `argocd.secretRef`) must therefore live in the release namespace.
