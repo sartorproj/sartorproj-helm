@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.19.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: tailorings.autoscaling.sartorproj.io
 spec:
   group: autoscaling.sartorproj.io
@@ -93,12 +93,98 @@ spec:
                   Paused stops Sartor from creating new Cuts for this Tailoring.
                   Recommendations are still calculated and shown in status.
                 type: boolean
+              recommendationPolicy:
+                description: |-
+                  RecommendationPolicy overrides the Atelier's recommendationPolicy for
+                  this workload, field by field.
+                properties:
+                  limits:
+                    description: Limits is the limit policy.
+                    properties:
+                      cpu:
+                        description: 'CPU is the cpu limit policy: no-limit (default)
+                          or limit-ratio.'
+                        enum:
+                        - no-limit
+                        - limit-ratio
+                        type: string
+                      cpuLimitRatio:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: |-
+                          CPULimitRatio is the cpu limit as a multiple of the cpu request under
+                          limit-ratio, for example "2" or "1.5". Defaults to 2; values below 1
+                          are treated as 1.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                      memory:
+                        description: |-
+                          Memory is the memory limit policy: limit-equals-request (default) or
+                          request-plus-headroom.
+                        enum:
+                        - limit-equals-request
+                        - request-plus-headroom
+                        type: string
+                      memoryHeadroomPercent:
+                        description: |-
+                          MemoryHeadroomPercent is added to the memory request to get the memory
+                          limit under request-plus-headroom. Defaults to 25.
+                        format: int32
+                        maximum: 1000
+                        minimum: 0
+                        type: integer
+                    type: object
+                  memoryRequestPercentile:
+                    description: |-
+                      MemoryRequestPercentile is the percentile of the busiest pod's memory
+                      working set the memory request is sized from and never drops below
+                      (memory is not compressible, so the average over pods is not used).
+                      Defaults to 95.
+                    format: int32
+                    maximum: 100
+                    minimum: 50
+                    type: integer
+                  runtimeMemoryCap:
+                    description: RuntimeMemoryCap controls the runtime memory cap
+                      guard.
+                    properties:
+                      enabled:
+                        description: Enabled turns the detection on. Defaults to true.
+                        type: boolean
+                      minOverhead:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        description: |-
+                          MinOverhead is the smallest overhead added to a detected cap. Defaults
+                          to 64Mi for Node.js, 128Mi for the JVM and 32Mi for Go.
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                      overheadPercent:
+                        description: |-
+                          OverheadPercent is the share of the detected cap added for memory the
+                          runtime uses outside it (stacks, code, native buffers). Defaults to 25
+                          for Node.js and JVM heaps and to 10 for GOMEMLIMIT, which already
+                          covers the whole Go runtime.
+                        format: int32
+                        maximum: 1000
+                        minimum: 0
+                        type: integer
+                    type: object
+                type: object
               target:
                 description: Target identifies the workload to optimize.
                 properties:
                   apiVersion:
                     default: apps/v1
                     description: APIVersion is the API version of the target resource.
+                    type: string
+                  cluster:
+                    description: |-
+                      Cluster is the value of the Atelier's prometheus.clusterLabel that
+                      selects the target workload's cluster in the metrics backend.
+                      Required when clusterLabel is set.
                     type: string
                   kind:
                     description: Kind is the kind of the target resource (Deployment,
@@ -110,6 +196,13 @@ spec:
                     type: string
                   name:
                     description: Name is the name of the target resource.
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace is the namespace of the target workload. Defaults to the
+                      Tailoring's namespace.
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
                 required:
                 - kind
@@ -168,6 +261,90 @@ spec:
                 description: ArgoCDSyncTriggered indicates if ArgoCD sync was triggered
                   after merge.
                 type: boolean
+              autoscalers:
+                description: |-
+                  Autoscalers lists the autoscalers detected for the target workload at
+                  the last analysis.
+                items:
+                  description: DetectedAutoscaler is an autoscaler that targets the
+                    Tailoring's workload.
+                  properties:
+                    kind:
+                      description: Kind is the autoscaler kind.
+                      enum:
+                      - HorizontalPodAutoscaler
+                      - VerticalPodAutoscaler
+                      - ScaledObject
+                      type: string
+                    managedBy:
+                      description: ManagedBy names the ScaledObject that owns this
+                        HPA, if known.
+                      type: string
+                    maxReplicas:
+                      description: |-
+                        MaxReplicas is the HPA maxReplicas (ScaledObject maxReplicaCount).
+                        Unset when the source does not expose it.
+                      format: int32
+                      type: integer
+                    minReplicas:
+                      description: |-
+                        MinReplicas is the HPA minReplicas (ScaledObject minReplicaCount).
+                        Unset when the source does not expose it.
+                      format: int32
+                      type: integer
+                    name:
+                      description: Name is the autoscaler name. Empty when the source
+                        does not expose it.
+                      type: string
+                    otherMetrics:
+                      description: |-
+                        OtherMetrics lists what the HPA or ScaledObject also scales on besides
+                        cpu/memory Utilization targets, e.g. "External", "cpu AverageValue" or
+                        a KEDA trigger type.
+                      items:
+                        type: string
+                      type: array
+                    updateMode:
+                      description: UpdateMode is the VPA update mode (Off, Initial,
+                        Recreate, Auto, ...).
+                      type: string
+                    utilizationResources:
+                      description: |-
+                        UtilizationResources lists the resources (cpu, memory) the HPA scales
+                        on with a Utilization target, i.e. relative to the requests.
+                      items:
+                        type: string
+                      type: array
+                    utilizationTargets:
+                      description: UtilizationTargets are the cpu/memory Utilization
+                        targets with a value.
+                      items:
+                        description: |-
+                          UtilizationTarget is a cpu or memory Utilization target of an HPA or of a
+                          KEDA cpu/memory trigger.
+                        properties:
+                          averageUtilization:
+                            description: AverageUtilization is the target in percent
+                              of the requests.
+                            format: int32
+                            type: integer
+                          container:
+                            description: |-
+                              Container is set for a ContainerResource metric (or a KEDA trigger
+                              with containerName); empty means the sum over the pod's containers.
+                            type: string
+                          resource:
+                            description: Resource is cpu or memory.
+                            type: string
+                        required:
+                        - averageUtilization
+                        - resource
+                        type: object
+                      type: array
+                  required:
+                  - kind
+                  type: object
+                type: array
               branchName:
                 description: BranchName is the name of the branch created for this
                   recommendation.
@@ -236,6 +413,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              consecutiveFailures:
+                description: |-
+                  ConsecutiveFailures counts the failed analyses since the last
+                  successful one; retries back off exponentially.
+                format: int32
+                type: integer
               ignored:
                 description: |-
                   Ignored indicates the PR was closed with a sartor-ignore label.
@@ -375,6 +558,962 @@ spec:
                       - recommended
                       type: object
                     type: array
+                  explanation:
+                    description: |-
+                      Explanation records the calculation steps of every recommended value
+                      and advice on the workload's autoscalers.
+                    properties:
+                      autoscalingFit:
+                        description: AutoscalingFit is advice on the autoscalers of
+                          the workload.
+                        properties:
+                          cpu:
+                            description: ResourceFit is the autoscaling advice for
+                              one resource.
+                            properties:
+                              change:
+                                description: Change is true when the suggested controller
+                                  differs from the current one.
+                                type: boolean
+                              currentController:
+                                description: |-
+                                  ControllerRef describes the autoscaler that controls, or is suggested to
+                                  control, one resource of a workload.
+                                properties:
+                                  containers:
+                                    description: |-
+                                      Containers lists the containers a VPA controls this resource of,
+                                      when it does not control it for all of them.
+                                    items:
+                                      type: string
+                                    type: array
+                                  controlledResources:
+                                    description: ControlledResources are the resources
+                                      a VPA controls.
+                                    items:
+                                      type: string
+                                    type: array
+                                  kind:
+                                    description: Kind is hpa, vpa, keda or none.
+                                    enum:
+                                    - hpa
+                                    - vpa
+                                    - keda
+                                    - none
+                                    type: string
+                                  metric:
+                                    description: |-
+                                      Metric is what a horizontal autoscaler scales on for this resource,
+                                      for example "cpu Utilization" or "cpu AverageValue".
+                                    type: string
+                                  name:
+                                    description: Name is the autoscaler name; empty
+                                      for a suggestion or none.
+                                    type: string
+                                  targetUtilization:
+                                    description: |-
+                                      TargetUtilization is the Utilization target in percent of the
+                                      requests, when the metric has one.
+                                    format: int32
+                                    type: integer
+                                  updateMode:
+                                    description: UpdateMode is the VPA update mode
+                                      (Off, Initial, Recreate, Auto, ...).
+                                    type: string
+                                required:
+                                - kind
+                                type: object
+                              evidence:
+                                description: FitEvidence is the usage pattern an autoscaling
+                                  suggestion is based on.
+                                properties:
+                                  container:
+                                    description: Container is the container with that
+                                      ratio.
+                                    type: string
+                                  peakToBaseline:
+                                    description: |-
+                                      PeakToBaseline is the highest ratio of the P99 to the P50 usage of
+                                      the busiest pod over the containers, as a decimal string such as
+                                      "1.40". For memory it is the memory variability. Unset when unknown.
+                                    type: string
+                                  spikeThreshold:
+                                    description: SpikeThreshold is the ratio from
+                                      which usage counts as spiky.
+                                    type: string
+                                  steady:
+                                    description: |-
+                                      Steady is true when no container's usage is spiky, false when one is,
+                                      and unset when it is not known.
+                                    type: boolean
+                                type: object
+                              reason:
+                                description: Reason explains the suggestion in one
+                                  sentence.
+                                type: string
+                              suggestedController:
+                                description: |-
+                                  ControllerRef describes the autoscaler that controls, or is suggested to
+                                  control, one resource of a workload.
+                                properties:
+                                  containers:
+                                    description: |-
+                                      Containers lists the containers a VPA controls this resource of,
+                                      when it does not control it for all of them.
+                                    items:
+                                      type: string
+                                    type: array
+                                  controlledResources:
+                                    description: ControlledResources are the resources
+                                      a VPA controls.
+                                    items:
+                                      type: string
+                                    type: array
+                                  kind:
+                                    description: Kind is hpa, vpa, keda or none.
+                                    enum:
+                                    - hpa
+                                    - vpa
+                                    - keda
+                                    - none
+                                    type: string
+                                  metric:
+                                    description: |-
+                                      Metric is what a horizontal autoscaler scales on for this resource,
+                                      for example "cpu Utilization" or "cpu AverageValue".
+                                    type: string
+                                  name:
+                                    description: Name is the autoscaler name; empty
+                                      for a suggestion or none.
+                                    type: string
+                                  targetUtilization:
+                                    description: |-
+                                      TargetUtilization is the Utilization target in percent of the
+                                      requests, when the metric has one.
+                                    format: int32
+                                    type: integer
+                                  updateMode:
+                                    description: UpdateMode is the VPA update mode
+                                      (Off, Initial, Recreate, Auto, ...).
+                                    type: string
+                                required:
+                                - kind
+                                type: object
+                            required:
+                            - change
+                            - currentController
+                            - reason
+                            - suggestedController
+                            type: object
+                          memory:
+                            description: ResourceFit is the autoscaling advice for
+                              one resource.
+                            properties:
+                              change:
+                                description: Change is true when the suggested controller
+                                  differs from the current one.
+                                type: boolean
+                              currentController:
+                                description: |-
+                                  ControllerRef describes the autoscaler that controls, or is suggested to
+                                  control, one resource of a workload.
+                                properties:
+                                  containers:
+                                    description: |-
+                                      Containers lists the containers a VPA controls this resource of,
+                                      when it does not control it for all of them.
+                                    items:
+                                      type: string
+                                    type: array
+                                  controlledResources:
+                                    description: ControlledResources are the resources
+                                      a VPA controls.
+                                    items:
+                                      type: string
+                                    type: array
+                                  kind:
+                                    description: Kind is hpa, vpa, keda or none.
+                                    enum:
+                                    - hpa
+                                    - vpa
+                                    - keda
+                                    - none
+                                    type: string
+                                  metric:
+                                    description: |-
+                                      Metric is what a horizontal autoscaler scales on for this resource,
+                                      for example "cpu Utilization" or "cpu AverageValue".
+                                    type: string
+                                  name:
+                                    description: Name is the autoscaler name; empty
+                                      for a suggestion or none.
+                                    type: string
+                                  targetUtilization:
+                                    description: |-
+                                      TargetUtilization is the Utilization target in percent of the
+                                      requests, when the metric has one.
+                                    format: int32
+                                    type: integer
+                                  updateMode:
+                                    description: UpdateMode is the VPA update mode
+                                      (Off, Initial, Recreate, Auto, ...).
+                                    type: string
+                                required:
+                                - kind
+                                type: object
+                              evidence:
+                                description: FitEvidence is the usage pattern an autoscaling
+                                  suggestion is based on.
+                                properties:
+                                  container:
+                                    description: Container is the container with that
+                                      ratio.
+                                    type: string
+                                  peakToBaseline:
+                                    description: |-
+                                      PeakToBaseline is the highest ratio of the P99 to the P50 usage of
+                                      the busiest pod over the containers, as a decimal string such as
+                                      "1.40". For memory it is the memory variability. Unset when unknown.
+                                    type: string
+                                  spikeThreshold:
+                                    description: SpikeThreshold is the ratio from
+                                      which usage counts as spiky.
+                                    type: string
+                                  steady:
+                                    description: |-
+                                      Steady is true when no container's usage is spiky, false when one is,
+                                      and unset when it is not known.
+                                    type: boolean
+                                type: object
+                              reason:
+                                description: Reason explains the suggestion in one
+                                  sentence.
+                                type: string
+                              suggestedController:
+                                description: |-
+                                  ControllerRef describes the autoscaler that controls, or is suggested to
+                                  control, one resource of a workload.
+                                properties:
+                                  containers:
+                                    description: |-
+                                      Containers lists the containers a VPA controls this resource of,
+                                      when it does not control it for all of them.
+                                    items:
+                                      type: string
+                                    type: array
+                                  controlledResources:
+                                    description: ControlledResources are the resources
+                                      a VPA controls.
+                                    items:
+                                      type: string
+                                    type: array
+                                  kind:
+                                    description: Kind is hpa, vpa, keda or none.
+                                    enum:
+                                    - hpa
+                                    - vpa
+                                    - keda
+                                    - none
+                                    type: string
+                                  metric:
+                                    description: |-
+                                      Metric is what a horizontal autoscaler scales on for this resource,
+                                      for example "cpu Utilization" or "cpu AverageValue".
+                                    type: string
+                                  name:
+                                    description: Name is the autoscaler name; empty
+                                      for a suggestion or none.
+                                    type: string
+                                  targetUtilization:
+                                    description: |-
+                                      TargetUtilization is the Utilization target in percent of the
+                                      requests, when the metric has one.
+                                    format: int32
+                                    type: integer
+                                  updateMode:
+                                    description: UpdateMode is the VPA update mode
+                                      (Off, Initial, Recreate, Auto, ...).
+                                    type: string
+                                required:
+                                - kind
+                                type: object
+                            required:
+                            - change
+                            - currentController
+                            - reason
+                            - suggestedController
+                            type: object
+                          rule:
+                            description: |-
+                              Rule names the rule that produced the suggestion; noChange when no
+                              rule suggests a change.
+                            type: string
+                        required:
+                        - cpu
+                        - memory
+                        - rule
+                        type: object
+                      containers:
+                        description: Containers explains every analysed container,
+                          sorted by name.
+                        items:
+                          description: |-
+                            ContainerExplanation is how the recommendation of one container was
+                            calculated.
+                          properties:
+                            cpu:
+                              description: |-
+                                ResourceExplanation is how the request and limit of one resource were
+                                calculated.
+                              properties:
+                                limit:
+                                  description: ValueDerivation is how one recommended
+                                    value was calculated.
+                                  properties:
+                                    reason:
+                                      description: Reason explains why no value is
+                                        recommended.
+                                      type: string
+                                    steps:
+                                      description: |-
+                                        Steps are the calculation steps in the order they ran; the output of
+                                        the last step is Value.
+                                      items:
+                                        description: CalculationStep is one step of
+                                          the calculation of a recommended value.
+                                        properties:
+                                          basis:
+                                            description: Basis says what the output
+                                              is based on.
+                                            enum:
+                                            - total
+                                            - averagePerPod
+                                            - busiestPod
+                                            - rule
+                                            type: string
+                                          inputs:
+                                            description: Inputs are the values the
+                                              step used.
+                                            items:
+                                              description: StepValue is a number used
+                                                or produced by a calculation step.
+                                              properties:
+                                                name:
+                                                  description: Name identifies an
+                                                    input, for example usage or typicalReplicas.
+                                                  type: string
+                                                unit:
+                                                  description: Unit is millicores,
+                                                    bytes, percent or replicas.
+                                                  type: string
+                                                value:
+                                                  description: Value is a decimal
+                                                    number in Unit, for example "39"
+                                                    or "433.333".
+                                                  type: string
+                                              required:
+                                              - unit
+                                              - value
+                                              type: object
+                                            type: array
+                                          key:
+                                            description: |-
+                                              Key identifies the kind of step, for example p95, requestsBuffer,
+                                              divideByReplicas or minCPU.
+                                            type: string
+                                          label:
+                                            description: Label describes the step
+                                              in plain English.
+                                            type: string
+                                          output:
+                                            description: Output is the value the step
+                                              produced.
+                                            properties:
+                                              name:
+                                                description: Name identifies an input,
+                                                  for example usage or typicalReplicas.
+                                                type: string
+                                              unit:
+                                                description: Unit is millicores, bytes,
+                                                  percent or replicas.
+                                                type: string
+                                              value:
+                                                description: Value is a decimal number
+                                                  in Unit, for example "39" or "433.333".
+                                                type: string
+                                            required:
+                                            - unit
+                                            - value
+                                            type: object
+                                        required:
+                                        - basis
+                                        - key
+                                        - label
+                                        - output
+                                        type: object
+                                      type: array
+                                    value:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      description: Value is the recommended value.
+                                        Unset when none is recommended.
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                  type: object
+                                reason:
+                                  description: |-
+                                    Reason explains how the workload's autoscalers affected the request
+                                    (status.scaling); empty without autoscalers.
+                                  type: string
+                                request:
+                                  description: ValueDerivation is how one recommended
+                                    value was calculated.
+                                  properties:
+                                    reason:
+                                      description: Reason explains why no value is
+                                        recommended.
+                                      type: string
+                                    steps:
+                                      description: |-
+                                        Steps are the calculation steps in the order they ran; the output of
+                                        the last step is Value.
+                                      items:
+                                        description: CalculationStep is one step of
+                                          the calculation of a recommended value.
+                                        properties:
+                                          basis:
+                                            description: Basis says what the output
+                                              is based on.
+                                            enum:
+                                            - total
+                                            - averagePerPod
+                                            - busiestPod
+                                            - rule
+                                            type: string
+                                          inputs:
+                                            description: Inputs are the values the
+                                              step used.
+                                            items:
+                                              description: StepValue is a number used
+                                                or produced by a calculation step.
+                                              properties:
+                                                name:
+                                                  description: Name identifies an
+                                                    input, for example usage or typicalReplicas.
+                                                  type: string
+                                                unit:
+                                                  description: Unit is millicores,
+                                                    bytes, percent or replicas.
+                                                  type: string
+                                                value:
+                                                  description: Value is a decimal
+                                                    number in Unit, for example "39"
+                                                    or "433.333".
+                                                  type: string
+                                              required:
+                                              - unit
+                                              - value
+                                              type: object
+                                            type: array
+                                          key:
+                                            description: |-
+                                              Key identifies the kind of step, for example p95, requestsBuffer,
+                                              divideByReplicas or minCPU.
+                                            type: string
+                                          label:
+                                            description: Label describes the step
+                                              in plain English.
+                                            type: string
+                                          output:
+                                            description: Output is the value the step
+                                              produced.
+                                            properties:
+                                              name:
+                                                description: Name identifies an input,
+                                                  for example usage or typicalReplicas.
+                                                type: string
+                                              unit:
+                                                description: Unit is millicores, bytes,
+                                                  percent or replicas.
+                                                type: string
+                                              value:
+                                                description: Value is a decimal number
+                                                  in Unit, for example "39" or "433.333".
+                                                type: string
+                                            required:
+                                            - unit
+                                            - value
+                                            type: object
+                                        required:
+                                        - basis
+                                        - key
+                                        - label
+                                        - output
+                                        type: object
+                                      type: array
+                                    value:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      description: Value is the recommended value.
+                                        Unset when none is recommended.
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                  type: object
+                              required:
+                              - limit
+                              - request
+                              type: object
+                            guards:
+                              description: Guards lists the guards that applied to
+                                this container's values.
+                              items:
+                                description: AppliedGuard is a guard that was in effect
+                                  for one resource of a container.
+                                properties:
+                                  clamped:
+                                    description: Clamped is true when the guard changed
+                                      a recommended value.
+                                    type: boolean
+                                  guard:
+                                    description: Guard is the kind of guard.
+                                    enum:
+                                    - PeakPodMemory
+                                    - ObservedPeak
+                                    - RuntimeMemoryCap
+                                    - Autoscaler
+                                    - LimitRange
+                                    - NodeAllocatable
+                                    type: string
+                                  message:
+                                    description: Message explains what the guard checked
+                                      or changed.
+                                    type: string
+                                  resource:
+                                    description: Resource is cpu or memory.
+                                    type: string
+                                required:
+                                - clamped
+                                - guard
+                                - message
+                                - resource
+                                type: object
+                              type: array
+                            memory:
+                              description: |-
+                                ResourceExplanation is how the request and limit of one resource were
+                                calculated.
+                              properties:
+                                limit:
+                                  description: ValueDerivation is how one recommended
+                                    value was calculated.
+                                  properties:
+                                    reason:
+                                      description: Reason explains why no value is
+                                        recommended.
+                                      type: string
+                                    steps:
+                                      description: |-
+                                        Steps are the calculation steps in the order they ran; the output of
+                                        the last step is Value.
+                                      items:
+                                        description: CalculationStep is one step of
+                                          the calculation of a recommended value.
+                                        properties:
+                                          basis:
+                                            description: Basis says what the output
+                                              is based on.
+                                            enum:
+                                            - total
+                                            - averagePerPod
+                                            - busiestPod
+                                            - rule
+                                            type: string
+                                          inputs:
+                                            description: Inputs are the values the
+                                              step used.
+                                            items:
+                                              description: StepValue is a number used
+                                                or produced by a calculation step.
+                                              properties:
+                                                name:
+                                                  description: Name identifies an
+                                                    input, for example usage or typicalReplicas.
+                                                  type: string
+                                                unit:
+                                                  description: Unit is millicores,
+                                                    bytes, percent or replicas.
+                                                  type: string
+                                                value:
+                                                  description: Value is a decimal
+                                                    number in Unit, for example "39"
+                                                    or "433.333".
+                                                  type: string
+                                              required:
+                                              - unit
+                                              - value
+                                              type: object
+                                            type: array
+                                          key:
+                                            description: |-
+                                              Key identifies the kind of step, for example p95, requestsBuffer,
+                                              divideByReplicas or minCPU.
+                                            type: string
+                                          label:
+                                            description: Label describes the step
+                                              in plain English.
+                                            type: string
+                                          output:
+                                            description: Output is the value the step
+                                              produced.
+                                            properties:
+                                              name:
+                                                description: Name identifies an input,
+                                                  for example usage or typicalReplicas.
+                                                type: string
+                                              unit:
+                                                description: Unit is millicores, bytes,
+                                                  percent or replicas.
+                                                type: string
+                                              value:
+                                                description: Value is a decimal number
+                                                  in Unit, for example "39" or "433.333".
+                                                type: string
+                                            required:
+                                            - unit
+                                            - value
+                                            type: object
+                                        required:
+                                        - basis
+                                        - key
+                                        - label
+                                        - output
+                                        type: object
+                                      type: array
+                                    value:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      description: Value is the recommended value.
+                                        Unset when none is recommended.
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                  type: object
+                                reason:
+                                  description: |-
+                                    Reason explains how the workload's autoscalers affected the request
+                                    (status.scaling); empty without autoscalers.
+                                  type: string
+                                request:
+                                  description: ValueDerivation is how one recommended
+                                    value was calculated.
+                                  properties:
+                                    reason:
+                                      description: Reason explains why no value is
+                                        recommended.
+                                      type: string
+                                    steps:
+                                      description: |-
+                                        Steps are the calculation steps in the order they ran; the output of
+                                        the last step is Value.
+                                      items:
+                                        description: CalculationStep is one step of
+                                          the calculation of a recommended value.
+                                        properties:
+                                          basis:
+                                            description: Basis says what the output
+                                              is based on.
+                                            enum:
+                                            - total
+                                            - averagePerPod
+                                            - busiestPod
+                                            - rule
+                                            type: string
+                                          inputs:
+                                            description: Inputs are the values the
+                                              step used.
+                                            items:
+                                              description: StepValue is a number used
+                                                or produced by a calculation step.
+                                              properties:
+                                                name:
+                                                  description: Name identifies an
+                                                    input, for example usage or typicalReplicas.
+                                                  type: string
+                                                unit:
+                                                  description: Unit is millicores,
+                                                    bytes, percent or replicas.
+                                                  type: string
+                                                value:
+                                                  description: Value is a decimal
+                                                    number in Unit, for example "39"
+                                                    or "433.333".
+                                                  type: string
+                                              required:
+                                              - unit
+                                              - value
+                                              type: object
+                                            type: array
+                                          key:
+                                            description: |-
+                                              Key identifies the kind of step, for example p95, requestsBuffer,
+                                              divideByReplicas or minCPU.
+                                            type: string
+                                          label:
+                                            description: Label describes the step
+                                              in plain English.
+                                            type: string
+                                          output:
+                                            description: Output is the value the step
+                                              produced.
+                                            properties:
+                                              name:
+                                                description: Name identifies an input,
+                                                  for example usage or typicalReplicas.
+                                                type: string
+                                              unit:
+                                                description: Unit is millicores, bytes,
+                                                  percent or replicas.
+                                                type: string
+                                              value:
+                                                description: Value is a decimal number
+                                                  in Unit, for example "39" or "433.333".
+                                                type: string
+                                            required:
+                                            - unit
+                                            - value
+                                            type: object
+                                        required:
+                                        - basis
+                                        - key
+                                        - label
+                                        - output
+                                        type: object
+                                      type: array
+                                    value:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      description: Value is the recommended value.
+                                        Unset when none is recommended.
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                  type: object
+                              required:
+                              - limit
+                              - request
+                              type: object
+                            name:
+                              description: Name is the container name.
+                              type: string
+                            runtimeMemoryCaps:
+                              description: |-
+                                RuntimeMemoryCaps are the runtime heap and memory caps found in the
+                                container's command, args and environment.
+                              items:
+                                description: RuntimeMemoryCap is a runtime heap or
+                                  memory cap set in the pod template.
+                                properties:
+                                  cap:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Cap is the cap in bytes.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  minimumLimit:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: |-
+                                      MinimumLimit is the cap plus the overhead: the lowest memory limit
+                                      Sartor recommends for the container.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  runtime:
+                                    description: Runtime is nodejs, jvm or go.
+                                    type: string
+                                  setting:
+                                    description: |-
+                                      Setting is the flag or variable as written, for example
+                                      "--max-old-space-size=4096" or "GOMEMLIMIT=900MiB".
+                                    type: string
+                                  source:
+                                    description: |-
+                                      Source is where the setting was found, for example "args",
+                                      "command" or "env NODE_OPTIONS".
+                                    type: string
+                                required:
+                                - cap
+                                - minimumLimit
+                                - runtime
+                                - setting
+                                - source
+                                type: object
+                              type: array
+                            warnings:
+                              description: |-
+                                Warnings need attention, for example a runtime cap that must be
+                                lowered together with the memory limit or a setting Sartor could not
+                                read.
+                              items:
+                                type: string
+                              type: array
+                          required:
+                          - cpu
+                          - memory
+                          - name
+                          type: object
+                        type: array
+                      limitRange:
+                        description: |-
+                          LimitRange holds the namespace LimitRange constraints the
+                          recommendation satisfies; write-back enforces them too.
+                        properties:
+                          default:
+                            description: |-
+                              Default is the default limit admission applies to a container that
+                              sets none.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                          max:
+                            description: Max is the lowest maximum of each resource.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                          maxLimitRequestRatio:
+                            description: |-
+                              MaxLimitRequestRatio is the lowest maximum limit to request ratio of
+                              each resource.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                          min:
+                            description: Min is the highest minimum of each resource.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                          names:
+                            description: Names are the LimitRanges with Container
+                              constraints on cpu or memory.
+                            items:
+                              type: string
+                            type: array
+                        required:
+                        - names
+                        type: object
+                      policy:
+                        description: Policy is the effective recommendation policy.
+                        properties:
+                          cpuLimit:
+                            description: CPULimit is the cpu limit policy.
+                            enum:
+                            - no-limit
+                            - limit-ratio
+                            type: string
+                          cpuLimitRatio:
+                            description: CPULimitRatio is set under limit-ratio.
+                            type: string
+                          memoryHeadroomPercent:
+                            description: MemoryHeadroomPercent is set under request-plus-headroom.
+                            format: int32
+                            type: integer
+                          memoryLimit:
+                            description: MemoryLimit is the memory limit policy.
+                            enum:
+                            - limit-equals-request
+                            - request-plus-headroom
+                            type: string
+                          memoryRequestPercentile:
+                            description: |-
+                              MemoryRequestPercentile is the percentile of the busiest pod's memory
+                              working set the memory request is sized from.
+                            format: int32
+                            type: integer
+                          runtimeMemoryCap:
+                            description: |-
+                              RuntimeMemoryCap is enabled, disabled, or unavailable when the pod
+                              template is not read (metrics-only workload source).
+                            type: string
+                          source:
+                            description: |-
+                              Source says where the policy was configured: default, Atelier,
+                              Tailoring, or Atelier+Tailoring.
+                            type: string
+                        required:
+                        - cpuLimit
+                        - memoryLimit
+                        - memoryRequestPercentile
+                        - runtimeMemoryCap
+                        - source
+                        type: object
+                      strategy:
+                        description: Strategy is the strategy that produced the per-pod
+                          recommendation.
+                        type: string
+                    type: object
+                  replicas:
+                    description: |-
+                      Replicas is the target workload's desired replica count at analysis
+                      time, read from kube-state-metrics (for a DaemonSet, the desired number
+                      of scheduled pods). Unset when the metrics backend did not report it.
+                    format: int32
+                    minimum: 0
+                    type: integer
                   savingsEstimate:
                     description: SavingsEstimate is the estimated monthly cost savings
                       (if OpenCost is enabled).
@@ -399,6 +1538,20 @@ spec:
                 description: NextAnalysisTime is when the next analysis is scheduled.
                 format: date-time
                 type: string
+              observedGeneration:
+                description: |-
+                  ObservedGeneration is the metadata.generation of the spec that
+                  LastAnalysis was computed from. Spec changes are picked up by the next
+                  scheduled analysis; they do not trigger one.
+                format: int64
+                type: integer
+              oomKilledContainers:
+                description: |-
+                  OOMKilledContainers lists the containers whose last termination was an
+                  OOM kill at the last analysis (from metrics). Their memory is not lowered.
+                items:
+                  type: string
+                type: array
               prMessage:
                 description: PRMessage contains any error or status message.
                 type: string
@@ -416,6 +1569,457 @@ spec:
               prUrl:
                 description: PRUrl is the URL of the Pull Request.
                 type: string
+              scaling:
+                description: |-
+                  Scaling explains how the last recommendation accounts for the
+                  autoscalers (HPA, KEDA, VPA) and the usage pattern of the workload.
+                properties:
+                  alignedResources:
+                    description: |-
+                      AlignedResources lists the resources (cpu, memory) whose requests were
+                      sized for an HPA Utilization target. Raw write-back does not rescale
+                      the matching ScaledObject Utilization triggers.
+                    items:
+                      type: string
+                    type: array
+                  autoscalers:
+                    description: Autoscalers names the autoscalers the recommendation
+                      accounted for, as Kind/name.
+                    items:
+                      type: string
+                    type: array
+                  conflicts:
+                    description: Conflicts lists autoscalers that act on the same
+                      resource.
+                    items:
+                      description: |-
+                        ScalingConflict is a combination of autoscalers that act on the same
+                        resource. Sartor flags it and does not try to resolve it.
+                      properties:
+                        autoscalers:
+                          description: Autoscalers names the conflicting autoscalers
+                            as Kind/name.
+                          items:
+                            type: string
+                          type: array
+                        message:
+                          description: Message explains the conflict and what Sartor
+                            did.
+                          type: string
+                        resource:
+                          description: Resource is cpu or memory; empty when the conflict
+                            is not about one resource.
+                          type: string
+                      required:
+                      - autoscalers
+                      - message
+                      type: object
+                    type: array
+                  containers:
+                    description: Containers explains the sizing of every container.
+                    items:
+                      description: ContainerScaling explains how one container's requests
+                        were sized.
+                      properties:
+                        cpu:
+                          description: ResourceScaling explains how one resource of
+                            one container was sized.
+                          properties:
+                            impact:
+                              description: |-
+                                Impact estimates how the recommended request changes the utilization
+                                a horizontal autoscaler sees and the replica count it settles at.
+                              properties:
+                                autoscaler:
+                                  description: Autoscaler is the autoscaler as Kind/name.
+                                  type: string
+                                currentRequest:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: CurrentRequest is the request the workload
+                                    runs with.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                currentUtilization:
+                                  description: |-
+                                    CurrentUtilization is the estimated utilization, in percent, at the
+                                    current request and the typical replica count.
+                                  format: int32
+                                  type: integer
+                                estimatedReplicas:
+                                  description: |-
+                                    EstimatedReplicas is the replica count the autoscaler is estimated to
+                                    settle at with the recommended request, within its bounds.
+                                  format: int32
+                                  type: integer
+                                message:
+                                  description: Message explains the estimate in one
+                                    sentence.
+                                  type: string
+                                perPodUsage:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: PerPodUsage is the typical per-pod
+                                    usage the estimate is based on.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                recommendedUtilization:
+                                  description: |-
+                                    RecommendedUtilization is the estimated utilization, in percent, at
+                                    the recommended request and the typical replica count.
+                                  format: int32
+                                  type: integer
+                                targetUtilization:
+                                  description: TargetUtilization is its Utilization
+                                    target in percent.
+                                  format: int32
+                                  type: integer
+                                typicalReplicas:
+                                  description: TypicalReplicas is the typical replica
+                                    count.
+                                  format: int32
+                                  type: integer
+                              required:
+                              - autoscaler
+                              - message
+                              - targetUtilization
+                              - typicalReplicas
+                              type: object
+                            peakToBaseline:
+                              description: |-
+                                PeakToBaseline is the ratio of the P99 to the P50 usage, as a decimal
+                                string such as "3.20". Unset when the baseline is zero or unknown.
+                              type: string
+                            perPodRequest:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: PerPodRequest is the request sizing from
+                                per-pod usage alone gives.
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            perPodUsage:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: PerPodUsage is the typical per-pod usage
+                                the request was sized from.
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            reason:
+                              description: Reason explains the sizing in one sentence.
+                              type: string
+                            request:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: Request is the recommended request (status.lastAnalysis).
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            sizing:
+                              description: Sizing is how the recommended request was
+                                chosen.
+                              enum:
+                              - PerPod
+                              - HPAUtilization
+                              - VPABaseline
+                              type: string
+                            spiky:
+                              description: Spiky is true when the usage peaks far
+                                above its baseline.
+                              type: boolean
+                            targetUtilization:
+                              description: |-
+                                TargetUtilization is the HPA Utilization target, in percent, the
+                                request was sized for.
+                              format: int32
+                              type: integer
+                          required:
+                          - sizing
+                          type: object
+                        memory:
+                          description: ResourceScaling explains how one resource of
+                            one container was sized.
+                          properties:
+                            impact:
+                              description: |-
+                                Impact estimates how the recommended request changes the utilization
+                                a horizontal autoscaler sees and the replica count it settles at.
+                              properties:
+                                autoscaler:
+                                  description: Autoscaler is the autoscaler as Kind/name.
+                                  type: string
+                                currentRequest:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: CurrentRequest is the request the workload
+                                    runs with.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                currentUtilization:
+                                  description: |-
+                                    CurrentUtilization is the estimated utilization, in percent, at the
+                                    current request and the typical replica count.
+                                  format: int32
+                                  type: integer
+                                estimatedReplicas:
+                                  description: |-
+                                    EstimatedReplicas is the replica count the autoscaler is estimated to
+                                    settle at with the recommended request, within its bounds.
+                                  format: int32
+                                  type: integer
+                                message:
+                                  description: Message explains the estimate in one
+                                    sentence.
+                                  type: string
+                                perPodUsage:
+                                  anyOf:
+                                  - type: integer
+                                  - type: string
+                                  description: PerPodUsage is the typical per-pod
+                                    usage the estimate is based on.
+                                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                  x-kubernetes-int-or-string: true
+                                recommendedUtilization:
+                                  description: |-
+                                    RecommendedUtilization is the estimated utilization, in percent, at
+                                    the recommended request and the typical replica count.
+                                  format: int32
+                                  type: integer
+                                targetUtilization:
+                                  description: TargetUtilization is its Utilization
+                                    target in percent.
+                                  format: int32
+                                  type: integer
+                                typicalReplicas:
+                                  description: TypicalReplicas is the typical replica
+                                    count.
+                                  format: int32
+                                  type: integer
+                              required:
+                              - autoscaler
+                              - message
+                              - targetUtilization
+                              - typicalReplicas
+                              type: object
+                            peakToBaseline:
+                              description: |-
+                                PeakToBaseline is the ratio of the P99 to the P50 usage, as a decimal
+                                string such as "3.20". Unset when the baseline is zero or unknown.
+                              type: string
+                            perPodRequest:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: PerPodRequest is the request sizing from
+                                per-pod usage alone gives.
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            perPodUsage:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: PerPodUsage is the typical per-pod usage
+                                the request was sized from.
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            reason:
+                              description: Reason explains the sizing in one sentence.
+                              type: string
+                            request:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              description: Request is the recommended request (status.lastAnalysis).
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            sizing:
+                              description: Sizing is how the recommended request was
+                                chosen.
+                              enum:
+                              - PerPod
+                              - HPAUtilization
+                              - VPABaseline
+                              type: string
+                            spiky:
+                              description: Spiky is true when the usage peaks far
+                                above its baseline.
+                              type: boolean
+                            targetUtilization:
+                              description: |-
+                                TargetUtilization is the HPA Utilization target, in percent, the
+                                request was sized for.
+                              format: int32
+                              type: integer
+                          required:
+                          - sizing
+                          type: object
+                        name:
+                          description: Name is the container name.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  reason:
+                    description: Reason summarizes the recommendation in a short sentence.
+                    type: string
+                  replicas:
+                    description: Replicas is the replica range the recommendation
+                      assumed.
+                    properties:
+                      max:
+                        description: Max is the highest replica count observed (within
+                          the HPA bounds).
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      min:
+                        description: Min is the lowest replica count observed (within
+                          the HPA bounds).
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      source:
+                        description: Source says where the range comes from.
+                        enum:
+                        - History
+                        - Current
+                        - Fixed
+                        type: string
+                      typical:
+                        description: Typical is the median replica count, the count
+                          requests are sized for.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                    required:
+                    - max
+                    - min
+                    - source
+                    - typical
+                    type: object
+                  vpa:
+                    description: VPA holds recommended VPA bounds for spiky workloads.
+                    items:
+                      description: VPARecommendation holds recommended bounds for
+                        a VerticalPodAutoscaler.
+                      properties:
+                        containers:
+                          description: Containers holds the recommended bounds per
+                            container.
+                          items:
+                            description: |-
+                              VPAContainerBounds are recommended VPA minAllowed/maxAllowed values of one
+                              container, next to the values the VPA has now.
+                            properties:
+                              currentMaxAllowed:
+                                description: CurrentMaxAllowed is the VPA's maxAllowed
+                                  for the container, if known.
+                                properties:
+                                  cpu:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: CPU is the CPU resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  memory:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Memory is the memory resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                type: object
+                              currentMinAllowed:
+                                description: CurrentMinAllowed is the VPA's minAllowed
+                                  for the container, if known.
+                                properties:
+                                  cpu:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: CPU is the CPU resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  memory:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Memory is the memory resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                type: object
+                              maxAllowed:
+                                description: MaxAllowed is the recommended maxAllowed.
+                                properties:
+                                  cpu:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: CPU is the CPU resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  memory:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Memory is the memory resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                type: object
+                              minAllowed:
+                                description: MinAllowed is the recommended minAllowed.
+                                properties:
+                                  cpu:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: CPU is the CPU resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  memory:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    description: Memory is the memory resource value.
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                type: object
+                              name:
+                                description: Name is the container name.
+                                type: string
+                            required:
+                            - name
+                            type: object
+                          type: array
+                        name:
+                          description: Name is the VPA name.
+                          type: string
+                        reason:
+                          description: Reason explains the recommendation in one sentence.
+                          type: string
+                        updateMode:
+                          description: UpdateMode is the VPA update mode.
+                          type: string
+                        writeBack:
+                          description: |-
+                            WriteBack is true when Git write-back applies the bounds (raw
+                            write-back, updateMode other than Off). With Off they are only
+                            recommended.
+                          type: boolean
+                      required:
+                      - name
+                      - writeBack
+                      type: object
+                    type: array
+                required:
+                - reason
+                type: object
               targetFound:
                 description: TargetFound indicates if the target workload exists.
                 type: boolean
