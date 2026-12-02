@@ -34,7 +34,7 @@ helm install sartor . -n sartor-system --create-namespace
 When a version is published from `main` or a tag, it is available as an OCI chart:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.2.0 -n sartor-system --create-namespace
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.2.1 -n sartor-system --create-namespace
 ```
 
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
