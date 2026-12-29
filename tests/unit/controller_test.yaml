@@ -3,6 +3,8 @@ templates:
   - controller/deployment.yaml
 release:
   namespace: sartor-system
+set:
+  controller.image.tag: main
 tests:
   - it: passes only flags that the default image knows
     asserts:

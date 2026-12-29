@@ -1,0 +1,70 @@
+suite: images that are too old
+templates:
+  - controller/deployment.yaml
+tests:
+  - it: refuses pull request tracking with the default image
+    set:
+      controller.gitWriteback.trackPullRequests: false
+    asserts:
+      - failedTemplate:
+          errorMessage: controller.gitWriteback.trackPullRequests needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor:0.2.0 exits on the unknown flag. Set controller.image.tag to a newer version or remove the setting
+  - it: refuses the check interval with release 0.3.0
+    set:
+      controller.gitWriteback.prCheckInterval: 10m
+      controller.image.tag: v0.3.0
+    asserts:
+      - failedTemplate:
+          errorPattern: controller.gitWriteback.prCheckInterval needs an image newer than 0.3.0
+  - it: refuses discovery with the default image
+    set:
+      server.enabled: true
+      server.autoDiscover.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: server.autoDiscover needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-server:0.2.0 exits
+  - it: refuses ClickHouse when only one of the images is new
+    set:
+      controller.image.tag: main
+      server.enabled: true
+      atelier.create: true
+      atelier.spec: {metricsSource: {type: clickhouse, clickhouse: {url: "http://clickhouse:8123"}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.metricsSource needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-server:0.2.0 ignores it
+  - it: refuses prices with the default image
+    set:
+      atelier.create: true
+      atelier.spec: {prometheus: {url: "http://prometheus:9090"}, pricing: {provider: aws}}
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.pricing needs an image newer than 0.3.0
+  - it: accepts an Atelier without new settings
+    set:
+      atelier.create: true
+      atelier.spec: {metricsSource: {type: prometheus}, prometheus: {url: "http://prometheus:9090"}}
+    asserts:
+      - isKind: {of: Deployment}
+  - it: ignores the image of a component that is off
+    set:
+      controller.enabled: false
+      controller.gitWriteback.prCheckInterval: 10m
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: accepts a newer release
+    set: {controller.gitWriteback.prCheckInterval: 10m, controller.image.tag: 0.3.1}
+    asserts:
+      - isKind: {of: Deployment}
+  - it: accepts a prerelease
+    set: {controller.gitWriteback.prCheckInterval: 10m, controller.image.tag: 0.4.0-rc.1}
+    asserts:
+      - isKind: {of: Deployment}
+  - it: accepts a commit that looks like a number
+    set: {controller.gitWriteback.prCheckInterval: 10m, controller.image.tag: 1430550}
+    asserts:
+      - isKind: {of: Deployment}
+  - it: accepts a digest
+    set:
+      controller.gitWriteback.prCheckInterval: 10m
+      controller.image.digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - isKind: {of: Deployment}
