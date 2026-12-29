@@ -27,21 +27,24 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 
 ## Install
 
-The chart is not published to a Helm repository yet. Install from a checkout:
+The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor . -n sartor-system --create-namespace
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.2 -n sartor-system --create-namespace --wait
 ```
 
-When a version is published from `main` or a tag, it is available as an OCI chart:
-
-```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.1 -n sartor-system --create-namespace
-```
+From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
 
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.1 to 0.3.2
+
+Nothing has to be done, except with `crds.install=false`: then apply `files/crds` yourself.
+
+- The Tailoring CRD gets `spec.writeBack.includeInitContainers`, which lets Sartor write the values of native sidecars, and `role` in `status.lastAnalysis`, which tells sidecars and init containers from the others. Existing Tailorings write the same containers as before.
+- `server.apiKeySecretName` can now be empty, which turns authentication off.
 
 ### From 0.3.0 to 0.3.1
 
@@ -83,9 +86,11 @@ Set `controller.image.tag` and `server.image.tag` to a newer version to use them
 
 When you move to sartor images newer than 0.3.0:
 
-- Upgrade the controller and the server together, with the same tag.
+- Upgrade the controller and the server together, with the same tag. While they differ, for example after a rollback of only one, the MCP tool `apply_recommendations` can refuse workloads with sidecars or init containers until the controller has analysed them again. It never writes a wrong container.
 - With `controller.gitWriteback.enabled=true` the controller also tracks its pull requests, with one request to the git provider per open pull request every 5 minutes. `controller.gitWriteback.trackPullRequests=false` turns this off, and with it verified savings.
-- The server also serves a read-only MCP endpoint on `/mcp`, **without checking API keys**. Set `server.extraArgs: ["--mcp-auth=true"]` to require them, or `["--enable-mcp=false"]` to turn it off, above all when an Ingress exposes the server.
+- **Check the Secret with the API keys.** The server no longer starts without authentication when it can't tell whether keys are configured. It stops with an error when it can't read the Secret (with `rbac.create=false`, grant it `get`), when no entry named `api-key` or `key-*` has a value, and when `server.apiKeySecretName` names a Secret other than the default that doesn't exist. Installs without API keys stay open as before.
+- Changed API keys apply within 30 seconds, without a restart. That includes creating the Secret, which turns authentication on: give the UI a key too (`ui.apiKey`).
+- The server also serves a read-only MCP endpoint on `/mcp`. It requires an API key when API keys are configured, like the rest of the API. `server.extraArgs: ["--enable-mcp=false"]` turns it off.
 - If your Atelier has `spec.opencost.enabled: true`, the controller now checks that connection every 5 minutes; before, the setting had no effect there.
 - Read the release notes of [sartor](https://github.com/sartorproj/sartor/releases) for changed recommendations.
 
@@ -244,7 +249,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `atelier.name` / `atelier.spec` | Its name and spec | `default` / `{}` |
 | `argocd.enabled` | Grant Argo CD Applications access | `false` |
 | `server.enabled` | Deploy the API server | `false` |
-| `server.apiKeySecretName` | Secret with API keys (release namespace). Without it the API is unauthenticated. | `sartor-api-keys` |
+| `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Without it the API is unauthenticated; `""` turns authentication off. | `sartor-api-keys` |
 | `server.cors` | `--enable-cors` | `false` |
 | `server.autoDiscover.enabled` | `--auto-discover`, see [Discovery](#discovery) | `false` |
 | `server.autoDiscover.interval` | `--auto-discover-interval` (Go duration, at least `5m`) | `6h` |

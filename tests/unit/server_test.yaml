@@ -1,0 +1,28 @@
+suite: API key Secret
+templates:
+  - server/deployment.yaml
+release:
+  namespace: sartor-system
+set:
+  server.enabled: true
+tests:
+  - it: passes the name
+    set:
+      server.apiKeySecretName: my-keys
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --api-key-secret-name=my-keys
+  - it: can turn authentication off
+    set:
+      server.apiKeySecretName: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --api-key-secret-name=
+  - it: rejects a name that no Secret can have
+    set:
+      server.apiKeySecretName: My_Keys
+    asserts:
+      - failedTemplate:
+          errorPattern: apiKeySecretName
