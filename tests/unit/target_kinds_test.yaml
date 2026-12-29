@@ -219,7 +219,7 @@ tests:
       targetKinds.definitions:
         - name: mine
           description: All fields
-          intermediates: [{group: example.com, kind: AppSet, resource: appsets, versions: [v1]}]
+          intermediates: [{group: example.com, kind: AppSet, resource: appsets, versions: [v1], pods: spec.pods}]
           kinds:
             - group: example.com
               kind: App
@@ -242,9 +242,86 @@ tests:
                       overriddenBy: item.resources
                       inheritsFrom: spec.resources
                       addToList: true
+                      memorySettings:
+                        - {runtime: jvm, variable: JAVA_OPTS}
+                        - {runtime: postgresql, field: item.sharedBuffers}
     asserts:
       - matchRegex: {path: 'data["config.yaml"]', pattern: "addToList: true"}
         template: target-kinds.yaml
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "pods: spec.pods"}
+        template: target-kinds.yaml
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "variable: JAVA_OPTS"}
+        template: target-kinds.yaml
+  - it: rejects a memory setting with neither a field nor a variable
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds:
+            - group: example.com
+              kind: App
+              resource: apps
+              versions: [v1]
+              components: [{name: a, containers: [{name: a, resources: spec.resources, memorySettings: [{runtime: jvm}]}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: memorySettings
+        template: controller/deployment.yaml
+  - it: rejects a memory setting with both a field and a variable
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds:
+            - group: example.com
+              kind: App
+              resource: apps
+              versions: [v1]
+              components: [{name: a, containers: [{name: a, resources: spec.resources, memorySettings: [{runtime: jvm, field: spec.heap, variable: JAVA_OPTS}]}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: memorySettings
+        template: controller/deployment.yaml
+  - it: rejects a memory setting with an empty variable
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds:
+            - group: example.com
+              kind: App
+              resource: apps
+              versions: [v1]
+              components: [{name: a, containers: [{name: a, resources: spec.resources, memorySettings: [{runtime: jvm, variable: ""}]}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: memorySettings
+        template: controller/deployment.yaml
+  - it: rejects an unknown runtime
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds:
+            - group: example.com
+              kind: App
+              resource: apps
+              versions: [v1]
+              components: [{name: a, containers: [{name: a, resources: spec.resources, memorySettings: [{runtime: python, variable: HEAP}]}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: runtime
+        template: controller/deployment.yaml
+  - it: rejects a memory setting without a runtime
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds:
+            - group: example.com
+              kind: App
+              resource: apps
+              versions: [v1]
+              components: [{name: a, containers: [{name: a, resources: spec.resources, memorySettings: [{variable: JAVA_OPTS}]}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: runtime
+        template: controller/deployment.yaml
   - it: rejects an unknown field
     set:
       targetKinds.definitions:

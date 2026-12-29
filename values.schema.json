@@ -145,7 +145,8 @@
               "group": { "$ref": "#/definitions/targetKindObject/group" },
               "kind": { "$ref": "#/definitions/targetKindObject/kind" },
               "resource": { "$ref": "#/definitions/targetKindObject/resource" },
-              "versions": { "$ref": "#/definitions/targetKindObject/versions" }
+              "versions": { "$ref": "#/definitions/targetKindObject/versions" },
+              "pods": { "type": "string" }
             }
           }
         },
@@ -200,7 +201,21 @@
               "resources": { "type": "string", "minLength": 1 },
               "overriddenBy": { "type": "string" },
               "inheritsFrom": { "type": "string" },
-              "addToList": { "type": "boolean" }
+              "addToList": { "type": "boolean" },
+              "memorySettings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["runtime"],
+                  "properties": {
+                    "runtime": { "enum": ["jvm", "postgresql"] },
+                    "field": { "type": "string", "minLength": 1 },
+                    "variable": { "type": "string", "minLength": 1 }
+                  },
+                  "oneOf": [{ "required": ["field"] }, { "required": ["variable"] }]
+                }
+              }
             }
           }
         }
