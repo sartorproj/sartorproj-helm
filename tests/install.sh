@@ -5,16 +5,19 @@
 #
 #   tests/install.sh
 #
-# CHART is the chart to test, PREVIOUS the released version to upgrade from.
+# CHART is the chart to test. PREVIOUS and LAST are the released versions to
+# upgrade from: the last one with the old CRDs, and the last one. RELEASED is
+# the chart they are pulled from.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
+LAST=${LAST:-0.3.0}
+RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
-released=oci://ghcr.io/sartorproj/charts/sartor
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings)
@@ -31,7 +34,7 @@ atelier() { kubectl get atelier default -o "jsonpath=$1"; }
 deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
 quiet() { "$@" >/dev/null; }
 # Waits, because the API server needs a moment to serve new CRDs.
-install_previous() { quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns" --wait "$@"; }
+install_released() { quiet helm install sartor "$RELEASED" --version "$1" -n "$ns" --wait "${@:2}"; }
 reset() {
   helm uninstall sartor -n "$ns" --ignore-not-found >/dev/null 2>&1 || true
   # The API server starts to serve a CRD with its first request, and can't delete it cleanly before that.
@@ -78,7 +81,7 @@ expect "metrics source" "$(atelier '{.spec.prometheus.url}')" http://prometheus.
 reset
 
 step "upgrade from $PREVIOUS without changing values"
-install_previous \
+install_released "$PREVIOUS" \
   --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
 quiet kubectl apply -f "$here/existing-resources.yaml"
 before=$(deployments)
@@ -98,7 +101,9 @@ status_field() {
     -p "$(cat "$here/status.json")" -o "jsonpath={.status.$1}"
 }
 expect "status.changes" "$(status_field 'changes[0].prNumber')" 12
+expect "status.changes[].target" "$(status_field 'changes[0].target.name')" example-old
 expect "status.recommendationHistory" "$(status_field 'recommendationHistory[0].time')" 2026-12-01T00:00:00Z
+expect "status.observedTarget" "$(status_field 'observedTarget.name')" example-api
 if error=$(kubectl patch tailoring example-api -n apps --type=merge -p '{"spec":{"analysisWindow":"7d"}}' 2>&1); then
   expect "analysisWindow: 7d" accepted rejected
 fi
@@ -115,16 +120,35 @@ quiet kubectl delete atelier default
 
 step "a new install updates CRDs that $PREVIOUS left behind"
 reset
-install_previous
+install_released "$PREVIOUS"
 quiet helm uninstall sartor -n "$ns"
 quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
 
 step "upgrade from $PREVIOUS straight to a ClickHouse Atelier"
 reset
-install_previous
+install_released "$PREVIOUS"
 quiet helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
+
+step "upgrade from $LAST to new images with an existing Tailoring, and back"
+reset
+# With the default interval, the first analysis can take 10 minutes to start.
+install_released "$LAST" --set controller.analysisInterval=20s
+quiet kubectl apply -f "$here/existing-resources.yaml"
+tailoring() { kubectl get tailoring example-api -n apps -o "jsonpath=$1"; }
+tailoring_uid=$(tailoring '{.metadata.uid}')
+upgrade_from_last() {
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values "${new_images[@]}" --wait
+  quiet kubectl wait tailoring example-api -n apps --for=jsonpath='{.status.observedTarget.name}'=example-api --timeout=90s
+  echo "ok   the controller stores status.observedTarget"
+}
+upgrade_from_last
+quiet helm rollback sartor 1 -n "$ns" --wait
+expect "Tailoring after the rollback" "$(tailoring '{.metadata.uid}/{.spec.target.name}')" "$tailoring_uid/example-api"
+upgrade_from_last
+expect "Tailoring after the second upgrade" "$(tailoring '{.metadata.uid}/{.spec.target.name}')" "$tailoring_uid/example-api"
+quiet kubectl delete atelier default
 
 step "discovery only in some namespaces"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values \
