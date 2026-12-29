@@ -47,7 +47,13 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 No values have to change: with the same values, the Deployments stay as they are. `--reuse-values` works too.
 
-**Before you upgrade, replace durations such as `7d` with hours (`168h`).** The new CRDs reject days in a Tailoring's `spec.analysisWindow` and in the Atelier's `spec.defaultAnalysisWindow` and `spec.prSettings.cooldownPeriod`. The upgrade itself succeeds, but on Kubernetes 1.25 to 1.32 a Tailoring that still holds such a value isn't analysed until you correct it, also with the old image. New objects with such a value are rejected on every version from 1.25. Look for them with:
+**Before you upgrade, replace durations such as `7d` with hours (`168h`)** in a Tailoring's `spec.analysisWindow` and in the Atelier's `spec.defaultAnalysisWindow` and `spec.prSettings.cooldownPeriod`:
+
+- Controller images up to 0.3.0 can't read days. A single such value in any Tailoring or the Atelier already stops the analysis of **all** Tailorings, before the upgrade as well as after it.
+- The new CRDs reject days in new objects, on Kubernetes 1.25 and later. The upgrade itself succeeds with stored ones.
+- With newer images, a stored `7d` no longer affects other Tailorings. On Kubernetes 1.25 to 1.32 the Tailoring that holds it isn't analysed until you correct it.
+
+Look for them with:
 
 ```bash
 kubectl get tailorings -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,WINDOW:.spec.analysisWindow
@@ -56,14 +62,16 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 
 **With `crds.install=false`, apply the CRDs in `files/crds` yourself.** The API server drops status fields that the CRDs don't have, without an error: the recommendation history (`status.recommendationHistory`) and the pull request changes (`status.changes`) would be missing, and with them the fleet charts and verified savings. They can't be recovered later.
 
-**New values need newer images.** The default image tag is still 0.2.0, and sartor images up to 0.3.0 exit with `flag provided but not defined` when you set one of these:
+**The new features need images newer than 0.3.0, and the default image tag is still 0.2.0.** The chart refuses these settings while a component they concern has a release tag up to 0.3.0:
 
-| Value | Image |
-|-------|-------|
-| `controller.gitWriteback.trackPullRequests`, `controller.gitWriteback.prCheckInterval` | controller newer than 0.3.0 |
-| `server.autoDiscover.enabled` | server newer than 0.3.0 |
+| Setting | Component | What an older image does with it |
+|---------|-----------|----------------------------------|
+| `controller.gitWriteback.trackPullRequests`, `controller.gitWriteback.prCheckInterval` | controller | Exits with `flag provided but not defined`, so nothing is analysed |
+| `server.autoDiscover.enabled` | server | Exits with the same error, so there is no API and no data in the UI |
+| `atelier.spec.metricsSource` with ClickHouse | controller and server | Ignores it: analysis fails with a Prometheus error, or uses `prometheus` when that is set too |
+| `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
 
-`atelier.*` works with every image, but older ones ignore `metricsSource` and `pricing`.
+Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
 
 When you move to sartor images newer than 0.3.0:
 
@@ -93,7 +101,7 @@ atelier:
 
 `atelier.spec` is passed on as it is; [docs/configuration.md](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md) in sartor lists all fields. The chart only fills in the namespace of each `secretRef`: create these Secrets in the release namespace, the only one Sartor reads Secrets from.
 
-**Usage from ClickHouse** instead of Prometheus. The preset is `otel` (OpenTelemetry collector, ClickStack), `prometheus-names` or `signoz`:
+**Usage from ClickHouse** instead of Prometheus. Needs images newer than 0.3.0. The preset is `otel` (OpenTelemetry collector, ClickStack), `prometheus-names` or `signoz`:
 
 ```yaml
 atelier:
@@ -111,7 +119,7 @@ atelier:
 
 The presets `otel` and `signoz` know about CPU throttling only when the collector also scrapes cAdvisor's throttling counters. Without them, Sartor may lower the CPU of a container that its limit holds back, and warns about it; see [CPU throttling](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#clickhouse-throttling).
 
-**Prices**, without which savings have no cost figures. `source: opencost` uses the prices OpenCost measured and falls back to the built-in ones of `provider`:
+**Prices**, without which savings have no cost figures. They need images newer than 0.3.0. `source: opencost` uses the prices OpenCost measured and falls back to the built-in ones of `provider`:
 
 ```yaml
 atelier:
@@ -127,14 +135,24 @@ atelier:
 
 What to know:
 
-- **First install.** Helm can't create an Atelier in the same step as its CRD, so on the first install it is a post-install hook. On clusters with several API servers the new CRD can take 5 seconds to become available: use `helm install --wait`. If the install fails with `no matches for kind "Atelier"`, run the same command as `helm upgrade --install`; nothing is lost.
+- **First install: use `--wait`.** Helm can't create an Atelier in the same step as its CRD, so on the first install it is a post-install hook. The API server needs a moment before it knows the new CRD, on any cluster, and without `--wait` Helm may be faster:
+
+  ```bash
+  helm install sartor . -n sartor-system --create-namespace -f values.yaml --wait
+  ```
+
+  If the install fails with `no matches for kind "Atelier"`, everything else is installed. Finish with the same values:
+
+  ```bash
+  helm upgrade --install sartor . -n sartor-system -f values.yaml --wait
+  ```
 - **Upgrades.** The first upgrade after that install replaces the Atelier once and makes it part of the release. Later upgrades change it in place and keep its status.
 - **An Atelier you created yourself** is never taken over; Helm stops with `invalid ownership metadata`. Leave `atelier.create` off, or delete yours first. Sartor uses only one Atelier, so don't add a second one with another name.
 - **Uninstall** deletes the Atelier, except after a first install without any upgrade. Then delete it with `kubectl delete atelier default`.
 
 ## Discovery
 
-`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets and DaemonSets, with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. A scan only reads, but sends about 13 queries per workload to the metrics backend.
+`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets and DaemonSets, with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
 
 ```yaml
 server:
@@ -257,7 +275,7 @@ helm template sartor . -n sartor-system | kubeconform -strict -summary -skip Cus
 helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3
 helm unittest -f 'tests/unit/*_test.yaml' .
 scripts/sync-crds.sh --check
-tests/install.sh   # needs a throwaway cluster: deletes the Sartor CRDs
+tests/install.sh   # needs a throwaway cluster that runs pods, such as kind: deletes the Sartor CRDs
 ```
 
 Don't edit `files/crds` by hand. After sartor changed its CRDs, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with.
