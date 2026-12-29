@@ -249,6 +249,18 @@ Name of a flag in extraArgs, without dashes and value.
 {{- end }}
 
 {{/*
+Fail when an image is a release without the features that values ask for:
+include with (dict "image" .Values.server.image "ctx" $ "feature" "what is set" "effect" "what the image does").
+Only release tags are compared. Other tags and digests may hold any version.
+*/}}
+{{- define "sartor.requireNewerImage" -}}
+{{- $tag := default .ctx.Chart.AppVersion .image.tag | toString }}
+{{- if and (not .image.digest) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.3.0" $tag) }}
+{{- fail (printf "%s needs an image newer than 0.3.0, but %s:%s %s. Set %s.image.tag to a newer version or remove the setting" .feature .image.repository $tag .effect .component) }}
+{{- end }}
+{{- end }}
+
+{{/*
 Validate value combinations that the schema cannot express.
 */}}
 {{- define "sartor.validate" -}}
@@ -302,6 +314,31 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- if and $discover.cluster (not $label) }}
 {{- fail (printf "server.autoDiscover.cluster needs atelier.spec.%s, which names the label that holds it" $labelPath) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if .Values.controller.enabled }}
+{{- $require := dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "exits on the unknown flag" }}
+{{- if kindIs "bool" .Values.controller.gitWriteback.trackPullRequests }}
+{{- include "sartor.requireNewerImage" (merge (dict "feature" "controller.gitWriteback.trackPullRequests") $require) }}
+{{- end }}
+{{- if .Values.controller.gitWriteback.prCheckInterval }}
+{{- include "sartor.requireNewerImage" (merge (dict "feature" "controller.gitWriteback.prCheckInterval") $require) }}
+{{- end }}
+{{- end }}
+{{- if $discover.enabled }}
+{{- include "sartor.requireNewerImage" (dict "image" .Values.server.image "ctx" $ "component" "server" "effect" "exits on the unknown flag" "feature" "server.autoDiscover") }}
+{{- end }}
+{{- if $atelier.create }}
+{{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
+{{- if $config.enabled }}
+{{- $require := dict "image" $config.image "ctx" $ "component" $component "effect" "ignores it" }}
+{{- if eq (($atelier.spec.metricsSource).type | default "prometheus") "clickhouse" }}
+{{- include "sartor.requireNewerImage" (merge (dict "feature" "atelier.spec.metricsSource") $require) }}
+{{- end }}
+{{- if $atelier.spec.pricing }}
+{{- include "sartor.requireNewerImage" (merge (dict "feature" "atelier.spec.pricing") $require) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

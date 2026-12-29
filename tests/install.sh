@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install and upgrade the chart on the cluster of the current kubeconfig. It
 # deletes the Sartor CRDs and everything of kind Atelier, so only use a
-# throwaway cluster. The API server is enough: nothing waits for pods.
+# throwaway cluster. It must run pods, for example a kind cluster.
 #
 #   tests/install.sh
 #
@@ -11,6 +11,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
+# The new settings need images newer than the last release: those of the commit the CRDs come from.
+image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
+new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
 released=oci://ghcr.io/sartorproj/charts/sartor
 ns=sartor-system
 group=autoscaling.sartorproj.io
@@ -27,6 +30,8 @@ expect() { # <what> <actual> <expected>
 atelier() { kubectl get atelier default -o "jsonpath=$1"; }
 deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
 quiet() { "$@" >/dev/null; }
+# Waits, because the API server needs a moment to serve new CRDs.
+install_previous() { quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns" --wait "$@"; }
 reset() {
   helm uninstall sartor -n "$ns" --ignore-not-found >/dev/null 2>&1 || true
   # The API server starts to serve a CRD with its first request, and can't delete it cleanly before that.
@@ -39,7 +44,7 @@ kubectl create namespace apps --dry-run=client -o yaml | quiet kubectl apply -f 
 reset
 
 step "first install with an Atelier"
-quiet helm install sartor "$CHART" -n "$ns" --create-namespace -f "$here/values/clickhouse.yaml"
+quiet helm install sartor "$CHART" -n "$ns" --create-namespace -f "$here/values/clickhouse.yaml" "${new_images[@]}" --wait
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}/{.spec.metricsSource.clickhouse.preset}')" clickhouse/otel
 expect "secretRef namespace" "$(atelier '{.spec.metricsSource.clickhouse.secretRef.namespace}')" "$ns"
 expect "pricing" "$(atelier '{.spec.pricing.provider}/{.spec.pricing.region}')" aws/eu-west-1
@@ -50,11 +55,13 @@ expect "changed value" "$(atelier '{.spec.pricing.region}')" us-east-1
 expect "Atelier is part of the release" "$(helm get manifest sartor -n "$ns" | grep -c '^kind: Atelier')" 1
 
 uid=$(atelier '{.metadata.uid}')
-quiet kubectl patch atelier default --subresource=status --type=merge -p '{"status":{"managedTailorings":3}}'
+quiet kubectl wait atelier default --for=condition=SecretRefsValid --timeout=60s
+since='{.status.conditions[?(@.type=="SecretRefsValid")].lastTransitionTime}'
+status=$(atelier "$since")
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set atelier.spec.pricing.region=us-east-2
 expect "changed value" "$(atelier '{.spec.pricing.region}')" us-east-2
 expect "uid" "$(atelier '{.metadata.uid}')" "$uid"
-expect "status" "$(atelier '{.status.managedTailorings}')" 3
+expect "status of the controller" "$(atelier "$since")" "$status"
 
 step "rollback to the first revision, and an upgrade after it"
 quiet helm rollback sartor 1 -n "$ns"
@@ -66,12 +73,12 @@ step "uninstall keeps the CRDs, and a new install adopts them"
 quiet helm uninstall sartor -n "$ns"
 expect "CRDs" "$(kubectl get crd "${crds[@]/%/.$group}" -o name | wc -l | tr -d ' ')" 3
 expect "Atelier" "$(kubectl get atelier -o name)" ""
-quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/prometheus.yaml"
+quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/prometheus.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.prometheus.url}')" http://prometheus.monitoring:9090
 reset
 
 step "upgrade from $PREVIOUS without changing values"
-quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns" \
+install_previous \
   --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
 quiet kubectl apply -f "$here/existing-resources.yaml"
 before=$(deployments)
@@ -85,9 +92,13 @@ expect "own Atelier" "$(atelier '{.metadata.uid}')" "$own_uid"
 expect "Tailoring" "$(kubectl get tailoring example-api -n apps -o jsonpath='{.spec.analysisWindow}')" 168h
 
 step "the new CRDs keep the new status fields and reject 7d"
-quiet kubectl patch tailoring example-api -n apps --subresource=status --type=merge -p "$(cat "$here/status.json")"
-expect "status.changes" "$(kubectl get tailoring example-api -n apps -o jsonpath='{.status.changes[0].prNumber}')" 12
-expect "status.recommendationHistory" "$(kubectl get tailoring example-api -n apps -o jsonpath='{.status.recommendationHistory[0].time}')" 2026-12-01T00:00:00Z
+# A dry run returns what the API server would store, without a race against the running controller.
+status_field() {
+  kubectl patch tailoring example-api -n apps --subresource=status --type=merge --dry-run=server \
+    -p "$(cat "$here/status.json")" -o "jsonpath={.status.$1}"
+}
+expect "status.changes" "$(status_field 'changes[0].prNumber')" 12
+expect "status.recommendationHistory" "$(status_field 'recommendationHistory[0].time')" 2026-12-01T00:00:00Z
 if error=$(kubectl patch tailoring example-api -n apps --type=merge -p '{"spec":{"analysisWindow":"7d"}}' 2>&1); then
   expect "analysisWindow: 7d" accepted rejected
 fi
@@ -95,7 +106,7 @@ grep -q 'must be a duration' <<<"$error"
 echo "ok   analysisWindow: 7d is rejected"
 
 step "an Atelier the release doesn't own is never taken over"
-if error=$(helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" 2>&1); then
+if error=$(helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}" 2>&1); then
   expect "foreign Atelier" "taken over" refused
 fi
 grep -q 'invalid ownership metadata' <<<"$error"
@@ -104,20 +115,22 @@ quiet kubectl delete atelier default
 
 step "a new install updates CRDs that $PREVIOUS left behind"
 reset
-quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns"
+install_previous
 quiet helm uninstall sartor -n "$ns"
-quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml"
+quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
 
 step "upgrade from $PREVIOUS straight to a ClickHouse Atelier"
 reset
-quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns"
-quiet helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml"
+install_previous
+quiet helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
 
 step "discovery only in some namespaces"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values \
-  --set server.enabled=true --set server.autoDiscover.enabled=true --set 'server.autoDiscover.namespaces={apps}'
+  --set server.enabled=true --set server.autoDiscover.enabled=true --set 'server.autoDiscover.namespaces={apps}' \
+  --set controller.gitWriteback.trackPullRequests=true --set controller.gitWriteback.prCheckInterval=10m --wait
+echo "ok   controller and server start with the new flags"
 can() { kubectl auth can-i list deployments --as="system:serviceaccount:$ns:sartor-server" "$@" 2>/dev/null || true; }
 expect "list in apps" "$(can -n apps)" yes
 expect "list in default" "$(can -n default)" no

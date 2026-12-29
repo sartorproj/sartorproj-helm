@@ -8,6 +8,8 @@ release:
   namespace: sartor-system
 set:
   server.enabled: true
+  server.image.tag: main
+  controller.image.tag: main
 tests:
   - it: is off by default
     asserts:
