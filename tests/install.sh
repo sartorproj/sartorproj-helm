@@ -30,6 +30,8 @@ expect() { # <what> <actual> <expected>
 atelier() { kubectl get atelier default -o "jsonpath=$1"; }
 deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
 quiet() { "$@" >/dev/null; }
+# Waits, because the API server needs a moment to serve new CRDs.
+install_previous() { quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns" --wait "$@"; }
 reset() {
   helm uninstall sartor -n "$ns" --ignore-not-found >/dev/null 2>&1 || true
   # The API server starts to serve a CRD with its first request, and can't delete it cleanly before that.
@@ -76,7 +78,7 @@ expect "metrics source" "$(atelier '{.spec.prometheus.url}')" http://prometheus.
 reset
 
 step "upgrade from $PREVIOUS without changing values"
-quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns" \
+install_previous \
   --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
 quiet kubectl apply -f "$here/existing-resources.yaml"
 before=$(deployments)
@@ -113,14 +115,14 @@ quiet kubectl delete atelier default
 
 step "a new install updates CRDs that $PREVIOUS left behind"
 reset
-quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns"
+install_previous
 quiet helm uninstall sartor -n "$ns"
 quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
 
 step "upgrade from $PREVIOUS straight to a ClickHouse Atelier"
 reset
-quiet helm install sartor "$released" --version "$PREVIOUS" -n "$ns"
+install_previous
 quiet helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
 
