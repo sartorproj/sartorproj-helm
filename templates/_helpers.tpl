@@ -251,33 +251,26 @@ Name of a flag in extraArgs, without dashes and value.
 {{- end }}
 
 {{/*
-"true" when an image is a release up to version "last", else empty: include with
-(dict "image" .Values.server.image "ctx" $ "last" "0.3.0").
+"true" when an image is a release without the features added after 0.3.0, else
+empty: include with (dict "image" .Values.server.image "ctx" $).
 Only release tags are compared. Other tags and digests may hold any version.
 */}}
 {{- define "sartor.isOldImage" -}}
 {{- $tag := default .ctx.Chart.AppVersion .image.tag | toString }}
-{{- if and (not .image.digest) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare (printf "<=%s" .last) $tag) }}
+{{- if and (not .image.digest) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.3.0" $tag) }}
 {{- true }}
 {{- end }}
 {{- end }}
 
 {{/*
-Fail when an image is a release without the features that values ask for: include
-with the values for sartor.isOldImage, and "feature" (what is set), "component"
-and "effect" (what the image does). "last" defaults to 0.3.0.
+Fail when an image is a release without the features that values ask for:
+include with (dict "image" .Values.server.image "ctx" $ "component" "server" "feature" "what is set" "effect" "what the image does").
 */}}
 {{- define "sartor.requireNewerImage" -}}
-{{- $last := .last | default "0.3.0" }}
-{{- if include "sartor.isOldImage" (dict "image" .image "ctx" .ctx "last" $last) }}
-{{- fail (printf "%s needs an image newer than %s, but %s:%s %s. Set %s.image.tag to a newer version or remove the setting" .feature $last .image.repository (default .ctx.Chart.AppVersion .image.tag | toString) .effect .component) }}
+{{- if include "sartor.isOldImage" . }}
+{{- fail (printf "%s needs an image newer than 0.3.0, but %s:%s %s. Set %s.image.tag to a newer version or remove the setting" .feature .image.repository (default .ctx.Chart.AppVersion .image.tag | toString) .effect .component) }}
 {{- end }}
 {{- end }}
-
-{{/*
-The last sartor release that doesn't know target kinds.
-*/}}
-{{- define "sartor.targetKinds.lastWithout" -}}0.4.0{{- end }}
 
 {{/*
 What targetKinds means, as JSON:
@@ -363,7 +356,7 @@ RBAC rules to read the target kinds: include with
 Empty for a release that doesn't know them.
 */}}
 {{- define "sartor.targetKinds.rules" -}}
-{{- if not (include "sartor.isOldImage" (dict "image" .image "ctx" .ctx "last" (include "sartor.targetKinds.lastWithout" .))) }}
+{{- if not (include "sartor.isOldImage" .) }}
 {{- $verbs := .verbs }}
 {{- range $group, $resources := (include "sartor.targetKinds" .ctx | fromJson).resources }}
 - apiGroups: [{{ $group | quote }}]
@@ -426,10 +419,9 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- end }}
 {{- if include "sartor.targetKinds.config" . }}
-{{- $last := include "sartor.targetKinds.lastWithout" . }}
 {{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
 {{- if $config.enabled }}
-{{- include "sartor.requireNewerImage" (dict "image" $config.image "ctx" $ "component" $component "last" $last "effect" "exits on the unknown flag" "feature" "targetKinds") }}
+{{- include "sartor.requireNewerImage" (dict "image" $config.image "ctx" $ "component" $component "effect" "exits on the unknown flag" "feature" "targetKinds") }}
 {{- end }}
 {{- end }}
 {{- end }}

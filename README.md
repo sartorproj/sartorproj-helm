@@ -31,7 +31,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.5.0 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.3 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -40,12 +40,15 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ## Upgrading
 
-### To 0.5.0
+### From 0.3.2 to 0.3.3
 
-Sartor can size more than Deployments, StatefulSets and DaemonSets, for example an Argo Rollout or a CloudNativePG Cluster. See [Target kinds](#target-kinds).
+**With the default image tag, 0.2.0, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself.
+
+With images newer than 0.3.0, Sartor can size more than Deployments, StatefulSets and DaemonSets, for example an Argo Rollout or a CloudNativePG Cluster. See [Target kinds](#target-kinds).
 
 - **The controller gets more read access:** `get` and `list` on the kinds of the ten presets, in the whole cluster. With discovery, the server gets `list` on them. There is no new write access. Turn a preset off to leave its kinds out.
-- **This needs images newer than 0.4.0.** With an older release tag, nothing changes: the chart grants no such access, and refuses `targetKinds` settings, because these images exit with `flag provided but not defined`.
+- **Older release tags get no such access.** With them, the chart also refuses to turn a preset off and to add definitions, because these images exit with `flag provided but not defined`.
+- The Tailoring CRD now accepts other kinds in `spec.target`, whatever the image. An older controller reports such a Tailoring as `TargetNotFound`, with the message `unsupported target kind`. Others are not affected.
 - With the default `targetKinds`, the Deployments stay as they are. `--reuse-values` works.
 
 ### From 0.3.1 to 0.3.2
@@ -86,10 +89,9 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 |---------|-----------|----------------------------------|
 | `controller.gitWriteback.trackPullRequests`, `controller.gitWriteback.prCheckInterval` | controller | Exits with `flag provided but not defined`, so nothing is analysed |
 | `server.autoDiscover.enabled` | server | Exits with the same error, so there is no API and no data in the UI |
+| `targetKinds`, with a preset that is off or own definitions | controller and server | Exits with the same error |
 | `atelier.spec.metricsSource` with ClickHouse | controller and server | Ignores it: analysis fails with a Prometheus error, or uses `prometheus` when that is set too |
 | `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
-
-`targetKinds` needs images newer than 0.4.0 in the same way.
 
 Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
 
@@ -176,7 +178,7 @@ What to know:
 
 ## Target kinds
 
-Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resources that own pods. It changes the resource you own, not what an operator generates from it. Sartor has a preset for each of these, and all are on:
+Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resources that own pods. This needs images newer than 0.3.0; the default tag, 0.2.0, is older. It changes the resource you own, not what an operator generates from it. Sartor has a preset for each of these, and all are on:
 
 | Preset | Kinds |
 |--------|-------|
@@ -184,12 +186,14 @@ Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resource
 | `argo-rollouts` | Rollout |
 | `cloudnative-pg` | Cluster, Pooler |
 | `elastic` | Elasticsearch (ECK) |
-| `keda` | ScaledJob |
-| `kubernetes-batch` | CronJob, Job |
+| `keda` | ScaledJob (recognized, but not analyzed yet) |
+| `kubernetes-batch` | CronJob, Job (recognized, but not analyzed yet) |
 | `opstree-redis` | Redis, RedisCluster, RedisReplication, RedisSentinel (Opstree operator) |
 | `rabbitmq` | RabbitmqCluster |
 | `spotahome-redis` | RedisFailover (Spotahome operator) |
 | `strimzi` | Kafka, KafkaNodePool, KafkaConnect |
+
+[docs/target-kinds.md](https://github.com/sartorproj/sartor/blob/main/docs/target-kinds.md) in sartor tells how a Tailoring targets them, and describes every field of a definition.
 
 Operators don't have to be installed. Access to a kind that the cluster doesn't have does nothing, and you can install the operator later.
 

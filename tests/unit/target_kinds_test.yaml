@@ -138,7 +138,7 @@ tests:
         documentSelector: *controllerRole
         template: controller/rbac.yaml
   - it: neither passes settings nor needs them for a release without target kinds
-    set: {controller.image.tag: 0.4.0}
+    set: {controller.image.tag: 0.3.0}
     asserts:
       - notContains:
           path: rules
@@ -152,22 +152,56 @@ tests:
         documentSelector: *discoveryRole
         template: server/rbac.yaml
   - it: refuses settings with a release without target kinds
-    set: {controller.image.tag: v0.4.0, targetKinds.presets.keda.enabled: false}
+    set: {controller.image.tag: v0.3.0, targetKinds.presets.keda.enabled: false}
     asserts:
       - failedTemplate:
-          errorMessage: targetKinds needs an image newer than 0.4.0, but ghcr.io/sartorproj/sartor:v0.4.0 exits on the unknown flag. Set controller.image.tag to a newer version or remove the setting
+          errorMessage: targetKinds needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor:v0.3.0 exits on the unknown flag. Set controller.image.tag to a newer version or remove the setting
         template: controller/deployment.yaml
   - it: checks the image of the server too
-    set: {server.image.tag: 0.4.0, server.autoDiscover.enabled: false, targetKinds.presets.keda.enabled: false}
+    set: {server.image.tag: 0.3.0, server.autoDiscover.enabled: false, targetKinds.presets.keda.enabled: false}
     asserts:
       - failedTemplate:
-          errorPattern: ghcr.io/sartorproj/sartor-server:0.4.0 exits on the unknown flag
+          errorPattern: ghcr.io/sartorproj/sartor-server:0.3.0 exits on the unknown flag
         template: controller/deployment.yaml
-  - it: accepts the next release
-    set: {controller.image.tag: 0.5.0, server.image.tag: 0.5.0, targetKinds.presets.keda.enabled: false}
+  - it: installs with the default images, without access or settings
+    set: {controller.image.tag: "", server.image.tag: "", server.autoDiscover.enabled: false}
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [batch]}
+          any: true
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - hasDocuments: {count: 0}
+        template: target-kinds.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --target-kinds-config=/etc/sartor/target-kinds/config.yaml
+        template: controller/deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --target-kinds-config=/etc/sartor/target-kinds/config.yaml
+        template: server/deployment.yaml
+  - it: accepts presets that are set to on with the default images
+    set: {controller.image.tag: "", server.image.tag: "", server.autoDiscover.enabled: false, targetKinds.presets.keda.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: target-kinds.yaml
+  - it: accepts the next release, and gives it access
+    set: {controller.image.tag: 0.4.0, server.image.tag: v0.4.0, targetKinds.presets.keda.enabled: false}
     asserts:
       - hasDocuments: {count: 1}
         template: target-kinds.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list]}
+        documentSelector: *discoveryRole
+        template: server/rbac.yaml
   - it: rejects an unknown preset
     set: {targetKinds.presets.kafka.enabled: false}
     asserts:
