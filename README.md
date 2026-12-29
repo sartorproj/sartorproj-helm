@@ -70,6 +70,7 @@ When you move to sartor images newer than 0.3.0:
 - Upgrade the controller and the server together, with the same tag.
 - With `controller.gitWriteback.enabled=true` the controller also tracks its pull requests, with one request to the git provider per open pull request every 5 minutes. `controller.gitWriteback.trackPullRequests=false` turns this off, and with it verified savings.
 - The server also serves a read-only MCP endpoint on `/mcp`, **without checking API keys**. Set `server.extraArgs: ["--mcp-auth=true"]` to require them, or `["--enable-mcp=false"]` to turn it off, above all when an Ingress exposes the server.
+- If your Atelier has `spec.opencost.enabled: true`, the controller now checks that connection every 5 minutes; before, the setting had no effect there.
 - Read the release notes of [sartor](https://github.com/sartorproj/sartor/releases) for changed recommendations.
 
 ## Atelier
@@ -107,6 +108,8 @@ atelier:
           name: clickhouse-auth
     gitProvider: {type: github, secretRef: {name: git-credentials}}
 ```
+
+The presets `otel` and `signoz` know about CPU throttling only when the collector also scrapes cAdvisor's throttling counters. Without them, Sartor may lower the CPU of a container that its limit holds back, and warns about it; see [CPU throttling](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#clickhouse-throttling).
 
 **Prices**, without which savings have no cost figures. `source: opencost` uses the prices OpenCost measured and falls back to the built-in ones of `provider`:
 
