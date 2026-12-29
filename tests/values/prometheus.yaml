@@ -1,0 +1,16 @@
+atelier:
+  create: true
+  spec:
+    prometheus:
+      url: http://prometheus.monitoring:9090
+      clusterLabel: cluster
+    gitProvider:
+      type: github
+      secretRef:
+        name: git-credentials
+    opencost:
+      enabled: true
+      url: http://opencost.opencost:9003
+    pricing:
+      source: opencost
+      provider: aws

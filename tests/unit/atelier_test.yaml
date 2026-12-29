@@ -1,0 +1,69 @@
+suite: Atelier
+templates:
+  - atelier.yaml
+release:
+  name: sartor
+  namespace: sartor-system
+values:
+  - ../values/clickhouse.yaml
+tests:
+  - it: is off by default
+    set:
+      atelier.create: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: is a hook while the cluster doesn't know the kind
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: post-install,post-upgrade,post-rollback
+      - equal:
+          path: spec.metricsSource.clickhouse.secretRef
+          value: {name: clickhouse-auth, namespace: sartor-system}
+      - equal:
+          path: spec.gitProvider.secretRef.namespace
+          value: sartor-system
+  - it: is a normal object once the cluster knows the kind
+    capabilities:
+      apiVersions: [autoscaling.sartorproj.io/v1alpha1/Atelier]
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: metadata.annotations
+      - equal:
+          path: spec.pricing
+          value: {provider: aws, region: eu-west-1}
+  - it: replaces an Atelier that a hook created
+    capabilities:
+      apiVersions: [autoscaling.sartorproj.io/v1alpha1/Atelier]
+    kubernetesProvider:
+      scheme:
+        autoscaling.sartorproj.io/v1alpha1/Atelier:
+          gvr: {group: autoscaling.sartorproj.io, version: v1alpha1, resource: ateliers}
+          namespaced: false
+      objects:
+        - apiVersion: autoscaling.sartorproj.io/v1alpha1
+          kind: Atelier
+          metadata:
+            name: default
+            annotations: {helm.sh/hook: "post-install,post-upgrade,post-rollback"}
+    asserts:
+      - hasDocuments:
+          count: 2
+      - notExists:
+          path: metadata.annotations
+        documentIndex: 0
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+        documentIndex: 1
+  - it: rejects a Secret in another namespace
+    set:
+      atelier.spec.gitProvider.secretRef.namespace: other
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.gitProvider.secretRef.namespace must be empty or "sartor-system"

@@ -1,0 +1,30 @@
+# What a user of an older release may have, valid with its CRDs.
+apiVersion: autoscaling.sartorproj.io/v1alpha1
+kind: Atelier
+metadata:
+  name: default
+spec:
+  prometheus:
+    url: http://prometheus.monitoring:9090
+  gitProvider:
+    type: github
+    secretRef:
+      name: git-credentials
+      namespace: sartor-system
+---
+apiVersion: autoscaling.sartorproj.io/v1alpha1
+kind: Tailoring
+metadata:
+  name: example-api
+  namespace: apps
+spec:
+  target:
+    kind: Deployment
+    name: example-api
+  fitProfileRef:
+    name: balanced
+  analysisWindow: 168h
+  writeBack:
+    repository: example/platform
+    path: apps/example-api.yaml
+    type: raw

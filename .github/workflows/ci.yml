@@ -16,8 +16,19 @@ permissions:
 env:
   HELM_VERSION: v3.14.0
   KUBECONFORM_VERSION: v0.6.7
+  HELM_UNITTEST_VERSION: v1.0.3
 
 jobs:
+  crds:
+    name: CRDs match sartor
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Compare with the recorded sartor commit
+        run: scripts/sync-crds.sh --check
+
   lint:
     name: Lint Helm Chart
     runs-on: ubuntu-latest
@@ -56,6 +67,35 @@ jobs:
           helm template sartor . -n sartor-system > rendered.yaml
           kubeconform -strict -summary -skip CustomResourceDefinition rendered.yaml
 
+      # The install job checks the Atelier against its CRD.
+      - name: Render optional features and validate
+        run: |
+          helm template sartor . -n sartor-system -f tests/values/clickhouse.yaml -f tests/values/all-features.yaml > rendered.yaml
+          kubeconform -strict -summary -skip CustomResourceDefinition,Atelier rendered.yaml
+
+      - name: Run template tests
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION"
+          helm unittest -f 'tests/unit/*_test.yaml' .
+
+  install:
+    name: Install and upgrade on kind
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Create cluster
+        run: kind create cluster --wait 120s
+
+      - name: Install and upgrade
+        run: tests/install.sh
+
   package:
     name: Test Chart Packaging
     runs-on: ubuntu-latest
@@ -78,9 +118,27 @@ jobs:
           ls -la .helm-releases/
           tar -tzf .helm-releases/*.tgz
 
+      # The release workflow passes the chart between its jobs in the same way.
+      - name: Upload chart artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: helm-chart
+          path: .helm-releases/*.tgz
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Download chart artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: helm-chart
+          path: downloaded/
+
+      - name: Compare
+        run: diff -r .helm-releases downloaded
+
   push-oci:
     name: Push to GitHub Container Registry
-    needs: [lint, template, package]
+    needs: [crds, lint, template, install, package]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:

@@ -1,0 +1,14 @@
+{
+  "status": {
+    "changes": [
+      {
+        "prNumber": 12,
+        "state": "open",
+        "createdAt": "2026-12-01T10:00:00Z",
+        "before": [{ "name": "app", "requests": { "cpu": "1", "memory": "1Gi" } }],
+        "written": [{ "name": "app", "requests": { "cpu": "500m", "memory": "512Mi" } }]
+      }
+    ],
+    "recommendationHistory": [{ "time": "2026-12-01T00:00:00Z", "cpuRequestMilli": 500, "memoryRequestMiB": 512 }]
+  }
+}

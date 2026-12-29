@@ -1,0 +1,17 @@
+atelier:
+  create: true
+  spec:
+    metricsSource:
+      type: clickhouse
+      clickhouse:
+        url: http://clickhouse.monitoring:8123
+        preset: otel
+        secretRef:
+          name: clickhouse-auth
+    gitProvider:
+      type: github
+      secretRef:
+        name: git-credentials
+    pricing:
+      provider: aws
+      region: eu-west-1
