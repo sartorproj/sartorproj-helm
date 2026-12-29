@@ -200,7 +200,7 @@ because an older server exits on an unknown flag.
 {{- $d := $s.autoDiscover | default dict -}}
 - --addr=:8080
 - --enable-cors={{ $s.cors }}
-- --api-key-secret-name={{ $s.apiKeySecretName }}
+- --api-key-secret-name={{ $s.apiKeySecretName | default "" }}
 - --api-key-secret-namespace={{ include "sartor.namespace" . }}
 {{- if $d.enabled }}
 - --auto-discover=true

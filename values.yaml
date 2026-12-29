@@ -226,7 +226,9 @@ server:
     # -- Image pull policy
     pullPolicy: IfNotPresent
 
-  # -- Name of the Secret (in the release namespace) holding API keys. Without it the API is unauthenticated.
+  # -- Name of the Secret (in the release namespace) holding API keys, in entries named api-key or key-*. Without it the
+  # API is unauthenticated. With an image newer than 0.3.0, a Secret with another name than the default must exist, and
+  # "" turns authentication off.
   apiKeySecretName: sartor-api-keys
   # -- Send CORS headers (--enable-cors). Needed when the UI is served from another origin.
   cors: false

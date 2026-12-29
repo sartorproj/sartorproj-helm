@@ -17,7 +17,11 @@ Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
 {{- if .Values.server.enabled }}
 
 API server
-  The API is unauthenticated unless Secret {{ .Values.server.apiKeySecretName }} exists in {{ $ns }}.
+{{- if .Values.server.apiKeySecretName }}
+  The API is unauthenticated unless Secret {{ .Values.server.apiKeySecretName }} in {{ $ns }} has API keys.
+{{- else }}
+  The API is unauthenticated because server.apiKeySecretName is empty.
+{{- end }}
   kubectl port-forward -n {{ $ns }} svc/{{ include "sartor.server.fullname" . }} {{ .Values.server.service.port }}
 {{- if (.Values.server.autoDiscover | default dict).enabled }}
   Discovery report: /api/v1/discovery/report, ready after the first scan
