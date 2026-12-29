@@ -36,14 +36,20 @@ helm install sartor . -n sartor-system --create-namespace
 When a version is published from `main` or a tag, it is available as an OCI chart:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.0 -n sartor-system --create-namespace
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.1 -n sartor-system --create-namespace
 ```
 
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
 
-### From 0.2.x to 0.3.0
+### From 0.3.0 to 0.3.1
+
+Only the Tailoring CRD changes: it gets `status.observedTarget` and `status.changes[].target`, which name the workload that an analysis and a pull request belong to. Nothing has to be done, except with `crds.install=false`: then apply `files/crds` yourself.
+
+Without these fields, a controller that knows them can't record the target. After you edit a Tailoring, its recommendation then can't be applied until the next analysis.
+
+### From 0.2.x to 0.3.x
 
 No values have to change: with the same values, the Deployments stay as they are. `--reuse-values` works too.
 
@@ -62,7 +68,7 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 
 **With `crds.install=false`, apply the CRDs in `files/crds` yourself.** The API server drops status fields that the CRDs don't have, without an error: the recommendation history (`status.recommendationHistory`) and the pull request changes (`status.changes`) would be missing, and with them the fleet charts and verified savings. They can't be recovered later.
 
-**The new features need images newer than 0.3.0, and the default image tag is still 0.2.0.** The chart refuses these settings while a component they concern has a release tag up to 0.3.0:
+**The new features need images newer than 0.3.0, and the default image tag of charts 0.3.x is 0.2.0.** The chart refuses these settings while a component they concern has a release tag up to 0.3.0:
 
 | Setting | Component | What an older image does with it |
 |---------|-----------|----------------------------------|
@@ -72,6 +78,8 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 | `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
 
 Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
+
+`helm rollback` also puts the older CRDs back, and the API server then drops the status fields that they don't have. After going back to a chart 0.2.x or to images up to 0.3.0, the recommendation history and the pull request changes are lost. Tailorings and their recommendations stay.
 
 When you move to sartor images newer than 0.3.0:
 

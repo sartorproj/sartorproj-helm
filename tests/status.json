@@ -1,10 +1,12 @@
 {
   "status": {
+    "observedTarget": { "group": "apps", "kind": "Deployment", "namespace": "apps", "name": "example-api" },
     "changes": [
       {
         "prNumber": 12,
         "state": "open",
         "createdAt": "2026-12-01T10:00:00Z",
+        "target": { "group": "apps", "kind": "Deployment", "namespace": "apps", "name": "example-old" },
         "before": [{ "name": "app", "requests": { "cpu": "1", "memory": "1Gi" } }],
         "written": [{ "name": "app", "requests": { "cpu": "500m", "memory": "512Mi" } }]
       }
