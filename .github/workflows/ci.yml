@@ -73,14 +73,23 @@ jobs:
           helm template sartor . -n sartor-system -f tests/values/clickhouse.yaml -f tests/values/all-features.yaml > rendered.yaml
           kubeconform -strict -summary -skip CustomResourceDefinition,Atelier rendered.yaml
 
+      - name: Pass sartor's presets as definitions
+        run: tests/presets-as-definitions.sh
+
       - name: Run template tests
         run: |
           helm plugin install https://github.com/helm-unittest/helm-unittest --version "$HELM_UNITTEST_VERSION"
           helm unittest -f 'tests/unit/*_test.yaml' .
 
   install:
-    name: Install and upgrade on kind
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # the oldest and the newest Kubernetes version the chart is tested with
+          - {name: Install and upgrade on kind (Kubernetes 1.29), node: v1.29.14}
+          - {name: Install and upgrade on kind, node: v1.37.0}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -91,7 +100,7 @@ jobs:
           version: ${{ env.HELM_VERSION }}
 
       - name: Create cluster
-        run: kind create cluster --wait 120s
+        run: kind create cluster --image "kindest/node:${{ matrix.node }}" --wait 120s
 
       - name: Install and upgrade
         run: tests/install.sh

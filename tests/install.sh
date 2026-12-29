@@ -33,6 +33,13 @@ expect() { # <what> <actual> <expected>
 atelier() { kubectl get atelier default -o "jsonpath=$1"; }
 deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
 quiet() { "$@" >/dev/null; }
+# Whether a component may do something, by group. Also answers for kinds that aren't installed, unlike kubectl auth can-i.
+allowed() { # <component> <verb> <resource.group> [namespace]
+  jq -n --arg user "system:serviceaccount:$ns:sartor-$1" --arg verb "$2" --arg resource "${3%%.*}" --arg group "${3#*.}" --arg ns "${4:-}" \
+    '{apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview",
+      spec: {user: $user, resourceAttributes: {verb: $verb, resource: $resource, group: $group, namespace: $ns}}}' |
+    kubectl create -f - -o 'jsonpath={.status.allowed}'
+}
 # Waits, because the API server needs a moment to serve new CRDs.
 install_released() { quiet helm install sartor "$RELEASED" --version "$1" -n "$ns" --wait "${@:2}"; }
 reset() {
@@ -160,6 +167,63 @@ expect "list in apps" "$(can -n apps)" yes
 expect "list in default" "$(can -n default)" no
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set-json 'server.autoDiscover.namespaces=[]'
 expect "list everywhere without namespaces" "$(can -A)" yes
+
+step "target kinds: access to the kinds of the presets, none of them installed"
+expect "CRDs of the presets" "$(kubectl get crd -o name | grep -cvF "$group" || true)" 0
+for verb in get list; do
+  expect "controller may $verb Rollouts" "$(allowed controller "$verb" rollouts.argoproj.io)" true
+  expect "controller may $verb StrimziPodSets" "$(allowed controller "$verb" strimzipodsets.core.strimzi.io)" true
+done
+for verb in watch update patch delete; do
+  expect "controller may not $verb Rollouts" "$(allowed controller "$verb" rollouts.argoproj.io)" false
+done
+expect "server may list Rollouts" "$(allowed server list rollouts.argoproj.io)" true
+expect "server may not get Rollouts" "$(allowed server get rollouts.argoproj.io)" false
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set 'server.autoDiscover.namespaces={apps}' --wait
+expect "server may list Rollouts in apps" "$(allowed server list rollouts.argoproj.io apps)" true
+expect "server may not list Rollouts in default" "$(allowed server list rollouts.argoproj.io default)" false
+
+step "target kinds: a preset that is off, own definitions, and back"
+# The images don't know the flag yet, so their pods don't get ready here.
+defaults=$(deployments)
+revision() { helm list -n "$ns" -o json | jq -r '.[0].revision'; }
+config() { kubectl get configmap sartor-target-kinds -n "$ns" -o json 2>/dev/null | jq -r '.data["config.yaml"]'; }
+before=$(revision)
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values -f "$here/values/target-kinds.yaml" "${new_images[@]}"
+expect "RabbitmqClusters, off" "$(allowed controller list rabbitmqclusters.rabbitmq.com)" false
+expect "Kafkas, own definition" "$(allowed controller list kafkas.kafka.strimzi.io)" true
+expect "KafkaNodePools, still from the preset" "$(allowed controller list kafkanodepools.kafka.strimzi.io)" true
+expect "own kind" "$(allowed controller get apps.example.com)" true
+expect "own intermediate" "$(allowed controller get appsets.example.com)" true
+expect "discovery, own kind in apps" "$(allowed server list apps.example.com apps)" true
+expect "presets in the file" "$(config | grep -A9 '^presets:' | tr -d '\n')" "presets:  opstree-redis:    enabled: false  rabbitmq:    enabled: false"
+expect "components with the file" \
+  "$(deployments | grep -o '"--target-kinds-config=/etc/sartor/target-kinds/config.yaml"' | wc -l | tr -d ' ')" 2
+
+invalid() { # <what> <message> <helm arguments>
+  if error=$(helm upgrade sartor "$CHART" -n "$ns" --reuse-values "${@:3}" 2>&1); then expect "$1" accepted refused; fi
+  grep -qF "$2" <<<"$error" || expect "$1" "$error" "$2"
+  echo "ok   $1 is refused"
+}
+now=$(revision)
+invalid "an unknown preset" "there is no such preset" --set targetKinds.presets.kafka.enabled=false
+invalid "an unknown field" "podspec" --set 'targetKinds.definitions[0].kinds[0].components[0].podspec=spec'
+invalid "a definition for Secrets" "Secrets can't be a target kind" --set-json \
+  'targetKinds.definitions=[{"name":"mine","kinds":[{"kind":"Secret","resource":"secrets","versions":["v1"],"components":[{"name":"a","podSpec":"spec"}]}]}]'
+invalid "an image without target kinds" "needs an image newer than" --set-string controller.image.tag=0.4.0
+expect "revision after the refused upgrades" "$(revision)" "$now"
+
+quiet helm rollback sartor "$before" -n "$ns" --wait
+expect "Deployments after the rollback" "$(deployments)" "$defaults"
+expect "ConfigMap after the rollback" "$(config)" ""
+expect "RabbitmqClusters after the rollback" "$(allowed controller list rabbitmqclusters.rabbitmq.com)" true
+expect "own kind after the rollback" "$(allowed controller get apps.example.com)" false
+
+step "target kinds: a release without them gets no access"
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set-string controller.image.tag=0.3.0 \
+  --set-json 'controller.gitWriteback={"enabled":false,"trackPullRequests":"","prCheckInterval":""}'
+expect "controller 0.3.0" "$(allowed controller list rollouts.argoproj.io)" false
+expect "newer server" "$(allowed server list rollouts.argoproj.io apps)" true
 
 reset
 echo
