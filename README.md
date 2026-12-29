@@ -41,7 +41,10 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.1 to 0.3.2
 
-Nothing has to be done. `server.apiKeySecretName` can now be empty, which turns authentication off.
+Nothing has to be done, except with `crds.install=false`: then apply `files/crds` yourself.
+
+- The Tailoring CRD gets `spec.writeBack.includeInitContainers`, which lets Sartor write the values of native sidecars, and `role` in `status.lastAnalysis`, which tells sidecars and init containers from the others. Existing Tailorings write the same containers as before.
+- `server.apiKeySecretName` can now be empty, which turns authentication off.
 
 ### From 0.3.0 to 0.3.1
 
@@ -83,7 +86,7 @@ Set `controller.image.tag` and `server.image.tag` to a newer version to use them
 
 When you move to sartor images newer than 0.3.0:
 
-- Upgrade the controller and the server together, with the same tag.
+- Upgrade the controller and the server together, with the same tag. While they differ, for example after a rollback of only one, the MCP tool `apply_recommendations` can refuse workloads with sidecars or init containers until the controller has analysed them again. It never writes a wrong container.
 - With `controller.gitWriteback.enabled=true` the controller also tracks its pull requests, with one request to the git provider per open pull request every 5 minutes. `controller.gitWriteback.trackPullRequests=false` turns this off, and with it verified savings.
 - **Check the Secret with the API keys.** The server no longer starts without authentication when it can't tell whether keys are configured. It stops with an error when it can't read the Secret (with `rbac.create=false`, grant it `get`), when no entry named `api-key` or `key-*` has a value, and when `server.apiKeySecretName` names a Secret other than the default that doesn't exist. Installs without API keys stay open as before.
 - Changed API keys apply within 30 seconds, without a restart. That includes creating the Secret, which turns authentication on: give the UI a key too (`ui.apiKey`).
