@@ -13,7 +13,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.1}
+LAST=${LAST:-0.4.0}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
@@ -31,7 +31,11 @@ expect() { # <what> <actual> <expected>
   echo "ok   $1"
 }
 atelier() { kubectl get atelier default -o "jsonpath=$1"; }
-deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
+# Without the image tags, which follow the version of the chart.
+deployments() {
+  kubectl get deploy -n "$ns" -o json |
+    jq -cS '[.items[] | {(.metadata.name): .spec}] | walk(if type == "object" and has("image") then .image |= sub(":[^:]+$"; "") else . end)'
+}
 quiet() { "$@" >/dev/null; }
 # Waits, because the API server needs a moment to serve new CRDs.
 install_released() { quiet helm install sartor "$RELEASED" --version "$1" -n "$ns" --wait "${@:2}"; }
@@ -89,8 +93,9 @@ own_uid=$(atelier '{.metadata.uid}')
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values
 expect "Deployments with --reuse-values" "$(deployments)" "$before"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reset-values \
-  --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
+  --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true --wait
 expect "Deployments with the same values" "$(deployments)" "$before"
+echo "ok   the default images start"
 expect "own Atelier" "$(atelier '{.metadata.uid}')" "$own_uid"
 expect "Tailoring" "$(kubectl get tailoring example-api -n apps -o jsonpath='{.spec.analysisWindow}')" 168h
 

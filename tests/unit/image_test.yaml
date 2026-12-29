@@ -1,4 +1,6 @@
 suite: images that are too old
+chart:
+  appVersion: 0.2.0
 templates:
   - controller/deployment.yaml
 tests:
