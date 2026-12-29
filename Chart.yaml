@@ -2,8 +2,8 @@ apiVersion: v2
 name: sartor
 description: A Helm chart for Sartor - Kubernetes resource optimization via GitOps
 type: application
-version: 0.3.2
-appVersion: "0.2.0"
+version: 0.4.1
+appVersion: "0.4.0"
 keywords:
   - kubernetes
   - resource-optimization
