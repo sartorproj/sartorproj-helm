@@ -19,6 +19,9 @@ Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
 API server
   The API is unauthenticated unless Secret {{ .Values.server.apiKeySecretName }} exists in {{ $ns }}.
   kubectl port-forward -n {{ $ns }} svc/{{ include "sartor.server.fullname" . }} {{ .Values.server.service.port }}
+{{- if (.Values.server.autoDiscover | default dict).enabled }}
+  Discovery report: /api/v1/discovery/report, ready after the first scan
+{{- end }}
 {{- end }}
 {{- if .Values.ui.enabled }}
 
@@ -30,8 +33,12 @@ UI
 
 Next steps
   1. Create the credentials Secret(s) in {{ $ns }}. Sartor reads Secrets only in this namespace.
-  2. Create a cluster-scoped Atelier that points at your Prometheus-compatible metrics endpoint
-     and references those Secrets.
+{{- if (.Values.atelier | default dict).create }}
+  2. Check that the Atelier reaches your metrics: kubectl describe atelier {{ include "sartor.atelier.name" . }}
+{{- else }}
+  2. Create a cluster-scoped Atelier that points at your metrics (Prometheus-compatible or ClickHouse)
+     and references those Secrets, or set atelier.create=true and atelier.spec.
+{{- end }}
   3. Create a FitProfile and a Tailoring per workload. Start with spec.paused: true to review recommendations first.
 
 Docs: https://github.com/sartorproj/sartor

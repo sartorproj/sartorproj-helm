@@ -1,0 +1,42 @@
+{{- /*
+Helm looks up every kind of a release before it creates anything, so an Atelier
+next to its own CRD fails the first install. Three cases:
+
+1. The cluster doesn't know the kind yet: the Atelier is a hook, which Helm
+   creates after the CRDs. Always using a hook would delete and create the
+   Atelier on every upgrade, and lose it when its new spec is invalid.
+2. The cluster knows the kind: the Atelier is a normal object of the release.
+3. A hook created the live Atelier, so it isn't part of the release yet: Helm 3
+   would adopt it but ignore changed values, because it compares the values with
+   themselves. One more hook therefore removes it before Helm creates the normal
+   object (hook-succeeded deletes what the hook created).
+*/}}
+{{- define "sartor.atelier" -}}
+apiVersion: autoscaling.sartorproj.io/v1alpha1
+kind: Atelier
+metadata:
+  name: {{ include "sartor.atelier.name" .ctx }}
+  labels:
+    {{- include "sartor.labels" .ctx | nindent 4 }}
+  {{- with .hook }}
+  annotations:
+    helm.sh/hook: {{ . }}
+    helm.sh/hook-delete-policy: {{ $.deletePolicy }}
+    meta.helm.sh/release-name: {{ $.ctx.Release.Name }}
+    meta.helm.sh/release-namespace: {{ $.ctx.Release.Namespace }}
+  {{- end }}
+spec:
+  {{- include "sartor.atelier.spec" .ctx | nindent 2 }}
+{{- end }}
+{{- if (.Values.atelier | default dict).create }}
+{{- if not (.Capabilities.APIVersions.Has "autoscaling.sartorproj.io/v1alpha1/Atelier") }}
+{{- include "sartor.atelier" (dict "ctx" . "hook" "post-install,post-upgrade,post-rollback" "deletePolicy" "before-hook-creation") }}
+{{- else }}
+{{- include "sartor.atelier" (dict "ctx" .) }}
+{{- $live := lookup "autoscaling.sartorproj.io/v1alpha1" "Atelier" "" (include "sartor.atelier.name" .) | default dict }}
+{{- if hasKey (($live.metadata).annotations | default dict) "helm.sh/hook" }}
+---
+{{ include "sartor.atelier" (dict "ctx" . "hook" "pre-install,pre-upgrade" "deletePolicy" "before-hook-creation,hook-succeeded") }}
+{{- end }}
+{{- end }}
+{{- end }}

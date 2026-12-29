@@ -39,13 +39,7 @@ spec:
           image: {{ include "sartor.image" (dict "image" $s.image "ctx" $) | quote }}
           imagePullPolicy: {{ $s.image.pullPolicy }}
           args:
-            - --addr=:8080
-            - --enable-cors={{ $s.cors }}
-            - --api-key-secret-name={{ $s.apiKeySecretName }}
-            - --api-key-secret-namespace={{ include "sartor.namespace" . }}
-            {{- with $s.extraArgs }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
+            {{- include "sartor.server.args" . | nindent 12 }}
           {{- with $s.extraEnv }}
           env:
             {{- toYaml . | nindent 12 }}

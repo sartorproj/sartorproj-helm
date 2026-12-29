@@ -45,6 +45,59 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "sartor.server.serviceAccountName" . }}
     namespace: {{ include "sartor.namespace" . }}
+{{- $d := $s.autoDiscover | default dict }}
+{{- if $d.enabled }}
+---
+# What a scan reads, in all namespaces or only in server.autoDiscover.namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "sartor.server.fullname" . }}-discovery
+  labels:
+    {{- include "sartor.server.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling.k8s.io"]
+    resources: ["verticalpodautoscalers"]
+    verbs: ["list"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["resourcequotas", "limitranges"]
+    verbs: ["list"]
+  {{- if not (.Values.atelier | default dict).create }}
+  # Without an Atelier, a scan looks for Prometheus among the Services.
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["list"]
+  {{- end }}
+{{- range $d.namespaces | default (list "") }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ ternary "RoleBinding" "ClusterRoleBinding" (ne . "") }}
+metadata:
+  name: {{ include "sartor.server.fullname" $ }}-discovery
+  {{- with . }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- include "sartor.server.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sartor.server.fullname" $ }}-discovery
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.server.serviceAccountName" $ }}
+    namespace: {{ include "sartor.namespace" $ }}
+{{- end }}
+{{- end }}
 ---
 # API keys and Atelier credentials, release namespace only.
 apiVersion: rbac.authorization.k8s.io/v1
