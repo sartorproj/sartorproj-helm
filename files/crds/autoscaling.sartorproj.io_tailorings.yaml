@@ -64,13 +64,39 @@ spec:
                 description: |-
                   AnalysisWindow is the time window for metrics analysis.
                   Overrides the Atelier's defaultAnalysisWindow.
+                maxLength: 64
                 type: string
+                x-kubernetes-validations:
+                - message: must be a duration in hours, minutes and seconds, such
+                    as 168h or 1h30m; days are not supported, so write 168h instead
+                    of 7d
+                  rule: self.matches('^[+-]?(0|(([0-9]+[.]?[0-9]*|[.][0-9]+)(ns|us|µs|μs|ms|s|m|h))+)$')
+                    && duration(self) <= duration('2562047h')
               excludeContainers:
                 description: ExcludeContainers is a list of container names to exclude
                   from optimization.
                 items:
                   type: string
                 type: array
+              fitProfileMinConfidence:
+                description: |-
+                  FitProfileMinConfidence is the confidence from which fitProfileMode auto
+                  uses the recommended settings. Defaults to 80.
+                format: int32
+                maximum: 100
+                minimum: 0
+                type: integer
+              fitProfileMode:
+                description: |-
+                  FitProfileMode is recommend (the default) to only report the strategy
+                  settings that suit the usage pattern of the workload in
+                  status.profileRecommendation, or auto to also size the workload with
+                  them once two analyses in a row agree. fitProfileRef applies until then
+                  and whenever the confidence is below fitProfileMinConfidence.
+                enum:
+                - recommend
+                - auto
+                type: string
               fitProfileRef:
                 description: |-
                   FitProfileRef references a FitProfile to use for optimization.
@@ -349,6 +375,310 @@ spec:
                 description: BranchName is the name of the branch created for this
                   recommendation.
                 type: string
+              changes:
+                description: |-
+                  Changes records the pull or merge requests Sartor opened, newest first.
+                  The controller keeps the newest 10.
+                items:
+                  description: |-
+                    ChangeRecord is one pull or merge request (PR or MR) Sartor opened for the
+                    workload: the resources it changes and what became of it.
+                  properties:
+                    baseline:
+                      description: |-
+                        Baseline holds the signals of the written containers from the last
+                        analysis before the merge; until then, before Sartor's last commit. An
+                        absent value is unknown.
+                      items:
+                        description: |-
+                          ContainerSignals are the signs, over the analysis window, that a container
+                          ran short of CPU or memory. An absent value is unknown, never zero.
+                        properties:
+                          cpuThrottledPercent:
+                            description: |-
+                              CPUThrottledPercent is the share of CPU scheduling periods in which the
+                              container was throttled, over all pods. It is 0 for a container without
+                              a CPU limit, which cannot be throttled; noCPULimit is true then.
+                            format: int32
+                            maximum: 100
+                            minimum: 0
+                            type: integer
+                          lastOOMKill:
+                            description: LastOOMKill is the time of the latest OOM
+                              kill, to within five minutes.
+                            format: date-time
+                            type: string
+                          name:
+                            description: Name is the container name.
+                            type: string
+                          noCPULimit:
+                            description: |-
+                              NoCPULimit is true when the container has no CPU limit, neither its own
+                              nor a LimitRange default.
+                            type: boolean
+                          oomKills:
+                            description: OOMKills is the number of OOM kills over
+                              all pods.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                          restarts:
+                            description: Restarts is the number of container restarts
+                              over all pods.
+                            format: int32
+                            minimum: 0
+                            type: integer
+                        required:
+                        - name
+                        type: object
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    baselineWindow:
+                      description: BaselineWindow is the period Baseline covers.
+                      type: string
+                    before:
+                      description: |-
+                        Before holds the live requests and limits of the written containers
+                        from before Sartor's first commit. It is empty when the PR or MR was
+                        opened before records were kept.
+                      items:
+                        description: ContainerResourcesRecord is the requests and
+                          limits of one container.
+                        properties:
+                          limits:
+                            description: Limits describes the maximum amount of compute
+                              resources allowed.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                          name:
+                            description: Name is the container name.
+                            type: string
+                          requests:
+                            description: Requests describes the minimum amount of
+                              compute resources required.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                        required:
+                        - name
+                        type: object
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    createdAt:
+                      description: |-
+                        CreatedAt is when Sartor first wrote to the PR or MR. For one opened
+                        before records were kept it is the last known write or merge time.
+                      format: date-time
+                      type: string
+                    mergeCommitSHA:
+                      description: MergeCommitSHA is the commit the merge left on
+                        the base branch.
+                      type: string
+                    mergedAt:
+                      description: MergedAt is the merge time reported by the Git
+                        provider.
+                      format: date-time
+                      type: string
+                    prNumber:
+                      description: PRNumber is the PR number, or the MR iid on GitLab.
+                      type: integer
+                    prUrl:
+                      description: PRUrl is the web URL of the PR or MR.
+                      type: string
+                    provider:
+                      description: Provider is the type of the Git provider, such
+                        as github or gitlab.
+                      type: string
+                    replicas:
+                      description: |-
+                        Replicas is the workload's desired replica count at the last analysis
+                        before the merge was seen; until then, at the last analysis before
+                        CreatedAt. Unset when the metrics backend did not report it.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    rolledOutAt:
+                      description: |-
+                        RolledOutAt is when an analysis first saw the written values live, which
+                        can be up to one analysis interval after they were rolled out.
+                      format: date-time
+                      type: string
+                    state:
+                      description: State is open, merged, or closed without merging.
+                      enum:
+                      - open
+                      - merged
+                      - closed
+                      type: string
+                    verification:
+                      description: |-
+                        Verification tells whether the workload still had enough CPU and memory
+                        after the merge. Unset until the PR or MR is merged.
+                      properties:
+                        after:
+                          description: After holds the signals of the written containers
+                            since RolledOutAt.
+                          items:
+                            description: |-
+                              ContainerSignals are the signs, over the analysis window, that a container
+                              ran short of CPU or memory. An absent value is unknown, never zero.
+                            properties:
+                              cpuThrottledPercent:
+                                description: |-
+                                  CPUThrottledPercent is the share of CPU scheduling periods in which the
+                                  container was throttled, over all pods. It is 0 for a container without
+                                  a CPU limit, which cannot be throttled; noCPULimit is true then.
+                                format: int32
+                                maximum: 100
+                                minimum: 0
+                                type: integer
+                              lastOOMKill:
+                                description: LastOOMKill is the time of the latest
+                                  OOM kill, to within five minutes.
+                                format: date-time
+                                type: string
+                              name:
+                                description: Name is the container name.
+                                type: string
+                              noCPULimit:
+                                description: |-
+                                  NoCPULimit is true when the container has no CPU limit, neither its own
+                                  nor a LimitRange default.
+                                type: boolean
+                              oomKills:
+                                description: OOMKills is the number of OOM kills over
+                                  all pods.
+                                format: int32
+                                minimum: 0
+                                type: integer
+                              restarts:
+                                description: Restarts is the number of container restarts
+                                  over all pods.
+                                format: int32
+                                minimum: 0
+                                type: integer
+                            required:
+                            - name
+                            type: object
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        checkedAt:
+                          description: CheckedAt is when the phase was last evaluated.
+                          format: date-time
+                          type: string
+                        message:
+                          description: Message explains the phase and names the evidence.
+                          type: string
+                        observeUntil:
+                          description: |-
+                            ObserveUntil is when the observation ends. The result follows with the
+                            next analysis. Unset before the written values are live.
+                          format: date-time
+                          type: string
+                        phase:
+                          description: |-
+                            Phase is AwaitingRollout until the written values are live, then
+                            Observing, and finally Verified, Regressed or Inconclusive.
+                          enum:
+                          - AwaitingRollout
+                          - Observing
+                          - Verified
+                          - Regressed
+                          - Inconclusive
+                          type: string
+                      required:
+                      - phase
+                      type: object
+                    written:
+                      description: |-
+                        Written holds the last requests and limits written to Git. A value
+                        that is absent was not written. It is empty when Before is.
+                      items:
+                        description: ContainerResourcesRecord is the requests and
+                          limits of one container.
+                        properties:
+                          limits:
+                            description: Limits describes the maximum amount of compute
+                              resources allowed.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                          name:
+                            description: Name is the container name.
+                            type: string
+                          requests:
+                            description: Requests describes the minimum amount of
+                              compute resources required.
+                            properties:
+                              cpu:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: CPU is the CPU resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              memory:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                description: Memory is the memory resource value.
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                            type: object
+                        required:
+                        - name
+                        type: object
+                      type: array
+                      x-kubernetes-list-type: atomic
+                  required:
+                  - before
+                  - createdAt
+                  - prNumber
+                  - state
+                  - written
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               commitSha:
                 description: CommitSHA is the SHA of the commit created for this recommendation.
                 type: string
@@ -421,8 +751,10 @@ spec:
                 type: integer
               ignored:
                 description: |-
-                  Ignored indicates the PR was closed with a sartor-ignore label.
-                  When true, the Tailoring should be paused.
+                  Ignored indicates the last pull request was closed without merging and
+                  carries the sartor-ignore label. While true, Sartor keeps analyzing the
+                  workload and updating its recommendation, but writes nothing to Git.
+                  Reopening the pull request or removing the label clears it.
                 type: boolean
               lastAnalysis:
                 description: LastAnalysis contains the results of the most recent
@@ -431,6 +763,123 @@ spec:
                   analysisWindow:
                     description: AnalysisWindow is the time window used for analysis.
                     type: string
+                  confidence:
+                    description: |-
+                      Confidence tells how far the recommendation can be trusted, and why.
+                      Unset for analyses made before it was introduced.
+                    properties:
+                      level:
+                        description: |-
+                          Level is high from a score of 80, medium from 50 and low below. Sartor
+                          does not lower requests or limits by itself while it is low.
+                        enum:
+                        - high
+                        - medium
+                        - low
+                        type: string
+                      reasons:
+                        description: |-
+                          Reasons are what lowered the score, the largest impact first. Empty
+                          when nothing did.
+                        items:
+                          description: ConfidenceReason is one thing that lowered
+                            the confidence.
+                          properties:
+                            code:
+                              description: |-
+                                Code identifies the reason: ShortHistory, RecentRollout, ShortLivedPods,
+                                QuietWindow, WindowsDisagree or MissingSignals. More may be added.
+                              type: string
+                            impact:
+                              description: Impact is the number of points this took
+                                off the score.
+                              format: int32
+                              maximum: 100
+                              minimum: 0
+                              type: integer
+                            message:
+                              description: Message names the evidence.
+                              type: string
+                          required:
+                          - code
+                          - impact
+                          - message
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      score:
+                        description: Score is 100 minus the impact of every reason,
+                          and at least 0.
+                        format: int32
+                        maximum: 100
+                        minimum: 0
+                        type: integer
+                      windows:
+                        description: |-
+                          Windows holds the usage over the analysis window and, when it could be
+                          read, over the longer window it was compared with.
+                        items:
+                          description: WindowUsage is the usage over one window that
+                            ends at the analysis.
+                          properties:
+                            containers:
+                              description: Containers holds the usage of each analyzed
+                                container.
+                              items:
+                                description: |-
+                                  ContainerWindowUsage is the usage of the busiest pod's container over a
+                                  window. An absent value is unknown.
+                                properties:
+                                  name:
+                                    description: Name is the container name.
+                                    type: string
+                                  p95CPU:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  p95Memory:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  p99CPU:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                  p99Memory:
+                                    anyOf:
+                                    - type: integer
+                                    - type: string
+                                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                    x-kubernetes-int-or-string: true
+                                required:
+                                - name
+                                type: object
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            dataFrom:
+                              description: |-
+                                DataFrom is the first usage sample in the window, of the container whose
+                                usage starts last. Unset when unknown.
+                              format: date-time
+                              type: string
+                            window:
+                              description: Window is the length of the window.
+                              type: string
+                          required:
+                          - window
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    required:
+                    - level
+                    - score
+                    type: object
                   containers:
                     description: Containers contains per-container recommendations.
                     items:
@@ -1085,6 +1534,8 @@ spec:
                                     - Autoscaler
                                     - LimitRange
                                     - NodeAllocatable
+                                    - OOMHistory
+                                    - CPUThrottling
                                     type: string
                                   message:
                                     description: Message explains what the guard checked
@@ -1518,6 +1969,54 @@ spec:
                     description: SavingsEstimate is the estimated monthly cost savings
                       (if OpenCost is enabled).
                     type: string
+                  signals:
+                    description: |-
+                      Signals holds the CPU throttling, OOM kills and restarts of the
+                      containers over the analysis window, sorted by name.
+                    items:
+                      description: |-
+                        ContainerSignals are the signs, over the analysis window, that a container
+                        ran short of CPU or memory. An absent value is unknown, never zero.
+                      properties:
+                        cpuThrottledPercent:
+                          description: |-
+                            CPUThrottledPercent is the share of CPU scheduling periods in which the
+                            container was throttled, over all pods. It is 0 for a container without
+                            a CPU limit, which cannot be throttled; noCPULimit is true then.
+                          format: int32
+                          maximum: 100
+                          minimum: 0
+                          type: integer
+                        lastOOMKill:
+                          description: LastOOMKill is the time of the latest OOM kill,
+                            to within five minutes.
+                          format: date-time
+                          type: string
+                        name:
+                          description: Name is the container name.
+                          type: string
+                        noCPULimit:
+                          description: |-
+                            NoCPULimit is true when the container has no CPU limit, neither its own
+                            nor a LimitRange default.
+                          type: boolean
+                        oomKills:
+                          description: OOMKills is the number of OOM kills over all
+                            pods.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                        restarts:
+                          description: Restarts is the number of container restarts
+                            over all pods.
+                          format: int32
+                          minimum: 0
+                          type: integer
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
                   timestamp:
                     description: Timestamp is when the analysis was performed.
                     format: date-time
@@ -1569,6 +2068,147 @@ spec:
               prUrl:
                 description: PRUrl is the URL of the Pull Request.
                 type: string
+              profileRecommendation:
+                description: |-
+                  ProfileRecommendation is the usage pattern of the workload at the last
+                  analysis and the strategy settings that suit it.
+                properties:
+                  applied:
+                    description: |-
+                      Applied is true when the analysis used these settings instead of the
+                      ones of the FitProfile. Only fitProfileMode auto does that.
+                    type: boolean
+                  confidence:
+                    description: Confidence is how certain the pattern is.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  evaluatedAt:
+                    description: EvaluatedAt is the time of the analysis.
+                    format: date-time
+                    type: string
+                  evidence:
+                    description: Evidence holds the measured values the pattern is
+                      based on.
+                    items:
+                      description: PatternEvidence is one measured value a usage pattern
+                        is based on.
+                      properties:
+                        key:
+                          description: Key identifies the value, for example autocorrelation24h.
+                          type: string
+                        label:
+                          description: Label describes the value.
+                          type: string
+                        value:
+                          description: Value is the measured value.
+                          type: string
+                      required:
+                      - key
+                      - label
+                      - value
+                      type: object
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  fitProfileRef:
+                    description: FitProfileRef is an existing FitProfile with about
+                      these settings.
+                    properties:
+                      name:
+                        description: Name is the name of the FitProfile to use.
+                        type: string
+                      namespace:
+                        description: |-
+                          Namespace is the namespace of the FitProfile.
+                          If not specified, uses the same namespace as the Tailoring.
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  matchesActive:
+                    description: |-
+                      MatchesActive is true when the analysis used about these settings,
+                      because the FitProfile has them or because they were applied.
+                    type: boolean
+                  parameters:
+                    description: |-
+                      Parameters are the recommended strategy parameters, in the format of
+                      FitProfile spec.parameters. Parameters it leaves out keep their defaults.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                  pattern:
+                    description: |-
+                      Pattern is the usage pattern: steady, bursty, seasonal, hpaDriven,
+                      constrained, irregular or unknown.
+                    type: string
+                  reason:
+                    description: Reason explains the recommendation in one sentence.
+                    type: string
+                  strategy:
+                    description: |-
+                      Strategy is the recommended strategy. When the pattern is unknown it is
+                      the strategy in use.
+                    type: string
+                required:
+                - applied
+                - confidence
+                - evaluatedAt
+                - matchesActive
+                - pattern
+                - reason
+                - strategy
+                type: object
+              provisioning:
+                description: |-
+                  Provisioning tells whether the workload requested too much or too
+                  little at the last analysis.
+                enum:
+                - ok
+                - overProvisioned
+                - underProvisioned
+                - unknown
+                type: string
+              recommendationHistory:
+                description: |-
+                  RecommendationHistory holds one point per UTC day with a successful
+                  analysis, oldest first. The controller keeps the newest 35.
+                items:
+                  description: |-
+                    RecommendationPoint is the recommendation of one UTC day: the requests of
+                    one pod if the recommendation were applied, summed over the containers of
+                    the day's last analysis.
+                  properties:
+                    cpuRequestMilli:
+                      description: |-
+                        CPURequestMilli is the CPU request per pod in millicores. A container
+                        without a recommended request counts at its current one; unset when a
+                        container has neither.
+                      format: int64
+                      type: integer
+                    memoryRequestMiB:
+                      description: |-
+                        MemoryRequestMiB is the memory request per pod in MiB, rounded up. A
+                        container without a recommended request counts at its current one;
+                        unset when a container has neither.
+                      format: int64
+                      type: integer
+                    replicas:
+                      description: |-
+                        Replicas is the target workload's desired replica count at that
+                        analysis. Unset when the metrics backend did not report it.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                    time:
+                      description: Time is when the day's last analysis was performed.
+                      format: date-time
+                      type: string
+                  required:
+                  - time
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               scaling:
                 description: |-
                   Scaling explains how the last recommendation accounts for the

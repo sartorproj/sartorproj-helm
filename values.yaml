@@ -54,6 +54,13 @@ controller:
     # -- Let the controller open GitOps pull requests (--enable-git-writeback).
     # Needs no extra cluster RBAC: writes go to the git provider, credentials come from the Atelier secret.
     enabled: false
+    # -- Record when Sartor's pull requests are merged or closed (--track-pull-requests): true or false.
+    # Empty follows `enabled`. Set it to true when only the server's MCP tools open pull requests.
+    # Needs an image with that flag (newer than 0.3.0).
+    trackPullRequests: ""
+    # -- Time between checks of an open pull request (--pr-check-interval), at least 1m. Empty uses the controller's default, 5m.
+    # Needs an image with that flag (newer than 0.3.0).
+    prCheckInterval: ""
 
   leaderElection:
     # -- Enable leader election (--leader-elect). Required when replicaCount > 1.
@@ -158,6 +165,17 @@ controller:
   # -- Pod labels
   podLabels: {}
 
+atelier:
+  # -- Create the Atelier, Sartor's cluster-wide configuration. The controller uses only one: leave this off when you
+  # manage an Atelier yourself. Helm never deletes it, neither on uninstall nor when you turn this off again.
+  create: false
+  # -- Name of the Atelier
+  name: default
+  # -- Spec of the Atelier, passed on as it is. See the README for examples (Prometheus, ClickHouse, prices) and
+  # docs/configuration.md in sartorproj/sartor for all fields. Credentials belong in Secrets in the release namespace;
+  # the chart fills in the namespace of every secretRef.
+  spec: {}
+
 argocd:
   # -- Grant read on argoproj.io Applications (and update/patch for refreshes) to the controller and server.
   # Only needed when an Atelier sets spec.argocd.enabled.
@@ -183,6 +201,20 @@ server:
   apiKeySecretName: sartor-api-keys
   # -- Send CORS headers (--enable-cors). Needed when the UI is served from another origin.
   cors: false
+
+  autoDiscover:
+    # -- Scan all workloads at start and on an interval, with or without a Tailoring, and serve the savings report on
+    # /api/v1/discovery/report (--auto-discover). Only reads. Grants the server list on workloads, autoscalers,
+    # resource quotas and limit ranges. Needs an image with that flag (newer than 0.3.0).
+    enabled: false
+    # -- Time from the end of a scan to the next one (--auto-discover-interval), at least 5m
+    interval: 6h
+    # -- Namespaces to scan (--auto-discover-namespaces). They must exist: the permissions are then granted only there.
+    # Empty scans the whole cluster.
+    namespaces: []
+    # -- Name of this cluster in the metrics (--auto-discover-cluster). Required when the Atelier sets
+    # prometheus.clusterLabel or metricsSource.clickhouse.clusterAttribute, and must be empty otherwise.
+    cluster: ""
 
   # -- Extra server arguments
   extraArgs: []

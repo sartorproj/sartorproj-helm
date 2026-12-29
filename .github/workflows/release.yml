@@ -8,8 +8,6 @@ on:
 permissions:
   contents: write
   packages: write
-  pages: write
-  id-token: write
 
 jobs:
   release:
@@ -47,11 +45,14 @@ jobs:
           mkdir -p .helm-releases
           helm package . -d .helm-releases/
 
+      # upload-artifact skips hidden directories, and without a file it only warns.
       - name: Upload chart artifact
         uses: actions/upload-artifact@v5
         with:
           name: helm-chart
           path: .helm-releases/*.tgz
+          include-hidden-files: true
+          if-no-files-found: error
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -83,6 +84,7 @@ jobs:
           path: .helm-releases/
 
       - name: Login to GitHub Container Registry
+        id: login
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
@@ -93,5 +95,5 @@ jobs:
           done
 
       - name: Logout from registry
-        if: always()
+        if: always() && steps.login.outcome == 'success'
         run: helm registry logout ghcr.io

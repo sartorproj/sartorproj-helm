@@ -1,0 +1,137 @@
+suite: discovery
+templates:
+  - controller/deployment.yaml
+  - server/deployment.yaml
+  - server/rbac.yaml
+release:
+  name: sartor
+  namespace: sartor-system
+set:
+  server.enabled: true
+tests:
+  - it: is off by default
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --addr=:8080
+            - --enable-cors=false
+            - --api-key-secret-name=sartor-api-keys
+            - --api-key-secret-namespace=sartor-system
+        template: server/deployment.yaml
+      - containsDocument:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRole
+          name: sartor-server-discovery
+          any: true
+        not: true
+        template: server/rbac.yaml
+  - it: scans the whole cluster
+    set:
+      server.autoDiscover.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover=true
+        template: server/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover-interval=6h
+        template: server/deployment.yaml
+      - equal:
+          path: roleRef.name
+          value: sartor-server-discovery
+        documentSelector:
+          path: $[?(@.kind == "ClusterRoleBinding")].metadata.name
+          value: sartor-server-discovery
+        template: server/rbac.yaml
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["services"]
+            verbs: ["list"]
+        documentSelector:
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-server-discovery
+        template: server/rbac.yaml
+  - it: scans some namespaces, with permissions only there
+    set:
+      server.autoDiscover.enabled: true
+      server.autoDiscover.namespaces: [apps, shop]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover-namespaces=apps,shop
+        template: server/deployment.yaml
+      - containsDocument:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          name: sartor-server-discovery
+          namespace: shop
+          any: true
+        template: server/rbac.yaml
+      - containsDocument:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          name: sartor-server-discovery
+          any: true
+        not: true
+        template: server/rbac.yaml
+  - it: doesn't list Services with an Atelier, and passes its cluster
+    set:
+      server.autoDiscover.enabled: true
+      server.autoDiscover.cluster: prod
+      atelier.create: true
+      atelier.spec: {prometheus: {url: "http://prometheus:9090", clusterLabel: cluster}}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover-cluster=prod
+        template: server/deployment.yaml
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["services"]
+            verbs: ["list"]
+        documentSelector:
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-server-discovery
+        template: server/rbac.yaml
+  - it: needs the cluster when Prometheus has a cluster label
+    set:
+      server.autoDiscover.enabled: true
+      atelier.create: true
+      atelier.spec: {prometheus: {url: "http://prometheus:9090", clusterLabel: cluster}}
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.prometheus.clusterLabel is set, so server.autoDiscover needs server.autoDiscover.cluster
+        template: controller/deployment.yaml
+  - it: needs the cluster when ClickHouse has a cluster attribute
+    set:
+      server.autoDiscover.enabled: true
+      atelier.create: true
+      atelier.spec: {metricsSource: {type: clickhouse, clickhouse: {url: "http://clickhouse:8123", clusterAttribute: k8s.cluster.name}}}
+    asserts:
+      - failedTemplate:
+          errorPattern: metricsSource.clickhouse.clusterAttribute is set
+        template: controller/deployment.yaml
+  - it: rejects a cluster that the metrics can't tell apart
+    set:
+      server.autoDiscover.enabled: true
+      server.autoDiscover.cluster: prod
+      atelier.create: true
+      atelier.spec: {prometheus: {url: "http://prometheus:9090"}}
+    asserts:
+      - failedTemplate:
+          errorPattern: server.autoDiscover.cluster needs atelier.spec.prometheus.clusterLabel
+        template: controller/deployment.yaml
+  - it: needs the server
+    set:
+      server.enabled: false
+      server.autoDiscover.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: server.autoDiscover.enabled=true requires server.enabled=true
+        template: controller/deployment.yaml

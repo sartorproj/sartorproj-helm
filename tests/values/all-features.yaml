@@ -1,0 +1,16 @@
+controller:
+  oomPatching:
+    enabled: true
+  gitWriteback:
+    enabled: true
+    trackPullRequests: true
+    prCheckInterval: 10m
+argocd:
+  enabled: true
+server:
+  enabled: true
+  autoDiscover:
+    enabled: true
+    namespaces: [apps, shop]
+ui:
+  enabled: true

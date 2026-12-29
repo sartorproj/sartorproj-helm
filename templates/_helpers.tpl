@@ -162,7 +162,9 @@ so the default upstream is the fully qualified server Service.
 
 {{/*
 Controller arguments. Safety flags are always passed explicitly so the
-rendered manifest documents what the controller is allowed to do.
+rendered manifest documents what the controller is allowed to do. Flags newer
+than the default image are only passed when their value is set, because an
+older controller exits on an unknown flag.
 */}}
 {{- define "sartor.controller.args" -}}
 {{- $c := .Values.controller -}}
@@ -176,10 +178,74 @@ rendered manifest documents what the controller is allowed to do.
 {{- end }}
 - --enable-oom-patching={{ $c.oomPatching.enabled }}
 - --enable-git-writeback={{ $c.gitWriteback.enabled }}
+{{- if kindIs "bool" $c.gitWriteback.trackPullRequests }}
+- --track-pull-requests={{ $c.gitWriteback.trackPullRequests }}
+{{- end }}
+{{- with $c.gitWriteback.prCheckInterval }}
+- --pr-check-interval={{ . }}
+{{- end }}
 - --analysis-interval={{ $c.analysisInterval }}
 {{- with $c.extraArgs }}
 {{ toYaml . }}
 {{- end }}
+{{- end }}
+
+{{/*
+Server arguments. The discovery flags are only passed when discovery is on,
+because an older server exits on an unknown flag.
+*/}}
+{{- define "sartor.server.args" -}}
+{{- $s := .Values.server -}}
+{{- $d := $s.autoDiscover | default dict -}}
+- --addr=:8080
+- --enable-cors={{ $s.cors }}
+- --api-key-secret-name={{ $s.apiKeySecretName }}
+- --api-key-secret-namespace={{ include "sartor.namespace" . }}
+{{- if $d.enabled }}
+- --auto-discover=true
+{{- with $d.interval }}
+- --auto-discover-interval={{ . }}
+{{- end }}
+{{- with $d.namespaces }}
+- --auto-discover-namespaces={{ join "," . }}
+{{- end }}
+{{- with $d.cluster }}
+- --auto-discover-cluster={{ . }}
+{{- end }}
+{{- end }}
+{{- with $s.extraArgs }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.atelier.name" -}}
+{{- .Values.atelier.name | default "default" }}
+{{- end }}
+
+{{/*
+Atelier spec from the values. Sartor reads credential Secrets only from its own
+namespace, so a secretRef gets that namespace and no other is accepted.
+*/}}
+{{- define "sartor.atelier.spec" -}}
+{{- $ns := include "sartor.namespace" . }}
+{{- $spec := deepCopy .Values.atelier.spec }}
+{{- $credentials := dict "prometheus" $spec.prometheus "metricsSource.clickhouse" ($spec.metricsSource).clickhouse "gitProvider" $spec.gitProvider "argocd" $spec.argocd }}
+{{- range $path, $config := $credentials }}
+{{- with ($config).secretRef }}
+{{- if ne (.namespace | default $ns) $ns }}
+{{- fail (printf "atelier.spec.%s.secretRef.namespace must be empty or %q: Sartor reads Secrets only in its own namespace" $path $ns) }}
+{{- end }}
+{{- $_ := set . "namespace" $ns }}
+{{- end }}
+{{- end }}
+{{- toYaml $spec }}
+{{- end }}
+
+{{/*
+Name of a flag in extraArgs, without dashes and value.
+*/}}
+{{- define "sartor.flagName" -}}
+{{- . | toString | trimPrefix "-" | trimPrefix "-" | splitList "=" | first }}
 {{- end }}
 
 {{/*
@@ -196,10 +262,47 @@ Validate value combinations that the schema cannot express.
 {{- fail "set only one of ui.apiKey.existingSecret and ui.apiKey.value" }}
 {{- end }}
 {{- $managed := list "leader-elect" "health-probe-bind-address" "metrics-bind-address" "metrics-secure" "enable-oom-patching" "enable-git-writeback" "analysis-interval" }}
+{{- /* The values of these flags are newer than the flags, so extraArgs may set them as long as the value doesn't. */}}
+{{- if kindIs "bool" .Values.controller.gitWriteback.trackPullRequests }}
+{{- $managed = append $managed "track-pull-requests" }}
+{{- end }}
+{{- if .Values.controller.gitWriteback.prCheckInterval }}
+{{- $managed = append $managed "pr-check-interval" }}
+{{- end }}
 {{- range .Values.controller.extraArgs }}
-{{- $flagName := . | toString | trimPrefix "-" | trimPrefix "-" | splitList "=" | first }}
+{{- $flagName := include "sartor.flagName" . }}
 {{- if has $flagName $managed }}
 {{- fail (printf "controller.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
+{{- end }}
+{{- end }}
+{{- $discover := .Values.server.autoDiscover | default dict }}
+{{- $atelier := .Values.atelier | default dict }}
+{{- if and $atelier.create (not $atelier.spec) }}
+{{- fail "atelier.create=true requires atelier.spec" }}
+{{- end }}
+{{- if $discover.enabled }}
+{{- if not .Values.server.enabled }}
+{{- fail "server.autoDiscover.enabled=true requires server.enabled=true" }}
+{{- end }}
+{{- range .Values.server.extraArgs }}
+{{- $flagName := include "sartor.flagName" . }}
+{{- if hasPrefix "auto-discover" $flagName }}
+{{- fail (printf "server.extraArgs must not set --%s; use server.autoDiscover instead" $flagName) }}
+{{- end }}
+{{- end }}
+{{- if $atelier.create }}
+{{- $labelPath := "prometheus.clusterLabel" }}
+{{- $label := ($atelier.spec.prometheus).clusterLabel }}
+{{- if eq (($atelier.spec.metricsSource).type | default "prometheus") "clickhouse" }}
+{{- $labelPath = "metricsSource.clickhouse.clusterAttribute" }}
+{{- $label = (($atelier.spec.metricsSource).clickhouse).clusterAttribute }}
+{{- end }}
+{{- if and $label (not $discover.cluster) }}
+{{- fail (printf "atelier.spec.%s is set, so server.autoDiscover needs server.autoDiscover.cluster, the value of %q for this cluster" $labelPath $label) }}
+{{- end }}
+{{- if and $discover.cluster (not $label) }}
+{{- fail (printf "server.autoDiscover.cluster needs atelier.spec.%s, which names the label that holds it" $labelPath) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $m := .Values.controller.metrics }}

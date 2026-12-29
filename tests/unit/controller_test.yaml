@@ -1,0 +1,66 @@
+suite: controller flags
+templates:
+  - controller/deployment.yaml
+release:
+  namespace: sartor-system
+tests:
+  - it: passes only flags that the default image knows
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --leader-elect=true
+            - --health-probe-bind-address=:8081
+            - --metrics-bind-address=:8443
+            - --metrics-secure=true
+            - --enable-oom-patching=false
+            - --enable-git-writeback=false
+            - --analysis-interval=6h
+  - it: passes the pull request flags when their values are set
+    set:
+      controller.gitWriteback.trackPullRequests: true
+      controller.gitWriteback.prCheckInterval: 10m
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --track-pull-requests=true
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --pr-check-interval=10m
+  - it: can turn tracking off
+    set:
+      controller.gitWriteback.enabled: true
+      controller.gitWriteback.trackPullRequests: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --track-pull-requests=false
+  - it: still accepts the flags in extraArgs
+    set:
+      controller.extraArgs: [--track-pull-requests, --pr-check-interval=2m]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --track-pull-requests
+  - it: rejects a flag that is set twice
+    set:
+      controller.gitWriteback.prCheckInterval: 10m
+      controller.extraArgs: [--pr-check-interval=2m]
+    asserts:
+      - failedTemplate:
+          errorMessage: controller.extraArgs must not set --pr-check-interval; use the dedicated chart value instead
+  - it: rejects an interval in days
+    set:
+      controller.gitWriteback.prCheckInterval: 1d
+    asserts:
+      - failedTemplate:
+          errorPattern: prCheckInterval
+  - it: renders without the values that are newer than release 0.2.1
+    set:
+      controller.gitWriteback: {trackPullRequests: null, prCheckInterval: null}
+      server.autoDiscover: null
+      atelier: null
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].args
+          count: 7
