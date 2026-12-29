@@ -1,13 +1,14 @@
 # Sartor Helm Chart
 
-Helm chart for [Sartor](https://github.com/sartorproj/sartor), a Kubernetes controller that recommends CPU/memory requests from Prometheus-compatible metrics (Prometheus, VictoriaMetrics) and opens GitOps pull requests.
+Helm chart for [Sartor](https://github.com/sartorproj/sartor), a Kubernetes controller that recommends CPU/memory requests from Prometheus-compatible metrics (Prometheus, VictoriaMetrics) or ClickHouse and opens GitOps pull requests.
 
 The chart installs:
 
-- **CRDs**: Atelier (cluster-scoped), FitProfile and Tailoring, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`).
+- **CRDs**: Atelier (cluster-scoped), FitProfile and Tailoring, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`; `files/crds/SARTOR_COMMIT` names the commit).
 - **Controller** (`ghcr.io/sartorproj/sartor`): always on.
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
 - **UI** (`ghcr.io/sartorproj/sartor-ui`): optional, off by default, requires the server.
+- **Atelier**, Sartor's configuration: optional, off by default. See [Atelier](#atelier).
 
 ## Safe defaults
 
@@ -17,9 +18,10 @@ A default install is **recommend-only**: the controller analyses workloads and r
 |-------|-----------------|---------|----------------|------------|
 | `controller.oomPatching.enabled` | `--enable-oom-patching` | `false` | Raise memory limits of OOM-killed containers in workloads with a non-paused Tailoring | `pods` get/list/watch; `deployments`, `statefulsets`, `daemonsets` update/patch (cluster-wide) |
 | `controller.gitWriteback.enabled` | `--enable-git-writeback` | `false` | Open/update one PR per non-paused Tailoring | none (writes go to the git provider) |
+| `controller.gitWriteback.trackPullRequests` | `--track-pull-requests` | same as `gitWriteback.enabled` | Read from the git provider whether Sartor's pull requests were merged or closed | none |
 | `controller.analysisInterval` | `--analysis-interval` | `6h` | How often a Tailoring is re-analysed | - |
 
-The flags are always rendered explicitly. `controller.extraArgs` cannot override them; the chart fails to render instead.
+The flags are always rendered explicitly, except `--track-pull-requests`, which is only passed when its value is set. `controller.extraArgs` cannot override them; the chart fails to render instead.
 
 > These three flags need a controller build that includes them (sartorproj/sartor PRs for the OOM opt-in, analysis interval and git write-back). Older controller images exit with `flag provided but not defined`.
 
@@ -34,10 +36,116 @@ helm install sartor . -n sartor-system --create-namespace
 When a version is published from `main` or a tag, it is available as an OCI chart:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.2.1 -n sartor-system --create-namespace
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.0 -n sartor-system --create-namespace
 ```
 
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
+
+## Upgrading
+
+### From 0.2.x to 0.3.0
+
+No values have to change: with the same values, the Deployments stay as they are. `--reuse-values` works too.
+
+**Before you upgrade, replace durations such as `7d` with hours (`168h`).** The new CRDs reject days in a Tailoring's `spec.analysisWindow` and in the Atelier's `spec.defaultAnalysisWindow` and `spec.prSettings.cooldownPeriod`. The upgrade itself succeeds, but on Kubernetes 1.25 to 1.32 a Tailoring that still holds such a value isn't analysed until you correct it, also with the old image. New objects with such a value are rejected on every version from 1.25. Look for them with:
+
+```bash
+kubectl get tailorings -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,WINDOW:.spec.analysisWindow
+kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultAnalysisWindow,COOLDOWN:.spec.prSettings.cooldownPeriod
+```
+
+**With `crds.install=false`, apply the CRDs in `files/crds` yourself.** The API server drops status fields that the CRDs don't have, without an error: the recommendation history (`status.recommendationHistory`) and the pull request changes (`status.changes`) would be missing, and with them the fleet charts and verified savings. They can't be recovered later.
+
+**New values need newer images.** The default image tag is still 0.2.0, and sartor images up to 0.3.0 exit with `flag provided but not defined` when you set one of these:
+
+| Value | Image |
+|-------|-------|
+| `controller.gitWriteback.trackPullRequests`, `controller.gitWriteback.prCheckInterval` | controller newer than 0.3.0 |
+| `server.autoDiscover.enabled` | server newer than 0.3.0 |
+
+`atelier.*` works with every image, but older ones ignore `metricsSource` and `pricing`.
+
+When you move to sartor images newer than 0.3.0:
+
+- Upgrade the controller and the server together, with the same tag.
+- With `controller.gitWriteback.enabled=true` the controller also tracks its pull requests, with one request to the git provider per open pull request every 5 minutes. `controller.gitWriteback.trackPullRequests=false` turns this off, and with it verified savings.
+- The server also serves a read-only MCP endpoint on `/mcp`, **without checking API keys**. Set `server.extraArgs: ["--mcp-auth=true"]` to require them, or `["--enable-mcp=false"]` to turn it off, above all when an Ingress exposes the server.
+- Read the release notes of [sartor](https://github.com/sartorproj/sartor/releases) for changed recommendations.
+
+## Atelier
+
+Sartor reads its configuration from one cluster-wide `Atelier`. Create it yourself, or let the chart do it:
+
+```yaml
+atelier:
+  create: true
+  spec:
+    prometheus:
+      url: http://prometheus.monitoring:9090
+      secretRef:          # optional: username and password, or token
+        name: prometheus-auth
+    gitProvider:          # required by the CRD, also for a recommend-only install
+      type: github
+      secretRef:
+        name: git-credentials
+```
+
+`atelier.spec` is passed on as it is; [docs/configuration.md](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md) in sartor lists all fields. The chart only fills in the namespace of each `secretRef`: create these Secrets in the release namespace, the only one Sartor reads Secrets from.
+
+**Usage from ClickHouse** instead of Prometheus. The preset is `otel` (OpenTelemetry collector, ClickStack), `prometheus-names` or `signoz`:
+
+```yaml
+atelier:
+  create: true
+  spec:
+    metricsSource:
+      type: clickhouse
+      clickhouse:
+        url: http://clickhouse.monitoring:8123   # without credentials
+        preset: otel
+        secretRef:        # optional: username and password of a read-only user
+          name: clickhouse-auth
+    gitProvider: {type: github, secretRef: {name: git-credentials}}
+```
+
+**Prices**, without which savings have no cost figures. `source: opencost` uses the prices OpenCost measured and falls back to the built-in ones of `provider`:
+
+```yaml
+atelier:
+  spec:
+    pricing:
+      source: opencost    # or static, the default
+      provider: aws       # aws, azure or gcp
+      region: eu-west-1
+    opencost:
+      enabled: true
+      url: http://opencost.opencost:9003
+```
+
+What to know:
+
+- **First install.** Helm can't create an Atelier in the same step as its CRD, so on the first install it is a post-install hook. On clusters with several API servers the new CRD can take 5 seconds to become available: use `helm install --wait`. If the install fails with `no matches for kind "Atelier"`, run the same command as `helm upgrade --install`; nothing is lost.
+- **Upgrades.** The first upgrade after that install replaces the Atelier once and makes it part of the release. Later upgrades change it in place and keep its status.
+- **An Atelier you created yourself** is never taken over; Helm stops with `invalid ownership metadata`. Leave `atelier.create` off, or delete yours first. Sartor uses only one Atelier, so don't add a second one with another name.
+- **Uninstall** deletes the Atelier, except after a first install without any upgrade. Then delete it with `kubectl delete atelier default`.
+
+## Discovery
+
+`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets and DaemonSets, with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. A scan only reads, but sends about 13 queries per workload to the metrics backend.
+
+```yaml
+server:
+  enabled: true
+  autoDiscover:
+    enabled: true
+    interval: 6h
+    namespaces: [apps, shop]   # empty scans the whole cluster
+    cluster: prod              # only for metrics of several clusters
+```
+
+- `cluster` is this cluster's value of the label in the Atelier's `prometheus.clusterLabel` or `metricsSource.clickhouse.clusterAttribute`. It is required when the Atelier sets one of them, and must be empty otherwise. The chart checks this when it creates the Atelier; with your own Atelier, a wrong value makes every scan fail with an error that says so.
+- With `namespaces`, the server gets its permissions only in these namespaces, which must exist.
+- Without an Atelier, the server looks for a Prometheus or VictoriaMetrics in the cluster. That works with `namespaces` only when one of them runs it.
 
 ## RBAC
 
@@ -46,11 +154,13 @@ The controller gets:
 - **ClusterRole**: get/list/watch/update/patch on Sartor CRs and their status/finalizers. Read-only on deployments/statefulsets/daemonsets, resource quotas and limit ranges, and get/list on autoscalers (HPAs, VPAs `autoscaling.k8s.io` and KEDA `scaledobjects.keda.sh`) to detect what already scales a workload. VPA and KEDA rules are harmless when those CRDs are not installed. `tokenreviews`/`subjectaccessreviews` create when `controller.metrics.secure=true`.
 - **Role in the release namespace**: `get` on Secrets, leader-election leases, and events.
 
-There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets anywhere. Credentials referenced by an Atelier (`prometheus.secretRef`, `gitProvider.secretRef`, `argocd.secretRef`) must therefore live in the release namespace.
+There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets anywhere. Credentials referenced by an Atelier (`prometheus.secretRef`, `metricsSource.clickhouse.secretRef`, `gitProvider.secretRef`, `argocd.secretRef`) must therefore live in the release namespace.
 
 Workload `update`/`patch` and `pods` read are granted only when `controller.oomPatching.enabled=true`. `argoproj.io` Applications access is granted only when `argocd.enabled=true`.
 
 The server, when enabled, gets read-only access to Sartor CRs, `get` on Secrets in the release namespace, and Applications access only when `argocd.enabled=true`.
+
+`server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set.
 
 ## Metrics
 
@@ -91,6 +201,8 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `controller.leaderElection.enabled` | `--leader-elect` | `true` |
 | `controller.oomPatching.enabled` | `--enable-oom-patching` | `false` |
 | `controller.gitWriteback.enabled` | `--enable-git-writeback` | `false` |
+| `controller.gitWriteback.trackPullRequests` | `--track-pull-requests`: `true`, `false`, or empty to follow `gitWriteback.enabled` | `""` |
+| `controller.gitWriteback.prCheckInterval` | `--pr-check-interval` (Go duration, at least `1m`); empty uses the controller's `5m` | `""` |
 | `controller.analysisInterval` | `--analysis-interval` (Go duration) | `6h` |
 | `controller.metrics.enabled` / `port` / `secure` | Metrics server | `true` / `8443` / `true` |
 | `controller.metrics.readerSubjects` | Service accounts bound to the metrics-reader ClusterRole | `[]` |
@@ -99,10 +211,16 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `controller.resources` | Requests/limits | `100m`/`128Mi` requests, `500m`/`512Mi` limits |
 | `controller.podSecurityContext` / `securityContext` | Non-root UID/GID 65532, read-only root FS, drop ALL, seccomp `RuntimeDefault` | hardened |
 | `controller.nodeSelector` / `tolerations` / `affinity` | Scheduling | empty |
+| `atelier.create` | Create the [Atelier](#atelier) | `false` |
+| `atelier.name` / `atelier.spec` | Its name and spec | `default` / `{}` |
 | `argocd.enabled` | Grant Argo CD Applications access | `false` |
 | `server.enabled` | Deploy the API server | `false` |
 | `server.apiKeySecretName` | Secret with API keys (release namespace). Without it the API is unauthenticated. | `sartor-api-keys` |
 | `server.cors` | `--enable-cors` | `false` |
+| `server.autoDiscover.enabled` | `--auto-discover`, see [Discovery](#discovery) | `false` |
+| `server.autoDiscover.interval` | `--auto-discover-interval` (Go duration, at least `5m`) | `6h` |
+| `server.autoDiscover.namespaces` | `--auto-discover-namespaces`; empty scans all | `[]` |
+| `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
 | `server.ingress.*` | Server Ingress | disabled |
 | `ui.enabled` | Deploy the UI (requires `server.enabled`) | `false` |
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |
@@ -128,12 +246,18 @@ The `sartor-ui` image is nginx-unprivileged and serves the app plus a same-origi
 
 ## Development
 
-CI (`.github/workflows/ci.yml`) runs `helm lint --strict`, renders the default values with `helm template` and validates them with `kubeconform -strict`, and packages the chart. Run the same checks locally:
+CI (`.github/workflows/ci.yml`) lints and packages the chart, validates the rendered manifests with `kubeconform -strict`, runs the template tests in `tests/unit`, compares the CRDs with sartor, and installs and upgrades the chart on a kind cluster. Run the same checks locally:
 
 ```bash
 helm lint --strict .
 helm template sartor . -n sartor-system | kubeconform -strict -summary -skip CustomResourceDefinition
+helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3
+helm unittest -f 'tests/unit/*_test.yaml' .
+scripts/sync-crds.sh --check
+tests/install.sh   # needs a throwaway cluster: deletes the Sartor CRDs
 ```
+
+Don't edit `files/crds` by hand. After sartor changed its CRDs, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with.
 
 ## License
 
