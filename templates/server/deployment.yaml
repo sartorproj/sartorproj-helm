@@ -14,9 +14,15 @@ spec:
       {{- include "sartor.server.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- with $s.podAnnotations }}
+      {{- $targetKinds := include "sartor.targetKinds.config" . }}
+      {{- if or $s.podAnnotations $targetKinds }}
       annotations:
+        {{- with $targetKinds }}
+        checksum/target-kinds: {{ sha256sum . }}
+        {{- end }}
+        {{- with $s.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}
       labels:
         {{- include "sartor.server.selectorLabels" . | nindent 8 }}
@@ -63,6 +69,16 @@ spec:
           {{- with $s.securityContext }}
           securityContext:
             {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $targetKinds }}
+          volumeMounts:
+            - name: target-kinds
+              mountPath: /etc/sartor/target-kinds
+              readOnly: true
+      volumes:
+        - name: target-kinds
+          configMap:
+            name: {{ include "sartor.targetKinds.configMapName" . }}
           {{- end }}
       {{- with $s.nodeSelector }}
       nodeSelector:

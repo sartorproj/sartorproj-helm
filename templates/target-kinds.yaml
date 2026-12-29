@@ -1,0 +1,15 @@
+{{- if or .Values.controller.enabled .Values.server.enabled }}
+{{- with include "sartor.targetKinds.config" . }}
+# The part of targetKinds that differs from sartor's built-in presets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sartor.targetKinds.configMapName" $ }}
+  namespace: {{ include "sartor.namespace" $ }}
+  labels:
+    {{- include "sartor.labels" $ | nindent 4 }}
+data:
+  config.yaml: |
+    {{- . | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -117,6 +117,95 @@
         "tlsConfig": { "type": "object" }
       }
     },
+    "targetKindObject": {
+      "group": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$" },
+      "kind": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+      "resource": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+      "versions": {
+        "type": "array",
+        "minItems": 1,
+        "items": { "type": "string", "pattern": "^v[1-9][0-9]*((alpha|beta)[1-9][0-9]*)?$" }
+      }
+    },
+    "targetKindDefinition": {
+      "description": "The format of sartor's presets in files/target-kinds. Sartor checks the paths and names itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kinds"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+        "description": { "type": "string" },
+        "intermediates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "resource", "versions"],
+            "properties": {
+              "group": { "$ref": "#/definitions/targetKindObject/group" },
+              "kind": { "$ref": "#/definitions/targetKindObject/kind" },
+              "resource": { "$ref": "#/definitions/targetKindObject/resource" },
+              "versions": { "$ref": "#/definitions/targetKindObject/versions" }
+            }
+          }
+        },
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "resource", "versions", "components"],
+            "properties": {
+              "group": { "$ref": "#/definitions/targetKindObject/group" },
+              "kind": { "$ref": "#/definitions/targetKindObject/kind" },
+              "resource": { "$ref": "#/definitions/targetKindObject/resource" },
+              "versions": { "$ref": "#/definitions/targetKindObject/versions" },
+              "runs": { "type": "boolean" },
+              "components": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/targetKindComponent" } }
+            }
+          }
+        }
+      }
+    },
+    "targetKindComponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "forEach": { "type": "string" },
+        "single": { "type": "boolean" },
+        "when": { "type": "string" },
+        "pods": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "createdBy": { "type": "string" },
+            "name": { "type": "string" }
+          }
+        },
+        "replicas": { "type": "string" },
+        "podSpec": { "type": "string" },
+        "templateRef": { "type": "string" },
+        "containers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "resources"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "when": { "type": "string" },
+              "resources": { "type": "string", "minLength": 1 },
+              "overriddenBy": { "type": "string" },
+              "inheritsFrom": { "type": "string" },
+              "addToList": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
     "podCommon": {
       "type": "object",
       "properties": {
@@ -168,6 +257,21 @@
         "create": { "type": "boolean" },
         "name": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
         "spec": { "type": "object" }
+      }
+    },
+    "targetKinds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "presets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "enabled": { "type": "boolean" } }
+          }
+        },
+        "definitions": { "type": "array", "items": { "$ref": "#/definitions/targetKindDefinition" } }
       }
     },
     "argocd": { "$ref": "#/definitions/toggle" },

@@ -185,6 +185,7 @@ older controller exits on an unknown flag.
 - --pr-check-interval={{ . }}
 {{- end }}
 - --analysis-interval={{ $c.analysisInterval }}
+{{- include "sartor.targetKinds.args" . }}
 {{- with $c.extraArgs }}
 {{ toYaml . }}
 {{- end }}
@@ -213,6 +214,7 @@ because an older server exits on an unknown flag.
 - --auto-discover-cluster={{ . }}
 {{- end }}
 {{- end }}
+{{- include "sartor.targetKinds.args" . }}
 {{- with $s.extraArgs }}
 {{ toYaml . }}
 {{- end }}
@@ -249,14 +251,145 @@ Name of a flag in extraArgs, without dashes and value.
 {{- end }}
 
 {{/*
-Fail when an image is a release without the features that values ask for:
-include with (dict "image" .Values.server.image "ctx" $ "feature" "what is set" "effect" "what the image does").
+"true" when an image is a release up to version "last", else empty: include with
+(dict "image" .Values.server.image "ctx" $ "last" "0.3.0").
 Only release tags are compared. Other tags and digests may hold any version.
 */}}
-{{- define "sartor.requireNewerImage" -}}
+{{- define "sartor.isOldImage" -}}
 {{- $tag := default .ctx.Chart.AppVersion .image.tag | toString }}
-{{- if and (not .image.digest) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare "<=0.3.0" $tag) }}
-{{- fail (printf "%s needs an image newer than 0.3.0, but %s:%s %s. Set %s.image.tag to a newer version or remove the setting" .feature .image.repository $tag .effect .component) }}
+{{- if and (not .image.digest) (regexMatch "^v?[0-9]+\\.[0-9]+\\.[0-9]+$" $tag) (semverCompare (printf "<=%s" .last) $tag) }}
+{{- true }}
+{{- end }}
+{{- end }}
+
+{{/*
+Fail when an image is a release without the features that values ask for: include
+with the values for sartor.isOldImage, and "feature" (what is set), "component"
+and "effect" (what the image does). "last" defaults to 0.3.0.
+*/}}
+{{- define "sartor.requireNewerImage" -}}
+{{- $last := .last | default "0.3.0" }}
+{{- if include "sartor.isOldImage" (dict "image" .image "ctx" .ctx "last" $last) }}
+{{- fail (printf "%s needs an image newer than %s, but %s:%s %s. Set %s.image.tag to a newer version or remove the setting" .feature $last .image.repository (default .ctx.Chart.AppVersion .image.tag | toString) .effect .component) }}
+{{- end }}
+{{- end }}
+
+{{/*
+The last sartor release that doesn't know target kinds.
+*/}}
+{{- define "sartor.targetKinds.lastWithout" -}}0.4.0{{- end }}
+
+{{/*
+What targetKinds means, as JSON:
+  config     the file for --target-kinds-config; empty when nothing differs from the defaults
+  resources  the resources to read, by API group
+Like in sartor, a definition replaces that of a preset for the same kind.
+Everything that can go wrong in the values and that the schema can't express fails here.
+*/}}
+{{- define "sartor.targetKinds" -}}
+{{- $values := .Values.targetKinds | default dict }}
+{{- $switches := $values.presets | default dict }}
+{{- $definitions := $values.definitions | default list }}
+{{- $config := dict }}
+{{- $kinds := dict }}
+{{- $names := list }}
+{{- $disabled := dict }}
+{{- range $path, $_ := .Files.Glob "files/target-kinds/*.yaml" }}
+{{- $preset := $.Files.Get $path | fromYaml }}
+{{- $names = append $names $preset.name }}
+{{- if get (get $switches $preset.name | default dict) "enabled" | toString | eq "false" }}
+{{- $_ := set $disabled $preset.name (dict "enabled" false) }}
+{{- else }}
+{{- range $preset.kinds }}
+{{- $_ := set $kinds (printf "%s.%s" .kind .group) . }}
+{{- end }}
+{{- range $preset.intermediates }}
+{{- $_ := set $kinds (printf "intermediate %s.%s" .kind .group) . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $name, $_ := $switches }}
+{{- if not (has $name $names) }}
+{{- fail (printf "targetKinds.presets.%s: there is no such preset; the presets are %s" $name (join ", " $names)) }}
+{{- end }}
+{{- end }}
+{{- $defined := dict }}
+{{- range $i, $definition := $definitions }}
+{{- $field := printf "targetKinds.definitions[%d]" $i }}
+{{- $here := dict }}
+{{- range concat $definition.kinds ($definition.intermediates | default list) }}
+{{- $group := .group | default "" }}
+{{- $kind := printf "%s.%s" .kind $group | trimSuffix "." }}
+{{- if and (eq $group "apps") (has .kind (list "Deployment" "StatefulSet" "DaemonSet")) }}
+{{- fail (printf "%s: %s is built in and can't be defined" $field $kind) }}
+{{- end }}
+{{- if and (not $group) (eq .resource "secrets") }}
+{{- fail (printf "%s: Secrets can't be a target kind, because Sartor would get access to all of them" $field) }}
+{{- end }}
+{{- if hasKey $here $kind }}
+{{- fail (printf "%s: %s is defined twice" $field $kind) }}
+{{- end }}
+{{- $_ := set $here $kind true }}
+{{- end }}
+{{- range $definition.intermediates }}
+{{- $_ := set $kinds (printf "intermediate %s.%s" .kind (.group | default "")) . }}
+{{- end }}
+{{- range $definition.kinds }}
+{{- $kind := printf "%s.%s" .kind (.group | default "") | trimSuffix "." }}
+{{- $_ := set $kinds (printf "%s.%s" .kind (.group | default "")) . }}
+{{- if hasKey $defined $kind }}
+{{- fail (printf "%s: %s is already defined in targetKinds.definitions[%d]" $field $kind (get $defined $kind | int)) }}
+{{- end }}
+{{- $_ := set $defined $kind $i }}
+{{- end }}
+{{- end }}
+{{- with $disabled }}
+{{- $_ := set $config "presets" . }}
+{{- end }}
+{{- with $definitions }}
+{{- $_ := set $config "definitions" . }}
+{{- end }}
+{{- $resources := dict }}
+{{- range $kinds }}
+{{- $group := .group | default "" }}
+{{- $_ := set $resources $group (append (get $resources $group | default list) .resource | uniq | sortAlpha) }}
+{{- end }}
+{{- dict "config" $config "resources" $resources | toJson }}
+{{- end }}
+
+{{/*
+RBAC rules to read the target kinds: include with
+(dict "ctx" $ "image" .Values.controller.image "verbs" (list "get" "list")).
+Empty for a release that doesn't know them.
+*/}}
+{{- define "sartor.targetKinds.rules" -}}
+{{- if not (include "sartor.isOldImage" (dict "image" .image "ctx" .ctx "last" (include "sartor.targetKinds.lastWithout" .))) }}
+{{- $verbs := .verbs }}
+{{- range $group, $resources := (include "sartor.targetKinds" .ctx | fromJson).resources }}
+- apiGroups: [{{ $group | quote }}]
+  resources: {{ $resources | toJson }}
+  verbs: {{ $verbs | toJson }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.targetKinds.configMapName" -}}
+{{- printf "%s-target-kinds" (include "sartor.fullname" . | trunc 50 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+Contents of the file for --target-kinds-config. Empty when it isn't needed, and
+then the Deployments don't change at all.
+*/}}
+{{- define "sartor.targetKinds.config" -}}
+{{- with (include "sartor.targetKinds" . | fromJson).config }}
+{{- toYaml . }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.targetKinds.args" -}}
+{{- if include "sartor.targetKinds.config" . }}
+- --target-kinds-config=/etc/sartor/target-kinds/config.yaml
 {{- end }}
 {{- end }}
 
@@ -273,7 +406,7 @@ Validate value combinations that the schema cannot express.
 {{- if and .Values.ui.apiKey.existingSecret .Values.ui.apiKey.value }}
 {{- fail "set only one of ui.apiKey.existingSecret and ui.apiKey.value" }}
 {{- end }}
-{{- $managed := list "leader-elect" "health-probe-bind-address" "metrics-bind-address" "metrics-secure" "enable-oom-patching" "enable-git-writeback" "analysis-interval" }}
+{{- $managed := list "leader-elect" "health-probe-bind-address" "metrics-bind-address" "metrics-secure" "enable-oom-patching" "enable-git-writeback" "analysis-interval" "target-kinds-config" }}
 {{- /* The values of these flags are newer than the flags, so extraArgs may set them as long as the value doesn't. */}}
 {{- if kindIs "bool" .Values.controller.gitWriteback.trackPullRequests }}
 {{- $managed = append $managed "track-pull-requests" }}
@@ -285,6 +418,19 @@ Validate value combinations that the schema cannot express.
 {{- $flagName := include "sartor.flagName" . }}
 {{- if has $flagName $managed }}
 {{- fail (printf "controller.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
+{{- end }}
+{{- end }}
+{{- range .Values.server.extraArgs }}
+{{- if eq (include "sartor.flagName" .) "target-kinds-config" }}
+{{- fail "server.extraArgs must not set --target-kinds-config; use targetKinds instead" }}
+{{- end }}
+{{- end }}
+{{- if include "sartor.targetKinds.config" . }}
+{{- $last := include "sartor.targetKinds.lastWithout" . }}
+{{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
+{{- if $config.enabled }}
+{{- include "sartor.requireNewerImage" (dict "image" $config.image "ctx" $ "component" $component "last" $last "effect" "exits on the unknown flag" "feature" "targetKinds") }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $discover := .Values.server.autoDiscover | default dict }}

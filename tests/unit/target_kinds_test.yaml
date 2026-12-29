@@ -1,0 +1,271 @@
+suite: target kinds
+templates:
+  - controller/deployment.yaml
+  - controller/rbac.yaml
+  - server/deployment.yaml
+  - server/rbac.yaml
+  - target-kinds.yaml
+release:
+  name: sartor
+  namespace: sartor-system
+set:
+  controller.image.tag: main
+  server.enabled: true
+  server.image.tag: main
+  server.autoDiscover.enabled: true
+tests:
+  - it: may read every preset kind by default, and changes no Deployment
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [get, list]}
+        documentSelector: &controllerRole
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-controller
+        template: controller/rbac.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [batch], resources: [cronjobs, jobs], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [core.strimzi.io], resources: [strimzipodsets], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [kafka.strimzi.io], resources: [kafkaconnects, kafkanodepools, kafkas], verbs: [list]}
+        documentSelector: &discoveryRole
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-server-discovery
+        template: server/rbac.yaml
+      - hasDocuments: {count: 0}
+        template: target-kinds.yaml
+      - notExists: {path: spec.template.spec.volumes}
+        template: controller/deployment.yaml
+      - notExists: {path: spec.template.metadata.annotations}
+        template: server/deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --target-kinds-config=/etc/sartor/target-kinds/config.yaml
+        template: controller/deployment.yaml
+  - it: gives the server no access without discovery
+    set: {server.autoDiscover.enabled: false}
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [batch], resources: [cronjobs, jobs]}
+          any: true
+        documentSelector:
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-server
+        template: server/rbac.yaml
+  - it: treats values from before target kinds like the defaults
+    set: {targetKinds: null}
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [rabbitmq.com], resources: [rabbitmqclusters], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - hasDocuments: {count: 0}
+        template: target-kinds.yaml
+  - it: turns a preset off, with its intermediates
+    set: {targetKinds.presets.strimzi.enabled: false, server.podAnnotations: {team: platform}}
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [kafka.strimzi.io]}
+          any: true
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - notContains:
+          path: rules
+          content: {apiGroups: [core.strimzi.io]}
+          any: true
+        documentSelector: *discoveryRole
+        template: server/rbac.yaml
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            presets:
+              strimzi:
+                enabled: false
+        template: target-kinds.yaml
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --target-kinds-config=/etc/sartor/target-kinds/config.yaml
+        template: controller/deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --target-kinds-config=/etc/sartor/target-kinds/config.yaml
+        template: server/deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes
+          value: [{name: target-kinds, configMap: {name: sartor-target-kinds}}]
+        template: controller/deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value: [{name: target-kinds, mountPath: /etc/sartor/target-kinds, readOnly: true}]
+        template: server/deployment.yaml
+      - exists: {path: 'spec.template.metadata.annotations["checksum/target-kinds"]'}
+        template: controller/deployment.yaml
+      - equal: {path: spec.template.metadata.annotations.team, value: platform}
+        template: server/deployment.yaml
+  - it: may read the kinds of own definitions, also in place of a preset's
+    values: [../values/target-kinds.yaml]
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [example.com], resources: [apps, appsets], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [kafka.strimzi.io], resources: [kafkaconnects, kafkanodepools, kafkas], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "name: '\\{name\\}-\\{item.name\\}'"}
+        template: target-kinds.yaml
+  - it: may read a kind of a disabled preset that has a definition
+    values: [../values/target-kinds.yaml]
+    set: {targetKinds.presets.strimzi.enabled: false}
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [kafka.strimzi.io], resources: [kafkas], verbs: [get, list]}
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+  - it: neither passes settings nor needs them for a release without target kinds
+    set: {controller.image.tag: 0.4.0}
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [batch]}
+          any: true
+        documentSelector: *controllerRole
+        template: controller/rbac.yaml
+      - contains:
+          path: rules
+          content: {apiGroups: [batch], resources: [cronjobs, jobs], verbs: [list]}
+        documentSelector: *discoveryRole
+        template: server/rbac.yaml
+  - it: refuses settings with a release without target kinds
+    set: {controller.image.tag: v0.4.0, targetKinds.presets.keda.enabled: false}
+    asserts:
+      - failedTemplate:
+          errorMessage: targetKinds needs an image newer than 0.4.0, but ghcr.io/sartorproj/sartor:v0.4.0 exits on the unknown flag. Set controller.image.tag to a newer version or remove the setting
+        template: controller/deployment.yaml
+  - it: checks the image of the server too
+    set: {server.image.tag: 0.4.0, server.autoDiscover.enabled: false, targetKinds.presets.keda.enabled: false}
+    asserts:
+      - failedTemplate:
+          errorPattern: ghcr.io/sartorproj/sartor-server:0.4.0 exits on the unknown flag
+        template: controller/deployment.yaml
+  - it: accepts the next release
+    set: {controller.image.tag: 0.5.0, server.image.tag: 0.5.0, targetKinds.presets.keda.enabled: false}
+    asserts:
+      - hasDocuments: {count: 1}
+        template: target-kinds.yaml
+  - it: rejects an unknown preset
+    set: {targetKinds.presets.kafka.enabled: false}
+    asserts:
+      - failedTemplate:
+          errorPattern: "targetKinds.presets.kafka: there is no such preset; the presets are altinity-clickhouse, "
+        template: server/rbac.yaml
+  - it: rejects a definition for a built-in kind
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: apps, kind: StatefulSet, resource: statefulsets, versions: [v1], components: [{name: a, podSpec: spec}]}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "targetKinds.definitions[0]: StatefulSet.apps is built in and can't be defined"
+        template: server/rbac.yaml
+  - it: rejects two definitions for one kind
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: App, resource: apps, versions: [v1], components: [{name: a, podSpec: spec}]}]
+        - name: other
+          kinds: [{group: example.com, kind: App, resource: apps, versions: [v1], components: [{name: a, podSpec: spec}]}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "targetKinds.definitions[1]: App.example.com is already defined in targetKinds.definitions[0]"
+        template: server/rbac.yaml
+  - it: rejects a kind that is defined twice in one definition
+    set:
+      targetKinds.definitions:
+        - name: mine
+          intermediates: [{group: example.com, kind: App, resource: apps, versions: [v1]}]
+          kinds: [{group: example.com, kind: App, resource: apps, versions: [v1], components: [{name: a, podSpec: spec}]}]
+    asserts:
+      - failedTemplate:
+          errorMessage: "targetKinds.definitions[0]: App.example.com is defined twice"
+        template: server/rbac.yaml
+  - it: never gives access to Secrets
+    set:
+      targetKinds.definitions:
+        - name: mine
+          intermediates: [{kind: Secret, resource: secrets, versions: [v1]}]
+          kinds: [{group: example.com, kind: App, resource: apps, versions: [v1], components: [{name: a, podSpec: spec}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: Secrets can't be a target kind
+        template: server/rbac.yaml
+  - it: accepts every field of a definition
+    set:
+      targetKinds.definitions:
+        - name: mine
+          description: All fields
+          intermediates: [{group: example.com, kind: AppSet, resource: appsets, versions: [v1]}]
+          kinds:
+            - group: example.com
+              kind: App
+              resource: apps
+              versions: [v1, v1beta1, v1alpha1]
+              runs: false
+              components:
+                - name: "{item.name}"
+                  forEach: spec.pools
+                  single: true
+                  when: item.enabled
+                  pods: {createdBy: AppSet, name: "{name}-{item.name}-*"}
+                  replicas: item.replicas
+                  podSpec: item.template.spec
+                  templateRef: item.templateRef
+                  containers:
+                    - name: app
+                      when: item.app
+                      resources: item.template.spec.containers[name=app].resources
+                      overriddenBy: item.resources
+                      inheritsFrom: spec.resources
+                      addToList: true
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "addToList: true"}
+        template: target-kinds.yaml
+  - it: rejects an unknown field
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: App, resource: apps, versions: [v1], components: [{name: a, podspec: spec}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: podspec
+        template: controller/deployment.yaml
+  - it: rejects a wildcard as a resource
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: App, resource: "*", versions: [v1], components: [{name: a, podSpec: spec}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: resource
+        template: controller/deployment.yaml
+  - it: rejects the flag in extraArgs
+    set: {server.extraArgs: ["--target-kinds-config=/x"]}
+    asserts:
+      - failedTemplate:
+          errorMessage: server.extraArgs must not set --target-kinds-config; use targetKinds instead
+        template: controller/deployment.yaml
