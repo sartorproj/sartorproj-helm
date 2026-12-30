@@ -7,9 +7,10 @@ set:
   server.image.tag: main
   agent.image.tag: main
   postgresql.auth.existingSecret: own
+  server.webhooks.encryptionKey.existingSecret: enc
 tests:
   - it: installs nothing new by default
-    set: {mode: ""}
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: ""}
     templates: &new
       - postgresql/configmap.yaml
       - postgresql/networkpolicy.yaml
@@ -21,6 +22,7 @@ tests:
       - agent/rbac.yaml
       - agent/setup.yaml
       - server/agents.yaml
+      - server/encryption-key.yaml
       - server/prepare.yaml
       - server/deployment.yaml
     asserts:
@@ -34,7 +36,7 @@ tests:
     asserts:
       - hasDocuments: {count: 0}
   - it: gives the server no database without a mode
-    set: {mode: "", server.enabled: true}
+    set: {mode: "", server.enabled: true, server.webhooks.encryptionKey.existingSecret: ""}
     template: server/deployment.yaml
     asserts:
       - notContains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=local}
@@ -153,6 +155,8 @@ tests:
               value: postgres://sartor@sartor-postgresql.sartor-system.svc:5432/sartor?sslmode=disable
             - name: PGPASSWORD
               valueFrom: {secretKeyRef: {name: own, key: pw}}
+            - name: SARTOR_ENCRYPTION_KEY
+              valueFrom: {secretKeyRef: {name: enc, key: key}}
   - it: creates no Secret with an existing one
     template: postgresql/secret.yaml
     asserts:
@@ -239,7 +243,9 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.containers[0].env
-          value: [{name: SARTOR_DATABASE_URL, valueFrom: {secretKeyRef: {name: db, key: url}}}]
+          value:
+            - {name: SARTOR_DATABASE_URL, valueFrom: {secretKeyRef: {name: db, key: url}}}
+            - {name: SARTOR_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: enc, key: key}}}
       - lengthEqual: {path: spec.template.spec.volumes, count: 1}
   - it: runs no PostgreSQL with an external database
     set: *external
@@ -357,10 +363,57 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "ui.extraEnv must not set SARTOR_MAX_ROLE"}
   - it: "refuses ui.maxRole without mode"
-    set: {mode: "", ui.maxRole: operator}
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", ui.maxRole: operator}
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "ui.maxRole has no effect without mode=all-in-one or mode=server"}
+  - it: "passes SARTOR_ENCRYPTION_KEY and webhook network flags to the server"
+    set:
+      server.webhooks.encryptionKey.existingSecret: my-enc
+      server.webhooks.encryptionKey.existingSecretKey: secret-key
+      server.webhooks.allowedNetworks: ["10.1.2.0/24", "fd00::/8"]
+      server.webhooks.deniedNetworks: ["10.1.2.5/32"]
+    template: server/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SARTOR_ENCRYPTION_KEY
+            valueFrom:
+              secretKeyRef:
+                name: my-enc
+                key: secret-key
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--webhook-allowed-networks=10.1.2.0/24,fd00::/8"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--webhook-denied-networks=10.1.2.5/32"}
+  - it: "checks webhook network flags in prepare Job when set"
+    set:
+      server.webhooks.allowedNetworks: ["10.1.2.0/24"]
+      server.webhooks.deniedNetworks: ["10.1.2.5/32"]
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-allowed-networks="}
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-denied-networks="}
+  - it: "needs server.webhooks.encryptionKey.existingSecret without a cluster"
+    set: {server.webhooks.encryptionKey.existingSecret: ""}
+    template: server/encryption-key.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "server.webhooks.encryptionKey.existingSecret"}
+  - it: "refuses webhook flags in server.extraArgs and SARTOR_ENCRYPTION_KEY in server.extraEnv"
+    set: {server.extraArgs: [--webhook-allowed-networks=10.0.0.0/8]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.webhooks instead"}
+  - it: "refuses SARTOR_ENCRYPTION_KEY in server.extraEnv"
+    set: {server.extraEnv: [{name: SARTOR_ENCRYPTION_KEY, value: x}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.webhooks.encryptionKey instead"}
+  - it: "refuses server.webhooks without mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.webhooks.allowedNetworks: ["10.0.0.0/8"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "server.webhooks has no effect without mode=all-in-one or mode=server"}
   - it: "refuses changes by the agent"
     set: {agent.extraArgs: [--enable-oom-patching]}
     template: controller/deployment.yaml

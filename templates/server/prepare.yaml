@@ -36,7 +36,16 @@ spec:
       containers:
       {{- end }}
         - name: check-image
-          args: [--cluster-name=check, --agent-addr=, --help]
+          args:
+            - --cluster-name=check
+            - --agent-addr=
+            {{- if .Values.server.webhooks.allowedNetworks }}
+            - --webhook-allowed-networks=
+            {{- end }}
+            {{- if .Values.server.webhooks.deniedNetworks }}
+            - --webhook-denied-networks=
+            {{- end }}
+            - --help
           {{- include "sartor.hook.container" . | nindent 10 }}
       {{- if $createsCA }}
       containers:

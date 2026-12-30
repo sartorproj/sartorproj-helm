@@ -57,6 +57,13 @@ spec:
             {{- with $databaseEnv }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if $agents }}
+            - name: SARTOR_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sartor.encryptionKey.secretName" . }}
+                  key: {{ include "sartor.encryptionKey.secretKey" . }}
+            {{- end }}
             {{- with $s.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

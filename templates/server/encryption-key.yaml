@@ -1,0 +1,15 @@
+{{- if and (include "sartor.withDatabase" .) (not .Values.server.webhooks.encryptionKey.existingSecret) }}
+# Kept on uninstall, like the database: stored webhook URLs and secrets can't be read without it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "sartor.encryptionKey.secretName" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.server.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  key: {{ include "sartor.encryptionKey.value" . | quote }}
+{{- end }}

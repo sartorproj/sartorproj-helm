@@ -3,6 +3,8 @@ mode: all-in-one
 cluster: {name: production}
 server:
   image: {tag: main}
+  webhooks:
+    encryptionKey: {existingSecret: sartor-encryption-key}
 agent:
   image: {tag: main}
 ui:

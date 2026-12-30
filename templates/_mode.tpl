@@ -5,7 +5,7 @@ from an older chart with --reuse-values leaves them out.
 */}}
 {{- define "sartor.mode" -}}
 {{- $mode := .Values.mode | default "controller" }}
-{{- if and (ne $mode "controller") (not (and .Values.postgresql .Values.externalDatabase .Values.cluster (.Values.agent).server .Values.server.agents)) }}
+{{- if and (ne $mode "controller") (not (and .Values.postgresql .Values.externalDatabase .Values.cluster (.Values.agent).server .Values.server.agents .Values.server.webhooks)) }}
 {{- fail (printf "mode=%s needs the default values of this chart, which --reuse-values leaves out. Use --reset-then-reuse-values instead (Helm 3.14 or later), or pass your values with -f" $mode) }}
 {{- end }}
 {{- $mode }}
@@ -148,6 +148,34 @@ Where agents connect directly, and the authority for their certificates.
 
 {{- define "sartor.agents.caSecretName" -}}
 {{- .Values.server.agents.caSecret | default (printf "%s-agent-ca" (include "sartor.fullname" . | trunc 54 | trimSuffix "-")) }}
+{{- end }}
+
+{{- define "sartor.encryptionKey.secretName" -}}
+{{- .Values.server.webhooks.encryptionKey.existingSecret | default (printf "%s-encryption-key" (include "sartor.fullname" . | trunc 48 | trimSuffix "-")) }}
+{{- end }}
+
+{{- define "sartor.encryptionKey.secretKey" -}}
+{{- if .Values.server.webhooks.encryptionKey.existingSecret }}{{ .Values.server.webhooks.encryptionKey.existingSecretKey }}{{ else }}key{{ end }}
+{{- end }}
+
+{{/*
+Encryption key for webhook URLs and secrets in the database, in base64 of a
+32-byte base64 string (what "openssl rand -base64 32" prints). Never replaced
+once generated: stored webhooks can't be read without the original key.
+*/}}
+{{- define "sartor.encryptionKey.value" -}}
+{{- $ns := include "sartor.namespace" . }}
+{{- $name := include "sartor.encryptionKey.secretName" . }}
+{{- $live := (lookup "v1" "Secret" $ns $name).data | default dict }}
+{{- if $live.key }}
+{{- $live.key }}
+{{- else if not (lookup "v1" "Namespace" "" "kube-system") }}
+{{- fail "mode=all-in-one and mode=server need server.webhooks.encryptionKey.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the key it generated before. Create a Secret with \"openssl rand -base64 32\" in the key \"key\" and set its name" }}
+{{- else if or (and (include "sartor.postgresql.enabled" .) (lookup "v1" "PersistentVolumeClaim" $ns (include "sartor.postgresql.fullname" .))) (lookup "v1" "Secret" $ns (include "sartor.agents.caSecretName" .)) }}
+{{- fail (printf "the Secret %s/%s with SARTOR_ENCRYPTION_KEY is gone. Stored webhooks can't be read without the original key; restore the Secret from backup (in the key \"key\") or set server.webhooks.encryptionKey.existingSecret to its name" $ns $name) }}
+{{- else }}
+{{- randBytes 32 | b64enc }}
+{{- end }}
 {{- end }}
 
 {{- define "sartor.databaseCASecret" -}}
@@ -349,10 +377,16 @@ the other modes, so that going back only needs that one value.
 {{- if hasPrefix "agent-" $flagName }}
 {{- fail (printf "server.extraArgs must not set --%s with %s; use server.agents instead" $flagName $mode) }}
 {{- end }}
+{{- if has $flagName (list "webhook-allowed-networks" "webhook-denied-networks") }}
+{{- fail (printf "server.extraArgs must not set --%s with %s; use server.webhooks instead" $flagName $mode) }}
+{{- end }}
 {{- end }}
 {{- range .Values.server.extraEnv }}
 {{- if has .name (list "SARTOR_DATABASE_URL" "PGPASSWORD" "PGSSLROOTCERT") }}
 {{- fail (printf "server.extraEnv must not set %s with %s; use postgresql or externalDatabase instead" .name $mode) }}
+{{- end }}
+{{- if eq .name "SARTOR_ENCRYPTION_KEY" }}
+{{- fail (printf "server.extraEnv must not set SARTOR_ENCRYPTION_KEY with %s; use server.webhooks.encryptionKey instead" $mode) }}
 {{- end }}
 {{- end }}
 {{- if and $postgresql.enabled $external.existingSecret }}
@@ -374,6 +408,10 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ne ((.Values.ui).maxRole | default "viewer") "viewer" }}
 {{- fail "ui.maxRole has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- $wh := (.Values.server).webhooks | default dict }}
+{{- if or (($wh.encryptionKey).existingSecret) $wh.allowedNetworks $wh.deniedNetworks }}
+{{- fail "server.webhooks has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- end }}
 {{- end }}

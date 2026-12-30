@@ -463,10 +463,10 @@ Without a database (`mode=controller`), keys from `server.apiKeySecretName` are 
 
 ### Uninstall and going back
 
-`mode=controller` brings the controller back, with the Atelier and the Tailorings as they are. Your other settings can stay. An uninstall and going back both keep the database volume, its generated password, the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
+`mode=controller` brings the controller back, with the Atelier and the Tailorings as they are. Your other settings can stay. An uninstall and going back both keep the database volume, its generated password, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. **Back up `<fullname>-encryption-key` together with the database:** stored webhook URLs and secrets can't be read without it. For Argo CD or other tools that render without cluster access, create the Secret yourself (`openssl rand -base64 32` in the key `key`) and set `server.webhooks.encryptionKey.existingSecret`. To delete them for good:
 
 ```bash
-kubectl delete -n sartor-system pvc/sartor-postgresql secret/sartor-postgresql secret/sartor-agent-ca secret/sartor-agent-identity
+kubectl delete -n sartor-system pvc/sartor-postgresql secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity
 ```
 
 ### Permissions
@@ -684,6 +684,8 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
 | `server.agents.caSecret` | Your own [certificate authority](#the-certificate-authority) for agents | `""` |
 | `server.agents.service.type` / `port` / `annotations` | Service for agents that connect directly | `ClusterIP` / `8443` / `{}` |
+| `server.webhooks.encryptionKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_ENCRYPTION_KEY` (32 random bytes in base64). Generated once as `<fullname>-encryption-key` if empty; required without cluster access (Argo CD). Back it up with the database | `""` / `key` |
+| `server.webhooks.allowedNetworks` / `deniedNetworks` | `--webhook-allowed-networks` / `--webhook-denied-networks` | `[]` / `[]` |
 | `server.ingress.*` | Server Ingress | disabled |
 | `ui.enabled` | Deploy the UI (requires the server) | `false` |
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |

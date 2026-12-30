@@ -469,6 +469,28 @@
             }
           }
         },
+        "webhooks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "encryptionKey": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": { "$ref": "#/definitions/optionalSecretName" },
+                "existingSecretKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$" }
+              }
+            },
+            "allowedNetworks": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "deniedNetworks": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
         "extraArgs": { "type": "array", "items": { "type": "string" } },
         "extraEnv": true,
         "serviceAccount": { "$ref": "#/definitions/serviceAccount" },

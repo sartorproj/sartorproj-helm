@@ -373,6 +373,21 @@ server:
       # -- Service annotations
       annotations: {}
 
+  # Only used with mode=all-in-one and mode=server.
+  webhooks:
+    # -- Key that encrypts webhook URLs and secrets in the database (SARTOR_ENCRYPTION_KEY, 32 random bytes in base64).
+    # Generated once as <fullname>-encryption-key and kept across upgrades and uninstalls; back it up with the database.
+    # Required when the chart is rendered without access to the cluster, as Argo CD does.
+    encryptionKey:
+      # -- Existing Secret in the release namespace with the key
+      existingSecret: ""
+      # -- Key within existingSecret
+      existingSecretKey: key
+    # -- Networks that webhooks can be sent to although they aren't on the public internet, e.g. ["10.1.2.0/24"] (--webhook-allowed-networks)
+    allowedNetworks: []
+    # -- Networks that webhooks can't be sent to, also when allowedNetworks has them (--webhook-denied-networks)
+    deniedNetworks: []
+
   # -- Extra server arguments
   extraArgs: []
   # -- Extra environment variables

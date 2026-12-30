@@ -206,6 +206,12 @@ because an older server exits on an unknown flag.
 - --cluster-name={{ .Values.cluster.name }}
 - --agent-ca-dir=/etc/sartor/agent-ca
 - --agent-addr=:8443
+{{- with ($s.webhooks).allowedNetworks }}
+- --webhook-allowed-networks={{ join "," . }}
+{{- end }}
+{{- with ($s.webhooks).deniedNetworks }}
+- --webhook-denied-networks={{ join "," . }}
+{{- end }}
 {{- end }}
 {{- if $d.enabled }}
 - --auto-discover=true
