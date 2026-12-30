@@ -101,6 +101,35 @@ subjects:
     name: {{ include "sartor.server.serviceAccountName" $ }}
     namespace: {{ include "sartor.namespace" $ }}
 {{- end }}
+{{- if $d.readNodes }}
+---
+# Nodes have no namespace, so server.autoDiscover.namespaces can't limit this.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "sartor.server.fullname" . }}-discovery-nodes
+  labels:
+    {{- include "sartor.server.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "sartor.server.fullname" . }}-discovery-nodes
+  labels:
+    {{- include "sartor.server.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sartor.server.fullname" . }}-discovery-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.server.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+{{- end }}
 {{- end }}
 ---
 # API keys and Atelier credentials, release namespace only.

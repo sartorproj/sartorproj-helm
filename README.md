@@ -31,7 +31,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.5 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.6 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -39,6 +39,15 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.5 to 0.3.6
+
+**Nothing has to be done and nothing changes.** The Deployments, the permissions and the CRDs stay as they are, and `--reuse-values` works. The default image tag stays 0.2.0.
+
+- New: `server.autoDiscover.readNodes`, off by default, and a section about [GPUs](#gpus).
+- The chart now checks `atelier.spec.pricing` itself: a `region` without a `provider`, and GPU prices that aren't quoted or have a wrong model name. The CRD refuses these too, but on a first install only after everything else is installed.
+
+**To go back to chart 0.3.5 or older**, use `helm rollback`, or `helm upgrade` with your values without `readNodes`. With `--reuse-values`, the older charts can refuse the new value: `Additional property readNodes is not allowed`.
 
 ### From 0.3.4 to 0.3.5
 
@@ -112,9 +121,10 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 |---------|-----------|----------------------------------|
 | `controller.gitWriteback.trackPullRequests`, `controller.gitWriteback.prCheckInterval` | controller | Exits with `flag provided but not defined`, so nothing is analysed |
 | `server.autoDiscover.enabled` | server | Exits with the same error, so there is no API and no data in the UI |
+| `server.autoDiscover.readNodes` | server | Exits with the same error. Builds of `main` before commit `77ff2dd` do too, and the chart can't tell |
 | `targetKinds`, with a preset that is off or own definitions | controller and server | Exits with the same error |
 | `atelier.spec.metricsSource` with ClickHouse | controller and server | Ignores it: analysis fails with a Prometheus error, or uses `prometheus` when that is set too |
-| `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
+| `atelier.spec.pricing`, also `gpus` | controller and server | Ignores it: savings have no cost figures |
 | `atelier.spec.gitProvider.type: gitlab` with write-back | controller | Doesn't support GitLab: every write-back fails with `git provider "gitlab" is not supported yet` |
 | `flux.enabled` | controller | Ignores it |
 
@@ -229,6 +239,8 @@ atelier:
       url: http://opencost.opencost:9003
 ```
 
+`region` needs a `provider`. A `provider` without a `region` uses us-east-1, eastus or us-central1. Without a `provider`, set `cpuPerCoreHour` and `memoryPerGiBHour`. Prices of [GPUs](#gpus) go in `gpus`.
+
 ### What to know
 
 - **First install: use `--wait`.** Helm can't create an Atelier in the same step as its CRD, so on the first install it is a post-install hook. The API server needs a moment before it knows the new CRD, on any cluster, and without `--wait` Helm may be faster:
@@ -335,6 +347,46 @@ server:
 - With `namespaces`, the server gets its permissions only in these namespaces, which must exist.
 - Without an Atelier, the server looks for a Prometheus or VictoriaMetrics in the cluster. That works with `namespaces` only when one of them runs it.
 
+### GPUs
+
+With a server image from commit `77ff2dd` of sartor on, which no release has yet, the discovery report also tells how NVIDIA GPUs are used, what to change and what that saves. **Nothing has to be turned on**: Sartor finds the GPUs in the metrics, and never changes them. It needs the metrics of the [DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) and of kube-state-metrics; [docs/gpu.md](https://github.com/sartorproj/sartor/blob/main/docs/gpu.md) in sartor has the details.
+
+**Machine types.** To price a node, Sartor needs its machine type. By default, kube-state-metrics doesn't export the node labels that have it. Allow them in the values of the kube-state-metrics chart, below `kube-state-metrics:` for kube-prometheus-stack. This works for every cluster in the metrics and needs no permission:
+
+```yaml
+metricLabelsAllowlist:
+  - nodes=[node.kubernetes.io/instance-type,topology.kubernetes.io/region,nvidia.com/gpu.*,nvidia.com/mig.strategy,eks.amazonaws.com/nodegroup,karpenter.sh/nodepool,cloud.google.com/gke-nodepool,kubernetes.azure.com/agentpool]
+```
+
+If you can't change kube-state-metrics, let the server read the nodes from the Kubernetes API. That only works for the cluster it runs in:
+
+```yaml
+server:
+  autoDiscover:
+    enabled: true
+    readNodes: true
+```
+
+- It grants the server `list` on `nodes`, in the whole cluster, also with `namespaces`. With `rbac.create=false`, grant it yourself; without it, the scan goes on and the report has a warning.
+- With neither, Sartor takes the machine of the node's region with the same GPUs and the closest CPUs and memory, and marks it as estimated. If there is none, the node has no amount.
+
+**Prices.** Without `atelier.spec.pricing`, the report has GPU hours and no amounts. With it, a node has the list price of its machine type in its own region; `provider` and `region` are only for nodes whose own aren't known. A machine type that isn't sold in the region has no price. `gpus` replaces the list price for the models you list:
+
+```yaml
+atelier:
+  spec:
+    pricing:
+      provider: aws
+      region: eu-west-1
+      gpus:
+        - {model: a100-80gb, perHour: "1.80"}   # one GPU for one hour, in quotes
+```
+
+- Such a node costs its GPUs times `perHour`, plus its CPU and memory. **So set their prices too**: a `provider`, or `cpuPerCoreHour` and `memoryPerGiBHour`. Without them, a node whose own provider isn't known has no amount, the CPU and memory savings have none either, and the condition `PricingValid` of the Atelier is `False` and says so.
+- `model` is in lower case with hyphens, such as `h100-80gb` or `l4`. `perHour` must be above zero. The CRD refuses zero and a model that is listed twice.
+
+**Who can see it.** Everyone who can read the report sees the GPU models and the names of nodes, node pools and workloads of **every** cluster in the metrics. `namespaces` limits the workloads, but not the clusters.
+
 ## RBAC
 
 The controller gets:
@@ -348,7 +400,7 @@ Workload `update`/`patch` and `pods` read are granted only when `controller.oomP
 
 The server, when enabled, gets read-only access to Sartor CRs, `get` on Secrets in the release namespace, and Applications access only when `argocd.enabled=true`.
 
-`server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, target kinds, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set.
+`server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, target kinds, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set. `server.autoDiscover.readNodes=true` adds `list` on nodes, always cluster-wide, in the ClusterRole `<fullname>-server-discovery-nodes`.
 
 ## Metrics
 
@@ -412,6 +464,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.autoDiscover.interval` | `--auto-discover-interval` (Go duration, at least `5m`) | `6h` |
 | `server.autoDiscover.namespaces` | `--auto-discover-namespaces`; empty scans all | `[]` |
 | `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
+| `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
 | `server.ingress.*` | Server Ingress | disabled |
 | `ui.enabled` | Deploy the UI (requires `server.enabled`) | `false` |
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |
@@ -436,6 +489,8 @@ The `sartor-ui` image is nginx-unprivileged and serves the app plus a same-origi
 - **Access control.** Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. **Never expose it publicly**, and never expose the server's own Ingress publicly either.
 
 ## Development
+
+A push to `main` publishes the chart when `version` in `Chart.yaml` isn't in the registry yet. A published version is never replaced, so raise `version` with every change that should be released.
 
 CI (`.github/workflows/ci.yml`) lints and packages the chart, validates the rendered manifests with `kubeconform -strict`, runs the template tests in `tests/unit`, compares the CRDs and target kind presets with sartor, and installs and upgrades the chart on kind clusters with Kubernetes 1.29 and 1.37. Run the same checks locally:
 

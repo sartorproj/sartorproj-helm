@@ -18,5 +18,6 @@ server:
   autoDiscover:
     enabled: true
     namespaces: [apps, shop]
+    readNodes: true
 ui:
   enabled: true

@@ -31,6 +31,9 @@ API server
   kubectl port-forward -n {{ $ns }} svc/{{ include "sartor.server.fullname" . }} {{ .Values.server.service.port }}
 {{- if (.Values.server.autoDiscover | default dict).enabled }}
   Discovery report: /api/v1/discovery/report, ready after the first scan
+{{- if and .Values.server.autoDiscover.readNodes (not .Values.rbac.create) }}
+  rbac.create is false: grant the server list on nodes, or it can't read the machine types of GPU nodes.
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if .Values.ui.enabled }}

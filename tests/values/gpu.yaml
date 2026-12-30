@@ -1,0 +1,20 @@
+# Discovery with your own GPU prices.
+server:
+  enabled: true
+  autoDiscover:
+    enabled: true
+atelier:
+  create: true
+  spec:
+    prometheus:
+      url: http://127.0.0.1:9090
+    gitProvider:
+      type: github
+      secretRef:
+        name: git-credentials
+    pricing:
+      provider: aws
+      region: eu-west-1
+      gpus:
+        - {model: a100-80gb, perHour: "1.80"}
+        - {model: l4, perHour: "0.50"}

@@ -13,7 +13,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.4}
+LAST=${LAST:-0.3.5}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
@@ -294,6 +294,65 @@ quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set-string controll
 expect "controller 0.3.0" "$(allowed controller list rollouts.argoproj.io)" false
 expect "newer server" "$(allowed server list rollouts.argoproj.io apps)" true
 
+step "GPUs: prices, with the release before the setting to read nodes"
+reset
+quiet kubectl delete deployments,tailorings --all -n apps 2>/dev/null || true
+gpus() { atelier '{range .spec.pricing.gpus[*]}{.model}={.perHour} {end}'; }
+pricing_is() { # <what> <status>
+  quiet kubectl wait atelier default --for=jsonpath='{.status.conditions[?(@.type=="PricingValid")].status}'="$2" --timeout=90s
+  echo "ok   $1"
+}
+install_released "$LAST" -f "$here/values/gpu.yaml" "${new_images[@]}"
+expect "prices" "$(gpus)" "a100-80gb=1.80 l4=0.50 "
+pricing_is "the controller accepts the prices" True
+before=$(deployments)
+permissions_before=$(permissions)
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --wait
+expect "upgrade: Deployments" "$(deployments)" "$before"
+expect "upgrade: permissions" "$(permissions)" "$permissions_before"
+expect "upgrade: prices" "$(gpus)" "a100-80gb=1.80 l4=0.50 "
+expect "off: server may not list nodes" "$(allowed server list nodes.)" false
+
+step "GPUs: read nodes, also with namespaces"
+reads_nodes() { deployments | grep -c -- '--auto-discover-read-nodes=true' || true; }
+for namespaces in '[]' '["apps"]'; do
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set server.autoDiscover.readNodes=true \
+    --set-json "server.autoDiscover.namespaces=$namespaces" --wait
+  expect "$namespaces: the server starts with the flag" "$(reads_nodes)" 1
+  expect "$namespaces: server may list nodes" "$(allowed server list nodes.)" true
+  for verb in get watch create update patch delete; do
+    expect "$namespaces: server may not $verb nodes" "$(allowed server "$verb" nodes.)" false
+  done
+  expect "$namespaces: controller may not list nodes" "$(allowed controller list nodes.)" false
+done
+expect "server may not list Deployments in default" "$(allowed server list deployments.apps default)" false
+
+step "GPUs: refused values"
+now=$(revision)
+invalid "a price that is a number" "atelier.spec.pricing.gpus.0.perHour" --set-json 'atelier.spec.pricing.gpus=[{"model":"l4","perHour":0.5}]'
+invalid "a model in capitals" "atelier.spec.pricing.gpus.0.model" --set-json 'atelier.spec.pricing.gpus=[{"model":"L4","perHour":"0.5"}]'
+invalid "a region without a provider" "atelier.spec.pricing" \
+  --reset-values -f "$here/values/gpu.yaml" "${new_images[@]}" --set atelier.spec.pricing.provider=null
+invalid "nodes without discovery" "readNodes=true requires" --set server.autoDiscover.enabled=false
+invalid "a server without discovery" "server.autoDiscover needs an image newer than" --set-string server.image.tag=0.3.0
+expect "revision after the refused upgrades" "$(revision)" "$now"
+# Only the CRD can tell these. Helm has a failed revision then, and the Atelier stays as it was.
+invalid "a price of zero" "perHour must be above zero" --set-json 'atelier.spec.pricing.gpus=[{"model":"l4","perHour":"0"}]'
+invalid "two prices for a model" "Duplicate value" --set-json 'atelier.spec.pricing.gpus=[{"model":"l4","perHour":"1"},{"model":"l4","perHour":"2"}]'
+expect "prices after the refused upgrades" "$(gpus)" "a100-80gb=1.80 l4=0.50 "
+
+step "GPUs: prices without CPU and memory prices, and a rollback"
+# With --reuse-values, Helm would ignore null.
+quiet helm upgrade sartor "$CHART" -n "$ns" --reset-values -f "$here/values/gpu.yaml" "${new_images[@]}" \
+  --set atelier.spec.pricing.provider=null --set atelier.spec.pricing.region=null --wait
+expect "the Atelier has only the GPU prices" "$(atelier '{.spec.pricing.provider}/{.spec.pricing.region}/')$(gpus)" "//a100-80gb=1.80 l4=0.50 "
+pricing_is "the controller reports what is missing" False
+quiet helm rollback sartor 1 -n "$ns" --wait
+expect "rollback: Deployments" "$(deployments)" "$before"
+expect "rollback: permissions" "$(permissions)" "$permissions_before"
+expect "rollback: prices" "$(gpus)" "a100-80gb=1.80 l4=0.50 "
+pricing_is "rollback: the controller accepts the prices" True
+
 step "GitLab: the controller uses the address and both keys of the Secret"
 reset
 quiet kubectl delete deployments,tailorings --all -n apps 2>/dev/null || true
@@ -306,7 +365,6 @@ git_says() { # <what> <part of the message>
   expect "$1" "$message" "$2"
 }
 quiet kubectl create secret generic gitlab-token -n "$ns" --from-literal=token=example --from-literal=ca.crt=example
-# The CRDs of the last release already accept gitlab, but have no spec.flux.
 install_released "$LAST" -f "$here/values/gitlab.yaml" "${new_images[@]}" --set controller.analysisInterval=20s
 git_says "a wrong ca.crt is reported" "ca.crt holds no PEM certificate"
 quiet kubectl delete secret gitlab-token -n "$ns"

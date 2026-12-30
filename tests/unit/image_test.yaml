@@ -15,6 +15,21 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: controller.gitWriteback.prCheckInterval needs an image newer than 0.3.0
+  - it: refuses to read nodes with an image without discovery
+    set:
+      server.enabled: true
+      server.image.tag: 0.3.0
+      server.autoDiscover: {enabled: true, readNodes: true}
+    asserts:
+      - failedTemplate:
+          errorPattern: server.autoDiscover needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-server:0.3.0 exits
+  - it: refuses GPU prices with an image that ignores prices
+    set:
+      atelier.create: true
+      atelier.spec: {prometheus: {url: "http://prometheus:9090"}, pricing: {gpus: [{model: l4, perHour: "0.50"}]}}
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.pricing needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor:0.2.0 ignores it
   - it: refuses discovery with the default image
     set:
       server.enabled: true
