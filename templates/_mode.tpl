@@ -159,9 +159,11 @@ Where agents connect directly, and the authority for their certificates.
 {{- end }}
 
 {{/*
-Encryption key for webhook URLs and secrets in the database, in base64 of a
-32-byte base64 string (what "openssl rand -base64 32" prints). Never replaced
-once generated: stored webhooks can't be read without the original key.
+Encryption key for the Secret of the chart: the one the cluster has, or a new
+one for a new install. SARTOR_ENCRYPTION_KEY is itself base64, so the data of the
+Secret is encoded twice. It fails when there are signs of an earlier install,
+because stored webhooks can't be read with a new key: the volume, the generated
+authority, or a server that has a key.
 */}}
 {{- define "sartor.encryptionKey.value" -}}
 {{- $ns := include "sartor.namespace" . }}
@@ -170,10 +172,24 @@ once generated: stored webhooks can't be read without the original key.
 {{- if $live.key }}
 {{- $live.key }}
 {{- else if not (lookup "v1" "Namespace" "" "kube-system") }}
-{{- fail "mode=all-in-one and mode=server need server.webhooks.encryptionKey.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the key it generated before. Create a Secret with \"openssl rand -base64 32\" in the key \"key\" and set its name" }}
-{{- else if or (and (include "sartor.postgresql.enabled" .) (lookup "v1" "PersistentVolumeClaim" $ns (include "sartor.postgresql.fullname" .))) (lookup "v1" "Secret" $ns (include "sartor.agents.caSecretName" .)) }}
-{{- fail (printf "the Secret %s/%s with SARTOR_ENCRYPTION_KEY is gone. Stored webhooks can't be read without the original key; restore the Secret from backup (in the key \"key\") or set server.webhooks.encryptionKey.existingSecret to its name" $ns $name) }}
+{{- fail "mode=all-in-one and mode=server need server.webhooks.encryptionKey.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the key it generated before. Create a Secret with the output of \"openssl rand -base64 32\" in the key \"key\" and set its name" }}
 {{- else }}
+{{- $used := false }}
+{{- if include "sartor.postgresql.enabled" . }}
+{{- $used = lookup "v1" "PersistentVolumeClaim" $ns (include "sartor.postgresql.fullname" .) }}
+{{- end }}
+{{- if not .Values.server.agents.caSecret }}
+{{- $used = or $used (lookup "v1" "Secret" $ns (include "sartor.agents.caSecretName" .)) }}
+{{- end }}
+{{- $server := lookup "apps/v1" "Deployment" $ns (include "sartor.server.fullname" .) }}
+{{- range ((($server.spec).template).spec).containers }}
+{{- range .env }}
+{{- if eq .name "SARTOR_ENCRYPTION_KEY" }}{{ $used = true }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if $used }}
+{{- fail (printf "the Secret %s/%s with the encryption key of the webhooks is gone, and stored webhooks can't be read with a new one. Create a Secret with the old key in the key \"key\" and set server.webhooks.encryptionKey.existingSecret to its name. See \"The encryption key of webhooks\" in the README" $ns $name) }}
+{{- end }}
 {{- randBytes 32 | b64enc }}
 {{- end }}
 {{- end }}

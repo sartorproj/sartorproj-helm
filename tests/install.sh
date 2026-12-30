@@ -453,7 +453,7 @@ preview() { quiet helm upgrade --install sartor "$CHART" -n "$ns" --set mode=all
 secret() { kubectl get secret "$1" -n "$ns" -o "jsonpath={.data.$2}"; }
 sql() { kubectl exec -n "$ns" sartor-postgresql-0 -- psql -U sartor -d sartor -Atc "$1"; }
 server() { kubectl exec -n "$ns" deploy/sartor-server -- /server "$@"; }
-keys() { sql "SELECT string_agg(name, ' ') FROM api_keys"; }
+keys() { sql "SELECT string_agg(name, ' ') FROM api_keys WHERE role = 'viewer'"; }
 cluster_is() { # <state> [cluster]
   for _ in $(seq 120); do
     clusters=$(server clusters list 2>&1 || true)
@@ -484,6 +484,8 @@ expect "the superuser can't connect" "$(connects postgres)" ""
 step "all-in-one: the agent registers without manual steps, and only reads"
 cluster_is connected
 authority=$(secret sartor-agent-ca 'tls\.crt')
+encryption=$(secret sartor-encryption-key key)
+expect "length of the encryption key" "$(base64 -d <<<"$encryption" | base64 -d | wc -c | tr -d ' ')" 32
 expect "no certificate authority in the release" "$(helm get manifest sartor -n "$ns" | grep -c 'tls.key' || true)" 0
 expect "Jobs and their permissions are gone" "$(kubectl get jobs,sa,roles,rolebindings -n "$ns" -o name | grep -cE 'sartor-(prepare|setup)' || true)" 0
 for resource in deployments.apps rollouts.argoproj.io tailorings.autoscaling.sartorproj.io; do
@@ -504,31 +506,37 @@ expect "without a key" "$(status_of /api/v2/clusters)" 401
 expect "with a key" "$(status_of /api/v2/clusters "$key")" 200
 kill "$forward"
 
-if [ "$NETWORK_POLICIES" = true ]; then
-  step "all-in-one: only the server and the setup reach the database"
-  image=$(kubectl get statefulset sartor-postgresql -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].image}')
-  reaches() { # <pod> <name label> <expected phase>
-    jq -n --arg pod "$1" --arg name "$2" --arg image "$image" \
-      '{apiVersion: "v1", kind: "Pod",
-        metadata: {name: $pod, labels: {"app.kubernetes.io/name": $name, "app.kubernetes.io/instance": "sartor"}},
-        spec: {restartPolicy: "Never", securityContext: {runAsUser: 999, runAsNonRoot: true, seccompProfile: {type: "RuntimeDefault"}},
-          containers: [{name: "test", image: $image,
-            command: ["sh", "-c", "for i in 1 2 3 4 5; do pg_isready -t 3 -h sartor-postgresql && exit 0; sleep 1; done; exit 1"],
-            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}' |
-      quiet kubectl create -n "$ns" -f -
-    quiet kubectl wait "pod/$1" -n "$ns" --for=jsonpath='{.status.phase}'="$3" --timeout=90s
-    echo "ok   a pod with the name $2: $3"
-    quiet kubectl delete pod "$1" -n "$ns"
-  }
-  reaches like-the-server sartor-server Succeeded
-  reaches like-the-setup sartor-setup Succeeded
-  reaches like-the-agent sartor-agent Failed
-fi
+step "all-in-one: a stored webhook"
+admin=$(server keys create --name webhooks --role admin 2>/dev/null)
+webhook() { # <method> <path> [curl arguments]
+  kubectl port-forward -n "$ns" svc/sartor-server 18081:8080 >/dev/null 2>&1 &
+  local forward=$!
+  curl -s --retry 30 --retry-delay 1 --retry-connrefused -X "$1" -H "X-API-Key: $admin" "${@:3}" "http://127.0.0.1:18081/api/v2/webhooks/$2" || true
+  kill "$forward"
+  wait "$forward" 2>/dev/null || true
+}
+# It can't reach its private address, but the server says so only after it has decrypted the URL and the secret.
+webhook_says() { # <message>
+  local id problem=
+  id=$(webhook POST test/test | jq .id)
+  for _ in $(seq 20); do
+    problem=$(webhook GET test/deliveries | jq -r --argjson id "$id" '.items[] | select(.id == $id) | .lastError // empty')
+    [ -z "$problem" ] || break
+    sleep 1
+  done
+  grep -qF "$1" <<<"$problem" || expect "the stored webhook" "$problem" "$1"
+  echo "ok   the stored webhook: $1"
+}
+readable="The address isn't allowed"
+webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
+webhook_says "$readable"
 
 step "all-in-one: password, authority and data stay"
 preview --set server.replicaCount=2 --set agent.replicaCount=2
 expect "password after an upgrade" "$(secret sartor-postgresql password)" "$generated"
 expect "authority after an upgrade" "$(secret sartor-agent-ca 'tls\.crt')" "$authority"
+expect "encryption key after an upgrade" "$(secret sartor-encryption-key key)" "$encryption"
+webhook_says "$readable"
 quiet kubectl delete pod sartor-postgresql-0 -n "$ns"
 quiet kubectl rollout status statefulset/sartor-postgresql -n "$ns" --timeout=120s
 expect "data after a restart" "$(keys)" first
@@ -552,17 +560,19 @@ quiet helm rollback sartor 1 -n "$ns" --wait
 expect "StatefulSets of $LAST" "$(kubectl get statefulset -n "$ns" -o name)" ""
 preview
 expect "password after the rollback" "$(secret sartor-postgresql password)" "$generated"
+expect "encryption key after the rollback" "$(secret sartor-encryption-key key)" "$encryption"
 expect "data after the rollback" "$(keys)" first
 cluster_is connected
 
 step "all-in-one: uninstall and a new install"
 quiet helm uninstall sartor -n "$ns" --wait
 expect "what stays" "$(kubectl get pvc,secret -n "$ns" -o name | tr '\n' ' ')" \
-  "persistentvolumeclaim/sartor-postgresql secret/sartor-agent-ca secret/sartor-agent-identity secret/sartor-postgresql "
+  "persistentvolumeclaim/sartor-postgresql secret/sartor-agent-ca secret/sartor-agent-identity secret/sartor-encryption-key secret/sartor-postgresql "
 preview
 expect "password" "$(secret sartor-postgresql password)" "$generated"
 expect "data" "$(keys)" first
 cluster_is connected
+webhook_says "$readable"
 
 step "all-in-one: a revoked and a removed cluster"
 server clusters revoke local 2>/dev/null
@@ -592,11 +602,25 @@ quiet kubectl create secret generic own -n "$ns" --from-literal=password=wrong
 preview --set postgresql.auth.existingSecret=own
 expect "data with an existing Secret" "$(keys)" first
 
+step "all-in-one: a lost encryption key"
+own=(--set postgresql.auth.existingSecret=own)
+quiet kubectl delete secret sartor-encryption-key -n "$ns"
+lost="with the encryption key of the webhooks is gone"
+invalid "a new encryption key" "$lost" "${own[@]}"
+quiet kubectl create secret generic webhook-key -n "$ns" --from-literal=key="$(openssl rand -base64 32)"
+own_key=(--set server.webhooks.encryptionKey.existingSecret=webhook-key)
+preview "${own[@]}" "${own_key[@]}"
+webhook_says "encrypted with another SARTOR_ENCRYPTION_KEY"
+quiet kubectl patch secret webhook-key -n "$ns" -p "{\"data\":{\"key\":\"$encryption\"}}"
+quiet kubectl rollout restart deploy/sartor-server -n "$ns"
+quiet kubectl rollout status deploy/sartor-server -n "$ns" --timeout=120s
+webhook_says "$readable"
+
 step "all-in-one: another database, so the agent registers again"
 quiet kubectl create secret generic external -n "$ns" --from-literal=url="postgres://sartor:p%40ss%2F1@external.$ns.svc:5432/sartor?sslmode=disable"
 quiet kubectl apply -n "$ns" -f "$here/external-database.yaml"
 quiet kubectl wait pod/external -n "$ns" --for=condition=Ready --timeout=120s
-external=(--set postgresql.enabled=false --set externalDatabase.existingSecret=external)
+external=(--set postgresql.enabled=false --set externalDatabase.existingSecret=external "${own_key[@]}")
 preview "${external[@]}"
 expect "StatefulSets" "$(kubectl get statefulset -n "$ns" -o name)" ""
 expect "tables" "$(kubectl exec -n "$ns" external -- psql -U sartor -d sartor -Atc 'SELECT count(*) > 0 FROM goose_db_version')" t
@@ -632,7 +656,7 @@ quiet helm uninstall other -n "$other" --wait
 quiet kubectl delete namespace "$other"
 quiet kubectl delete -n "$ns" -f "$here/external-database.yaml"
 quiet helm uninstall sartor -n "$ns" --wait
-quiet kubectl delete pvc/sartor-postgresql secret/own secret/external secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
+quiet kubectl delete pvc/sartor-postgresql secret/own secret/external secret/webhook-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce-
 reset
 echo

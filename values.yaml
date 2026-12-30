@@ -376,7 +376,7 @@ server:
   # Only used with mode=all-in-one and mode=server.
   webhooks:
     # -- Key that encrypts webhook URLs and secrets in the database (SARTOR_ENCRYPTION_KEY, 32 random bytes in base64).
-    # Generated once as <fullname>-encryption-key and kept across upgrades and uninstalls; back it up with the database.
+    # Generated once as <fullname>-encryption-key and kept across upgrades and uninstalls. Back it up too, apart from the database.
     # Required when the chart is rendered without access to the cluster, as Argo CD does.
     encryptionKey:
       # -- Existing Secret in the release namespace with the key
