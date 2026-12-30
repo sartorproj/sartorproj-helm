@@ -1,0 +1,32 @@
+# A Deployment with the labels that Flux gives to the objects of a HelmRelease, and a Tailoring that writes to it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-web
+  namespace: apps
+  labels: {helm.toolkit.fluxcd.io/name: web, helm.toolkit.fluxcd.io/namespace: apps}
+spec:
+  replicas: 0
+  selector:
+    matchLabels: {app: example-web}
+  template:
+    metadata:
+      labels: {app: example-web}
+    spec:
+      containers:
+        - {name: web, image: example.com/web, resources: {requests: {cpu: 100m, memory: 64Mi}}}
+---
+apiVersion: autoscaling.sartorproj.io/v1alpha1
+kind: Tailoring
+metadata:
+  name: example-web
+  namespace: apps
+spec:
+  target: {kind: Deployment, name: example-web}
+  fitProfileRef: {name: balanced}
+  writeBack:
+    repository: example/platform/apps
+    path: apps/web.yaml
+    type: flux-helmrelease
+    helmValuePath: resources
+    flux: {name: web}

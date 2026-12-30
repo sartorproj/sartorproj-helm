@@ -9,6 +9,8 @@ controller:
     prCheckInterval: 10m
 argocd:
   enabled: true
+flux:
+  enabled: true
 server:
   image:
     tag: main

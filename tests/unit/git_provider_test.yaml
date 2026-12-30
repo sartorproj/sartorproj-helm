@@ -1,0 +1,190 @@
+suite: Git provider and Flux in the Atelier
+templates:
+  - atelier.yaml
+  - controller/deployment.yaml
+release:
+  name: sartor
+  namespace: sartor-system
+values:
+  - ../values/gitlab.yaml
+tests:
+  - it: passes GitLab on, and leaves Flux out by default
+    template: atelier.yaml
+    asserts:
+      - equal:
+          path: spec.gitProvider
+          value:
+            type: gitlab
+            baseURL: https://gitlab.example.com
+            secretRef: {name: gitlab-token, namespace: sartor-system}
+      - notExists:
+          path: spec.flux
+  - it: turns Flux on in the Atelier too
+    template: atelier.yaml
+    set:
+      flux.enabled: true
+    asserts:
+      - equal:
+          path: spec.flux
+          value: {enabled: true}
+  - it: accepts the same setting in both places
+    template: atelier.yaml
+    set:
+      flux.enabled: true
+      atelier.spec.flux.enabled: true
+    asserts:
+      - equal:
+          path: spec.flux
+          value: {enabled: true}
+  - it: creates no Atelier for Flux
+    template: atelier.yaml
+    set:
+      flux.enabled: true
+      atelier.create: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: refuses Flux in the Atelier without the permission
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.flux.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.flux.enabled is true, but flux.enabled is false
+  - it: refuses the permission with Flux off in the Atelier
+    template: controller/deployment.yaml
+    set:
+      flux.enabled: true
+      atelier.spec.flux.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.flux.enabled is false, but flux.enabled is true
+  - it: refuses an image that doesn't know Flux
+    template: controller/deployment.yaml
+    set:
+      flux.enabled: true
+      controller.image.tag: 0.3.0
+    asserts:
+      - failedTemplate:
+          errorPattern: flux.enabled needs an image newer than 0.3.0
+  - it: refuses an unknown provider
+    template: atelier.yaml
+    set:
+      atelier.spec.gitProvider.type: GitLab
+    asserts:
+      - failedTemplate:
+          errorPattern: gitProvider.type
+  - it: refuses an image that sends the token to GitHub
+    template: controller/deployment.yaml
+    set:
+      controller.image.tag: 0.3.0
+    asserts:
+      - failedTemplate:
+          errorPattern: gitProvider.type=gitlab needs an image newer than 0.3.0.*sends the token there
+  - it: accepts that image while it doesn't use the token
+    template: controller/deployment.yaml
+    set:
+      controller.image.tag: 0.3.0
+      controller.gitWriteback.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts GitHub with that image
+    template: controller/deployment.yaml
+    set:
+      controller.image.tag: 0.3.0
+      atelier.spec.gitProvider: {type: github, baseURL: "http://github.example.com"}
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address https://gitlab.example.com/
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: https://gitlab.example.com/
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address https://example.com:8443/gitlab
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: https://example.com:8443/gitlab
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address gitlab.example.com
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: gitlab.example.com
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address https://[fd00::1]:8443
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: https://[fd00::1]:8443
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address http://localhost:8080
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: http://localhost:8080
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address null
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: null
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: accepts the address of gitlab.com, empty
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: ""
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: refuses the address http://gitlab.example.com
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: http://gitlab.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query$
+  - it: refuses the address https://user:secret@gitlab.example.com
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: https://user:secret@gitlab.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query$
+  - it: refuses the address https://gitlab.example.com?private_token=secret
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: https://gitlab.example.com?private_token=secret
+    asserts:
+      - failedTemplate:
+          errorPattern: baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query$
+  - it: refuses the address https://
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: https://
+    asserts:
+      - failedTemplate:
+          errorPattern: baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query$
+  - it: refuses the address ssh://git@gitlab.example.com
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: ssh://git@gitlab.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query$
+  - it: refuses the address http://localhost.example.com
+    template: controller/deployment.yaml
+    set:
+      atelier.spec.gitProvider.baseURL: http://localhost.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query$

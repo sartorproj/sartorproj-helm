@@ -51,7 +51,7 @@ controller:
     enabled: false
 
   gitWriteback:
-    # -- Let the controller open GitOps pull requests (--enable-git-writeback).
+    # -- Let the controller open pull requests, or merge requests on GitLab (--enable-git-writeback).
     # Needs no extra cluster RBAC: writes go to the git provider, credentials come from the Atelier secret.
     enabled: false
     # -- Record when Sartor's pull requests are merged or closed (--track-pull-requests): true or false.
@@ -172,9 +172,13 @@ atelier:
   # -- Name of the Atelier
   name: default
   # -- Spec of the Atelier, passed on as it is. See the README for examples (Prometheus, ClickHouse, prices) and
-  # docs/configuration.md in sartorproj/sartor for all fields. ClickHouse and prices need image tags newer than 0.3.0.
-  # Credentials belong in Secrets in the release namespace; the chart fills in the namespace of every secretRef.
+  # docs/configuration.md in sartorproj/sartor for all fields. ClickHouse, prices and GitLab need image tags newer than
+  # 0.3.0. Credentials belong in Secrets in the release namespace; the chart fills in the namespace of every secretRef.
   spec: {}
+  #  gitProvider:
+  #    type: gitlab                          # or github
+  #    baseURL: https://gitlab.example.com   # only for a self-hosted GitLab
+  #    secretRef: {name: gitlab-token}       # keys: token, and ca.crt for a private certificate authority
 
 targetKinds:
   # Resources Sartor can size besides Deployments, StatefulSets and DaemonSets. All presets are on. For each one that is
@@ -209,6 +213,13 @@ targetKinds:
 argocd:
   # -- Grant read on argoproj.io Applications (and update/patch for refreshes) to the controller and server.
   # Only needed when an Atelier sets spec.argocd.enabled.
+  enabled: false
+
+flux:
+  # -- Let the controller get (not list) the HelmReleases and Kustomizations of Flux in the whole cluster, to warn when
+  # the one that deploys a workload is suspended, not ready or overrides what Sartor writes. Also sets
+  # spec.flux.enabled in the Atelier when atelier.create is true. Off, because a HelmRelease can have secrets in its
+  # values; Sartor stores none of them. Not needed to write to Flux files. Needs controller.image.tag to be newer than 0.3.0.
   enabled: false
 
 server:

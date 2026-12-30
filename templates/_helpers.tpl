@@ -227,6 +227,7 @@ because an older server exits on an unknown flag.
 {{/*
 Atelier spec from the values. Sartor reads credential Secrets only from its own
 namespace, so a secretRef gets that namespace and no other is accepted.
+flux.enabled grants the permission that spec.flux.enabled needs, so it sets both.
 */}}
 {{- define "sartor.atelier.spec" -}}
 {{- $ns := include "sartor.namespace" . }}
@@ -239,6 +240,9 @@ namespace, so a secretRef gets that namespace and no other is accepted.
 {{- end }}
 {{- $_ := set . "namespace" $ns }}
 {{- end }}
+{{- end }}
+{{- if (.Values.flux).enabled }}
+{{- $_ := set $spec "flux" (merge (dict "enabled" true) ($spec.flux | default dict)) }}
 {{- end }}
 {{- toYaml $spec }}
 {{- end }}
@@ -462,6 +466,25 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- if .Values.controller.gitWriteback.prCheckInterval }}
 {{- include "sartor.requireNewerImage" (merge (dict "feature" "controller.gitWriteback.prCheckInterval") $require) }}
+{{- end }}
+{{- end }}
+{{- $flux := (.Values.flux).enabled | default false }}
+{{- if and $flux .Values.controller.enabled }}
+{{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "ignores it" "feature" "flux.enabled") }}
+{{- end }}
+{{- if $atelier.create }}
+{{- $inSpec := $atelier.spec.flux | default dict }}
+{{- if and (hasKey $inSpec "enabled") (ne $inSpec.enabled $flux) }}
+{{- fail (printf "atelier.spec.flux.enabled is %t, but flux.enabled is %t. Set only flux.enabled: it sets the Atelier and grants the permission" $inSpec.enabled $flux) }}
+{{- end }}
+{{- $git := $atelier.spec.gitProvider | default dict }}
+{{- $writeback := .Values.controller.gitWriteback }}
+{{- if and .Values.controller.enabled (eq ($git.type | default "") "gitlab") (or $writeback.enabled (eq (toString $writeback.trackPullRequests) "true")) }}
+{{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "takes every provider for GitHub and, without baseURL, sends the token there" "feature" "atelier.spec.gitProvider.type=gitlab") }}
+{{- /* What sartor accepts. The message leaves out the value, which can hold credentials. */}}
+{{- if and $git.baseURL (not (regexMatch "(?i)^((https://)?([^\\s/?#@:\\[\\]]+|\\[[0-9a-f:.]+\\])|http://(localhost|127\\.[0-9.]+|\\[::1\\]))(:[0-9]+)?(/[^\\s?#]*)?$" (trim $git.baseURL))) }}
+{{- fail "atelier.spec.gitProvider.baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query" }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if $discover.enabled }}

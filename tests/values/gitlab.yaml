@@ -1,0 +1,14 @@
+# A self-hosted GitLab, with write-back.
+controller:
+  image: {tag: main}
+  gitWriteback: {enabled: true}
+atelier:
+  create: true
+  spec:
+    prometheus:
+      url: http://127.0.0.1:9090 # refuses at once
+    gitProvider:
+      type: gitlab
+      baseURL: https://gitlab.example.com
+      secretRef:
+        name: gitlab-token

@@ -13,7 +13,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.3}
+LAST=${LAST:-0.3.4}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
@@ -48,6 +48,11 @@ reset() {
   kubectl get ateliers,fitprofiles,tailorings -A >/dev/null 2>&1 || true
   sleep 2
   kubectl delete crd "${crds[@]/%/.$group}" --ignore-not-found --timeout=120s >/dev/null
+}
+# Everything the release may do, and who.
+permissions() {
+  kubectl get clusterroles,clusterrolebindings,roles,rolebindings -A -l app.kubernetes.io/part-of=sartor -o json |
+    jq -cS '[.items[] | {kind, name: .metadata.name, rules, roleRef, subjects}]'
 }
 
 tmp=$(mktemp -d)
@@ -153,16 +158,16 @@ reset
 install_released "$LAST"
 quiet kubectl apply -f "$here/existing-resources.yaml"
 before=$(deployments)
-rules() { kubectl get clusterrole sartor-controller -o json | jq -cS .rules; }
-rules_before=$(rules)
+permissions_before=$(permissions)
 pod() { kubectl get pods -n "$ns" -o 'jsonpath={.items[*].metadata.uid}/{.items[*].status.containerStatuses[0].restartCount}'; }
 pod_before=$(pod)
 quiet helm upgrade sartor "$CHART" -n "$ns" --wait
 expect "Deployments" "$(deployments)" "$before"
-expect "permissions of the controller" "$(rules)" "$rules_before"
+expect "permissions" "$(permissions)" "$permissions_before"
 expect "the pod keeps running" "$(pod)" "$pod_before"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --wait
 expect "Deployments with --reuse-values" "$(deployments)" "$before"
+expect "permissions with --reuse-values" "$(permissions)" "$permissions_before"
 quiet kubectl delete atelier default
 
 step "upgrade from $LAST to new images with an existing Tailoring, and back"
@@ -217,7 +222,8 @@ kind_is() { # <kind> <state>
 }
 forbidden() { kubectl get atelier default -o json | jq -r '[.status.targetKinds[] | select(.state == "Forbidden") | .kind] | join(" ")'; }
 # The controller checks the metrics first. This address refuses at once, instead of after a timeout.
-sed 's#http://prometheus.monitoring:9090#http://127.0.0.1:9090#' "$here/existing-resources.yaml" | quiet kubectl apply -f -
+own_atelier() { sed 's#http://prometheus.monitoring:9090#http://127.0.0.1:9090#' "$here/existing-resources.yaml" | quiet kubectl apply -f -; }
+own_atelier
 kind_is CronJob Active
 kind_is RabbitmqCluster NotInstalled
 expect "kinds without permission" "$(forbidden)" ""
@@ -288,6 +294,86 @@ quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set-string controll
 expect "controller 0.3.0" "$(allowed controller list rollouts.argoproj.io)" false
 expect "newer server" "$(allowed server list rollouts.argoproj.io apps)" true
 
+step "GitLab: the controller uses the address and both keys of the Secret"
+reset
+quiet kubectl delete deployments,tailorings --all -n apps 2>/dev/null || true
+git_says() { # <what> <part of the message>
+  for _ in $(seq 60); do
+    message=$(atelier '{.status.conditions[?(@.type=="GitProviderConnected")].message}')
+    if grep -qF "$2" <<<"$message"; then echo "ok   $1"; return; fi
+    sleep 1
+  done
+  expect "$1" "$message" "$2"
+}
+quiet kubectl create secret generic gitlab-token -n "$ns" --from-literal=token=example --from-literal=ca.crt=example
+# The CRDs of the last release already accept gitlab, but have no spec.flux.
+install_released "$LAST" -f "$here/values/gitlab.yaml" "${new_images[@]}" --set controller.analysisInterval=20s
+git_says "a wrong ca.crt is reported" "ca.crt holds no PEM certificate"
+quiet kubectl delete secret gitlab-token -n "$ns"
+quiet kubectl create secret generic gitlab-token -n "$ns" --from-literal=token=example
+permissions_before=$(permissions)
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set atelier.spec.gitProvider.baseURL=https://127.0.0.1:9443/gitlab --wait
+git_says "the new address is used" "https://127.0.0.1:9443/gitlab/api/v4"
+expect "permissions with GitLab" "$(permissions)" "$permissions_before"
+expect "Flux in the Atelier" "$(atelier '{.spec.flux}')" ""
+
+step "Flux: off, then on without the CRDs of Flux, and with them"
+gitops() { # <what> <jq filter> <expected>, after a new analysis
+  quiet kubectl delete tailoring example-web -n apps --ignore-not-found
+  quiet kubectl apply -f "$here/flux-workload.yaml"
+  quiet kubectl wait tailoring example-web -n apps --for=jsonpath='{.status.gitOps.owners[0].name}'=web --timeout=90s
+  expect "$1" "$(kubectl get tailoring example-web -n apps -o json | jq -r ".status.gitOps | $2")" "$3"
+}
+fluxes=(helmreleases.helm.toolkit.fluxcd.io kustomizations.kustomize.toolkit.fluxcd.io)
+expect "CRDs of Flux" "$(kubectl get crd "${fluxes[@]}" --ignore-not-found -o name)" ""
+for resource in "${fluxes[@]}"; do expect "off: controller may not get $resource" "$(allowed controller get "$resource")" false; done
+gitops "off: the owner is known, and nothing is read" '[.owners[0].tool, .note, .warnings] | tostring' '["flux",null,null]'
+before=$(deployments)
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set flux.enabled=true --wait
+expect "on: the Atelier has it" "$(atelier '{.spec.flux.enabled}')" true
+expect "on: Deployments" "$(deployments)" "$before"
+for resource in "${fluxes[@]}"; do
+  expect "on: controller may get $resource" "$(allowed controller get "$resource")" true
+  for verb in list watch create update patch delete; do
+    expect "on: controller may not $verb $resource" "$(allowed controller "$verb" "$resource")" false
+  done
+  expect "on: server may not get $resource" "$(allowed server get "$resource")" false
+done
+gitops "on without the CRDs: a note" '.note | startswith("This cluster has no kind HelmRelease of Flux")' true
+quiet kubectl apply -f "$here/flux-crds.yaml"
+quiet kubectl wait --for=condition=Established crd "${fluxes[@]}" --timeout=60s
+quiet kubectl apply -f - <<'EOF'
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: {name: web, namespace: apps}
+spec: {suspend: true}
+EOF
+gitops "on with the CRDs: suspended" '[.owners[0].suspended, .warnings[].reason] | tostring' '[true,"Suspended"]'
+
+step "Flux: refused values, off again, and an Atelier of your own"
+now=$(revision)
+invalid "Flux only in the Atelier" "Set only flux.enabled" --set flux.enabled=false --set atelier.spec.flux.enabled=true
+invalid "an image without Flux" "flux.enabled needs an image newer than" --set-string controller.image.tag=0.3.0
+invalid "an image that takes GitLab for GitHub" "sends the token there" --set flux.enabled=false --set-string controller.image.tag=0.3.0
+invalid "an address without TLS" "must be the https address" --set atelier.spec.gitProvider.baseURL=http://gitlab.example.com
+invalid "an unknown provider" "gitProvider.type" --set atelier.spec.gitProvider.type=gitlap
+expect "revision after the refused upgrades" "$(revision)" "$now"
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set flux.enabled=false --wait
+expect "off again: Flux in the Atelier" "$(atelier '{.spec.flux}')" ""
+expect "off again: permissions" "$(permissions)" "$permissions_before"
+gitops "off again: nothing is read" '[.owners[0].suspended, .warnings] | tostring' '[null,null]'
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set flux.enabled=true --set atelier.create=false --wait
+expect "no Atelier" "$(kubectl get atelier -o name)" ""
+expect "the permission without an Atelier" "$(allowed controller get "${fluxes[0]}")" true
+own_atelier
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --wait
+expect "your own Atelier stays as it is" "$(atelier '{.spec.gitProvider.type}/{.spec.flux}')" github/
+quiet kubectl patch atelier default --type=merge -p '{"spec":{"flux":{"enabled":true}}}'
+gitops "your own Atelier uses the permission" '.owners[0].suspended' true
+quiet kubectl delete atelier default
+
+quiet kubectl delete crd "${fluxes[@]}"
+quiet kubectl delete deployments,tailorings --all -n apps
 reset
 echo
 echo "All checks passed."
