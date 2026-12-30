@@ -175,6 +175,11 @@ atelier:
   # docs/configuration.md in sartorproj/sartor for all fields. ClickHouse, prices and GitLab need image tags newer than
   # 0.3.0. Credentials belong in Secrets in the release namespace; the chart fills in the namespace of every secretRef.
   spec: {}
+  #  pricing:
+  #    provider: aws                         # aws, azure or gcp
+  #    region: eu-west-1
+  #    gpus:                                 # your own GPU prices, optional; quote perHour
+  #      - {model: a100-80gb, perHour: "1.80"}
   #  gitProvider:
   #    type: gitlab                          # or github
   #    baseURL: https://gitlab.example.com   # only for a self-hosted GitLab
@@ -258,6 +263,11 @@ server:
     # -- Name of this cluster in the metrics (--auto-discover-cluster). Required when the Atelier sets
     # prometheus.clusterLabel or metricsSource.clickhouse.clusterAttribute, and must be empty otherwise.
     cluster: ""
+    # -- Read the machine types of this cluster's GPU nodes from the Kubernetes API when the metrics don't have them
+    # (--auto-discover-read-nodes). Grants the server list on nodes in the whole cluster, also with namespaces. Not needed
+    # when kube-state-metrics exports the node labels. An image without this flag, up to 0.3.0 or a build of main before
+    # commit 77ff2dd, doesn't start.
+    readNodes: false
 
   # -- Extra server arguments
   extraArgs: []

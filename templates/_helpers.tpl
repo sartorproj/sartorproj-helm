@@ -213,6 +213,9 @@ because an older server exits on an unknown flag.
 {{- with $d.cluster }}
 - --auto-discover-cluster={{ . }}
 {{- end }}
+{{- if $d.readNodes }}
+- --auto-discover-read-nodes=true
+{{- end }}
 {{- end }}
 {{- include "sartor.targetKinds.args" . }}
 {{- with $s.extraArgs }}
@@ -433,6 +436,9 @@ Validate value combinations that the schema cannot express.
 {{- $atelier := .Values.atelier | default dict }}
 {{- if and $atelier.create (not $atelier.spec) }}
 {{- fail "atelier.create=true requires atelier.spec" }}
+{{- end }}
+{{- if and $discover.readNodes (not $discover.enabled) }}
+{{- fail "server.autoDiscover.readNodes=true requires server.autoDiscover.enabled=true" }}
 {{- end }}
 {{- if $discover.enabled }}
 {{- if not .Values.server.enabled }}

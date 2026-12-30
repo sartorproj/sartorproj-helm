@@ -102,7 +102,8 @@
           "uniqueItems": true,
           "items": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
         },
-        "cluster": { "type": "string" }
+        "cluster": { "type": "string" },
+        "readNodes": { "type": "boolean" }
       }
     },
     "serviceMonitor": {
@@ -275,7 +276,7 @@
         "create": { "type": "boolean" },
         "name": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
         "spec": {
-          "description": "Passed on as it is. The CRD has all fields; these are the ones the chart itself reads.",
+          "description": "Passed on as it is. The CRD has all fields; these are the ones the chart reads, or that are easy to get wrong: on a first install, the CRD only refuses them after everything else is installed.",
           "type": "object",
           "properties": {
             "flux": {
@@ -287,6 +288,26 @@
               "properties": {
                 "type": { "enum": ["github", "gitlab", "bitbucket"] },
                 "baseURL": { "type": ["string", "null"] }
+              }
+            },
+            "pricing": {
+              "type": ["object", "null"],
+              "if": { "required": ["region"], "properties": { "region": { "type": "string" } } },
+              "then": { "required": ["provider"], "properties": { "provider": { "type": "string" } } },
+              "properties": {
+                "gpus": {
+                  "type": ["array", "null"],
+                  "maxItems": 64,
+                  "items": {
+                    "type": "object",
+                    "required": ["model", "perHour"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "model": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" },
+                      "perHour": { "type": "string", "maxLength": 22, "pattern": "^[0-9]{1,9}(\\.[0-9]{1,12})?$" }
+                    }
+                  }
+                }
               }
             }
           }

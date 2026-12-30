@@ -1,0 +1,156 @@
+suite: GPUs
+templates:
+  - atelier.yaml
+  - controller/deployment.yaml
+  - server/deployment.yaml
+  - server/rbac.yaml
+release:
+  name: sartor
+  namespace: sartor-system
+set:
+  controller.image.tag: main
+  server.image.tag: main
+  server.enabled: true
+  server.autoDiscover.enabled: true
+  atelier.create: true
+  atelier.spec.prometheus.url: http://prometheus:9090
+tests:
+  - it: doesn't read nodes without the value, which releases before 0.3.6 don't have
+    set:
+      server.autoDiscover.readNodes: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover-read-nodes=true
+        template: server/deployment.yaml
+      - hasDocuments:
+          count: 7
+        template: server/rbac.yaml
+  - it: may only list nodes
+    set:
+      server.autoDiscover.readNodes: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover-read-nodes=true
+        template: server/deployment.yaml
+      - hasDocuments:
+          count: 9
+        template: server/rbac.yaml
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [nodes], verbs: [list]}]
+        documentSelector:
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-server-discovery-nodes
+        template: server/rbac.yaml
+  - it: needs a ClusterRoleBinding, also with namespaces
+    set:
+      server.autoDiscover.readNodes: true
+      server.autoDiscover.namespaces: [apps]
+    asserts:
+      - equal:
+          path: roleRef.name
+          value: sartor-server-discovery-nodes
+        documentSelector: &binding
+          path: $[?(@.kind == "ClusterRoleBinding")].metadata.name
+          value: sartor-server-discovery-nodes
+        template: server/rbac.yaml
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: sartor-server, namespace: sartor-system}]
+        documentSelector: *binding
+        template: server/rbac.yaml
+  - it: creates no role without rbac.create
+    set:
+      server.autoDiscover.readNodes: true
+      rbac.create: false
+    asserts:
+      - containsDocument:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRole
+          any: true
+        not: true
+        template: server/rbac.yaml
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --auto-discover-read-nodes=true
+        template: server/deployment.yaml
+  - it: needs discovery
+    set:
+      server.autoDiscover: {enabled: false, readNodes: true}
+    asserts:
+      - failedTemplate:
+          errorMessage: server.autoDiscover.readNodes=true requires server.autoDiscover.enabled=true
+        template: controller/deployment.yaml
+  - it: refuses the flag in extraArgs
+    set:
+      server.extraArgs: [--auto-discover-read-nodes]
+    asserts:
+      - failedTemplate:
+          errorPattern: server.extraArgs must not set --auto-discover-read-nodes
+        template: controller/deployment.yaml
+  - it: passes prices on, also without a provider
+    set:
+      atelier.spec.pricing:
+        cpuPerCoreHour: "0.02"
+        memoryPerGiBHour: "0.003"
+        gpus: [{model: a100-80gb, perHour: "1.80"}, {model: l4, perHour: "1"}]
+    asserts:
+      - equal:
+          path: spec.pricing
+          value:
+            cpuPerCoreHour: "0.02"
+            memoryPerGiBHour: "0.003"
+            gpus: [{model: a100-80gb, perHour: "1.80"}, {model: l4, perHour: "1"}]
+        template: atelier.yaml
+  - it: refuses a price that is a number
+    set:
+      atelier.spec.pricing.gpus: [{model: l4, perHour: 0.5}]
+    asserts:
+      - failedTemplate:
+          errorPattern: gpus.0.perHour
+        template: controller/deployment.yaml
+  - it: refuses a price with a currency
+    set:
+      atelier.spec.pricing.gpus: [{model: l4, perHour: "$0.50"}]
+    asserts:
+      - failedTemplate:
+          errorPattern: gpus.0.perHour
+        template: controller/deployment.yaml
+  - it: refuses a model name in capitals
+    set:
+      atelier.spec.pricing.gpus: [{model: Tesla T4, perHour: "0.50"}]
+    asserts:
+      - failedTemplate:
+          errorPattern: gpus.0.model
+        template: controller/deployment.yaml
+  - it: refuses a price without a model
+    set:
+      atelier.spec.pricing.gpus: [{perHour: "0.50"}]
+    asserts:
+      - failedTemplate:
+          errorPattern: pricing.gpus.0
+        template: controller/deployment.yaml
+  - it: refuses a region without a provider
+    set:
+      atelier.spec.pricing: {region: eu-west-1, gpus: [{model: l4, perHour: "0.50"}]}
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.pricing
+        template: controller/deployment.yaml
+  - it: refuses a region with an empty provider
+    set:
+      atelier.spec.pricing: {region: eu-west-1, provider: null}
+    asserts:
+      - failedTemplate:
+          errorPattern: atelier.spec.pricing
+        template: controller/deployment.yaml
+  - it: accepts values files that unset the provider and the region
+    set:
+      atelier.spec.pricing: {region: null, provider: null, gpus: [{model: l4, perHour: "1"}]}
+    asserts:
+      - equal:
+          path: spec.pricing.gpus[0].model
+          value: l4
+        template: atelier.yaml

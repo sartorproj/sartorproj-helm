@@ -35,10 +35,10 @@ jobs:
         id: version
         run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
 
+      # Not appVersion: it is the default image tag, and sartor has versions of its own.
       - name: Update Chart version
         run: |
           sed -i "s/^version:.*/version: ${{ steps.version.outputs.version }}/" Chart.yaml
-          sed -i "s/^appVersion:.*/appVersion: \"${{ steps.version.outputs.version }}\"/" Chart.yaml
 
       - name: Package Helm chart
         run: |
@@ -89,10 +89,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
       - name: Push chart to GitHub Container Registry
-        run: |
-          for chart in .helm-releases/*.tgz; do
-            helm push "$chart" oci://ghcr.io/${{ github.repository_owner }}/charts
-          done
+        run: scripts/push-chart.sh .helm-releases/*.tgz oci://ghcr.io/${{ github.repository_owner }}/charts
 
       - name: Logout from registry
         if: always() && steps.login.outcome == 'success'
