@@ -317,10 +317,50 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "agent.server.addresses.0|agent/server/addresses/0"}
   - it: "refuses the UI without an API key"
-    set: {ui.enabled: true}
+    set: {ui.enabled: true, ui.image.tag: main}
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "the UI needs one: set ui.apiKey.existingSecret"}
+  - it: "refuses the default UI image with a database"
+    set: {ui.enabled: true, ui.apiKey.existingSecret: keys}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-ui:"}
+  - it: "refuses the UI with mode=agent"
+    set: {<<: *agent, ui.enabled: true, ui.image.tag: main}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Remove server.enabled, ui.enabled"}
+  - it: "sets SARTOR_MAX_ROLE on the UI with a database, defaulting to viewer"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys}
+    template: ui/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_MAX_ROLE, value: viewer}}
+  - it: "passes ui.maxRole to SARTOR_MAX_ROLE"
+    set: {mode: server, ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.maxRole: operator}
+    template: ui/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_MAX_ROLE, value: operator}}
+  - it: "does not set SARTOR_MAX_ROLE without a database"
+    set: {mode: controller, server.enabled: true, ui.enabled: true, ui.maxRole: operator}
+    template: ui/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_MAX_ROLE}, any: true}
+  - it: "refuses an invalid ui.maxRole"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.maxRole: root}
+    template: ui/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.maxRole|ui/maxRole"}
+  - it: "refuses SARTOR_MAX_ROLE in ui.extraEnv with a database"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.extraEnv: [{name: SARTOR_MAX_ROLE, value: admin}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.extraEnv must not set SARTOR_MAX_ROLE"}
+  - it: "refuses ui.maxRole without mode"
+    set: {mode: "", ui.maxRole: operator}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.maxRole has no effect without mode=all-in-one or mode=server"}
   - it: "refuses changes by the agent"
     set: {agent.extraArgs: [--enable-oom-patching]}
     template: controller/deployment.yaml

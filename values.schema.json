@@ -558,6 +558,10 @@
             "value": { "type": "string" }
           }
         },
+        "maxRole": {
+          "type": "string",
+          "enum": ["viewer", "operator", "admin"]
+        },
         "extraEnv": true,
         "service": { "$ref": "#/definitions/service" },
         "ingress": { "$ref": "#/definitions/ingress" },

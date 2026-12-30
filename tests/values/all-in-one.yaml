@@ -7,6 +7,7 @@ agent:
   image: {tag: main}
 ui:
   enabled: true
+  image: {tag: main}
   apiKey: {existingSecret: sartor-api-keys}
 postgresql:
   auth: {existingSecret: sartor-database}

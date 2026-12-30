@@ -445,7 +445,9 @@ kubectl create secret generic sartor-api-keys -n sartor-system --from-literal=ap
 ```yaml
 ui:
   enabled: true
+  image: {tag: TAG}
   apiKey: {existingSecret: sartor-api-keys}
+  maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
 
 ### Uninstall and going back
@@ -676,6 +678,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |
 | `ui.apiKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_API_KEY` | `""` / `api-key` |
 | `ui.apiKey.value` | Chart-created Secret for `SARTOR_API_KEY` (prefer `existingSecret`) | `""` |
+| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role | `viewer` |
 | `ui.ingress.*` | UI Ingress | disabled |
 
 See [`values.yaml`](values.yaml) for every option.

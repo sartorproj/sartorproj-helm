@@ -590,6 +590,11 @@ ui:
     # -- Create a Secret with this key. Prefer existingSecret so the key stays out of values files.
     value: ""
 
+  # -- Most that visitors may do with the API key above (SARTOR_MAX_ROLE): viewer, operator or admin.
+  # Only used with mode=all-in-one and mode=server. Everyone who can open the UI gets this role, up to what the key
+  # allows; with operator or admin, anyone who can reach the UI can change things.
+  maxRole: viewer
+
   # -- Extra environment variables
   extraEnv: []
 

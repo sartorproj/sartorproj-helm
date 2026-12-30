@@ -313,8 +313,8 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- end }}
 {{- if eq $kind "agent" }}
-{{- if or .Values.server.enabled .Values.atelier.create $external.existingSecret (ne .Values.cluster.name "local") }}
-{{- fail "mode=agent only connects this cluster to a server elsewhere. Remove server.enabled, atelier.create, externalDatabase.existingSecret and cluster.name: they belong to the install of the server, which also gives the cluster its name" }}
+{{- if or .Values.server.enabled .Values.ui.enabled .Values.atelier.create $external.existingSecret (ne .Values.cluster.name "local") }}
+{{- fail "mode=agent only connects this cluster to a server elsewhere. Remove server.enabled, ui.enabled, atelier.create, externalDatabase.existingSecret and cluster.name: they belong to the install of the server, which also gives the cluster its name" }}
 {{- end }}
 {{- if not .Values.agent.server.addresses }}
 {{- fail "mode=agent requires agent.server.addresses, where the server is" }}
@@ -330,6 +330,14 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if include "sartor.withDatabase" . }}
 {{- $postgresql := .Values.postgresql }}
+{{- if .Values.ui.enabled }}
+{{- include "sartor.requireNewerImage" (dict "image" .Values.ui.image "ctx" $ "component" "ui" "effect" "doesn't support it" "feature" $mode) }}
+{{- range .Values.ui.extraEnv }}
+{{- if eq .name "SARTOR_MAX_ROLE" }}
+{{- fail (printf "ui.extraEnv must not set SARTOR_MAX_ROLE with %s; use ui.maxRole instead" $mode) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range .Values.server.extraArgs }}
 {{- $flagName := include "sartor.flagName" . }}
 {{- if eq $flagName "mcp-allow-writes" }}
@@ -363,6 +371,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ne ((.Values.cluster).name | default "local") "local" }}
 {{- fail "cluster.name has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ne ((.Values.ui).maxRole | default "viewer") "viewer" }}
+{{- fail "ui.maxRole has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- end }}
 {{- end }}
