@@ -1,0 +1,39 @@
+# Presets that are off, a definition for the kind of a preset, and one for another kind.
+controller:
+  image: {tag: main}
+server:
+  enabled: true
+  image: {tag: main}
+targetKinds:
+  presets:
+    rabbitmq: {enabled: false}
+    opstree-redis: {enabled: false}
+  definitions:
+    - name: kafka-with-zookeeper
+      kinds:
+        - group: kafka.strimzi.io
+          kind: Kafka
+          resource: kafkas
+          versions: [v1beta2]
+          components:
+            - name: zookeeper
+              when: spec.zookeeper
+              pods: {createdBy: StatefulSet, name: "{name}-zookeeper"}
+              containers:
+                - {name: zookeeper, resources: spec.zookeeper.resources}
+    - name: example
+      intermediates:
+        - {group: example.com, kind: AppSet, resource: appsets, versions: [v1]}
+      kinds:
+        - group: example.com
+          kind: App
+          resource: apps
+          versions: [v1, v1beta1]
+          components:
+            - name: "{item.name}"
+              forEach: spec.pools
+              pods: {createdBy: AppSet, name: "{name}-{item.name}"}
+              podSpec: item.template.spec
+              containers:
+                - name: app
+                  resources: item.template.spec.containers[name=app].resources

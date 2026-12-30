@@ -176,6 +176,36 @@ atelier:
   # Credentials belong in Secrets in the release namespace; the chart fills in the namespace of every secretRef.
   spec: {}
 
+targetKinds:
+  # Resources Sartor can size besides Deployments, StatefulSets and DaemonSets. All presets are on. For each one that is
+  # on, the controller may read (get, list) its kinds in the whole cluster, and discovery may list them.
+  # Needs images newer than 0.3.0. Older images don't know target kinds: they get no access to them, and the chart refuses
+  # a preset that is off and own definitions.
+  presets:
+    # -- ClickHouseInstallation and ClickHouseKeeperInstallation (Altinity operator)
+    altinity-clickhouse: {enabled: true}
+    # -- Rollout (Argo Rollouts)
+    argo-rollouts: {enabled: true}
+    # -- Cluster and Pooler (CloudNativePG)
+    cloudnative-pg: {enabled: true}
+    # -- Elasticsearch (Elastic Cloud on Kubernetes)
+    elastic: {enabled: true}
+    # -- ScaledJob (KEDA)
+    keda: {enabled: true}
+    # -- CronJob and Job
+    kubernetes-batch: {enabled: true}
+    # -- Redis, RedisCluster, RedisReplication and RedisSentinel (Opstree operator)
+    opstree-redis: {enabled: true}
+    # -- RabbitmqCluster (RabbitMQ cluster operator)
+    rabbitmq: {enabled: true}
+    # -- RedisFailover (Spotahome operator)
+    spotahome-redis: {enabled: true}
+    # -- Kafka, KafkaNodePool and KafkaConnect (Strimzi)
+    strimzi: {enabled: true}
+  # -- Your own definitions, in the format of the files in files/target-kinds. One for the kind of a preset replaces the
+  # preset's definition of that kind. See the README.
+  definitions: []
+
 argocd:
   # -- Grant read on argoproj.io Applications (and update/patch for refreshes) to the controller and server.
   # Only needed when an Atelier sets spec.argocd.enabled.

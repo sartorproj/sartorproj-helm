@@ -47,6 +47,10 @@ rules:
   - apiGroups: [""]
     resources: ["resourcequotas", "limitranges"]
     verbs: ["get", "list", "watch"]
+  {{- with include "sartor.targetKinds.rules" (dict "ctx" $ "image" $c.image "verbs" (list "get" "list")) }}
+  # Target kinds, also read uncached. A rule for a kind that isn't installed has no effect.
+  {{- . | trim | nindent 2 }}
+  {{- end }}
   {{- if $c.oomPatching.enabled }}
   - apiGroups: [""]
     resources: ["pods"]

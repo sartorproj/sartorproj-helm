@@ -71,6 +71,10 @@ rules:
   - apiGroups: [""]
     resources: ["resourcequotas", "limitranges"]
     verbs: ["list"]
+  {{- with include "sartor.targetKinds.rules" (dict "ctx" $ "image" $s.image "verbs" (list "list")) }}
+  # Target kinds. A rule for a kind that isn't installed has no effect.
+  {{- . | trim | nindent 2 }}
+  {{- end }}
   {{- if not (.Values.atelier | default dict).create }}
   # Without an Atelier, a scan looks for Prometheus among the Services.
   - apiGroups: [""]

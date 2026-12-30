@@ -5,6 +5,7 @@ Helm chart for [Sartor](https://github.com/sartorproj/sartor), a Kubernetes cont
 The chart installs:
 
 - **CRDs**: Atelier (cluster-scoped), FitProfile and Tailoring, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`; `files/crds/SARTOR_COMMIT` names the commit).
+- **Read access to [target kinds](#target-kinds)**, such as Argo Rollouts, CronJobs and the resources of common operators.
 - **Controller** (`ghcr.io/sartorproj/sartor`): always on.
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
 - **UI** (`ghcr.io/sartorproj/sartor-ui`): optional, off by default, requires the server.
@@ -30,7 +31,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.2 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.3 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -38,6 +39,17 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.2 to 0.3.3
+
+**With the default image tag, 0.2.0, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself.
+
+With images newer than 0.3.0, Sartor can size more than Deployments, StatefulSets and DaemonSets, for example an Argo Rollout or a CloudNativePG Cluster. See [Target kinds](#target-kinds).
+
+- **The controller gets more read access:** `get` and `list` on the kinds of the ten presets, in the whole cluster. With discovery, the server gets `list` on them. There is no new write access. Turn a preset off to leave its kinds out.
+- **Older release tags get no such access.** With them, the chart also refuses to turn a preset off and to add definitions, because these images exit with `flag provided but not defined`.
+- The Tailoring CRD now accepts other kinds in `spec.target`, whatever the image. An older controller reports such a Tailoring as `TargetNotFound`, with the message `unsupported target kind`. Others are not affected.
+- With the default `targetKinds`, the Deployments stay as they are. `--reuse-values` works.
 
 ### From 0.3.1 to 0.3.2
 
@@ -77,6 +89,7 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 |---------|-----------|----------------------------------|
 | `controller.gitWriteback.trackPullRequests`, `controller.gitWriteback.prCheckInterval` | controller | Exits with `flag provided but not defined`, so nothing is analysed |
 | `server.autoDiscover.enabled` | server | Exits with the same error, so there is no API and no data in the UI |
+| `targetKinds`, with a preset that is off or own definitions | controller and server | Exits with the same error |
 | `atelier.spec.metricsSource` with ClickHouse | controller and server | Ignores it: analysis fails with a Prometheus error, or uses `prometheus` when that is set too |
 | `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
 
@@ -163,9 +176,62 @@ What to know:
 - **An Atelier you created yourself** is never taken over; Helm stops with `invalid ownership metadata`. Leave `atelier.create` off, or delete yours first. Sartor uses only one Atelier, so don't add a second one with another name.
 - **Uninstall** deletes the Atelier, except after a first install without any upgrade. Then delete it with `kubectl delete atelier default`.
 
+## Target kinds
+
+Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resources that own pods. This needs images newer than 0.3.0; the default tag, 0.2.0, is older. It changes the resource you own, not what an operator generates from it. Sartor has a preset for each of these, and all are on:
+
+| Preset | Kinds |
+|--------|-------|
+| `altinity-clickhouse` | ClickHouseInstallation, ClickHouseKeeperInstallation (Altinity operator) |
+| `argo-rollouts` | Rollout |
+| `cloudnative-pg` | Cluster, Pooler |
+| `elastic` | Elasticsearch (ECK) |
+| `keda` | ScaledJob (recognized, but not analyzed yet) |
+| `kubernetes-batch` | CronJob, Job (recognized, but not analyzed yet) |
+| `opstree-redis` | Redis, RedisCluster, RedisReplication, RedisSentinel (Opstree operator) |
+| `rabbitmq` | RabbitmqCluster |
+| `spotahome-redis` | RedisFailover (Spotahome operator) |
+| `strimzi` | Kafka, KafkaNodePool, KafkaConnect |
+
+[docs/target-kinds.md](https://github.com/sartorproj/sartor/blob/main/docs/target-kinds.md) in sartor tells how a Tailoring targets them, and describes every field of a definition.
+
+Operators don't have to be installed. Access to a kind that the cluster doesn't have does nothing, and you can install the operator later.
+
+**Turn a preset off** to give Sartor no access to its kinds. Sartor then treats what the operator generates, such as a StatefulSet, like any other workload:
+
+```yaml
+targetKinds:
+  presets:
+    strimzi: {enabled: false}
+```
+
+**Add your own definition** for another kind. The format is that of the presets in [`files/target-kinds`](files/target-kinds):
+
+```yaml
+targetKinds:
+  definitions:
+    - name: example
+      kinds:
+        - group: example.com
+          kind: App
+          resource: apps          # the plural name, used for the permissions
+          versions: [v1]
+          components:
+            - name: server
+              pods: {createdBy: Deployment, name: "{name}-server"}
+              replicas: spec.replicas
+              containers:
+                - {name: server, resources: spec.resources}
+```
+
+- A definition for the kind of a preset **replaces** the preset's definition of that kind. The preset's other kinds stay.
+- The controller and the server can read what you define, so check `group` and `resource`. The chart refuses Secrets.
+- The chart refuses unknown presets and fields, and two definitions for one kind. Sartor itself checks the paths: with a wrong one, the new pods stop with a message that names the field, and the old ones keep running. `helm upgrade --wait` shows that as a failed upgrade. Correct it or roll back soon, because an old pod that restarts reads the new file too.
+- With `rbac.create=false`, grant `get` and `list` on these kinds yourself.
+
 ## Discovery
 
-`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets and DaemonSets, with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
+`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets, DaemonSets and [target kinds](#target-kinds), with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
 
 ```yaml
 server:
@@ -185,7 +251,7 @@ server:
 
 The controller gets:
 
-- **ClusterRole**: get/list/watch/update/patch on Sartor CRs and their status/finalizers. Read-only on deployments/statefulsets/daemonsets, resource quotas and limit ranges, and get/list on autoscalers (HPAs, VPAs `autoscaling.k8s.io` and KEDA `scaledobjects.keda.sh`) to detect what already scales a workload. VPA and KEDA rules are harmless when those CRDs are not installed. `tokenreviews`/`subjectaccessreviews` create when `controller.metrics.secure=true`.
+- **ClusterRole**: `get`/`list` on the kinds of the [target kind](#target-kinds) presets that are on, and of your own definitions. get/list/watch/update/patch on Sartor CRs and their status/finalizers. Read-only on deployments/statefulsets/daemonsets, resource quotas and limit ranges, and get/list on autoscalers (HPAs, VPAs `autoscaling.k8s.io` and KEDA `scaledobjects.keda.sh`) to detect what already scales a workload. VPA and KEDA rules are harmless when those CRDs are not installed. `tokenreviews`/`subjectaccessreviews` create when `controller.metrics.secure=true`.
 - **Role in the release namespace**: `get` on Secrets, leader-election leases, and events.
 
 There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets anywhere. Credentials referenced by an Atelier (`prometheus.secretRef`, `metricsSource.clickhouse.secretRef`, `gitProvider.secretRef`, `argocd.secretRef`) must therefore live in the release namespace.
@@ -194,7 +260,7 @@ Workload `update`/`patch` and `pods` read are granted only when `controller.oomP
 
 The server, when enabled, gets read-only access to Sartor CRs, `get` on Secrets in the release namespace, and Applications access only when `argocd.enabled=true`.
 
-`server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set.
+`server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, target kinds, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set.
 
 ## Metrics
 
@@ -247,6 +313,8 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `controller.nodeSelector` / `tolerations` / `affinity` | Scheduling | empty |
 | `atelier.create` | Create the [Atelier](#atelier) | `false` |
 | `atelier.name` / `atelier.spec` | Its name and spec | `default` / `{}` |
+| `targetKinds.presets.<name>.enabled` | Use a preset of [target kinds](#target-kinds), and grant read access to its kinds | `true` |
+| `targetKinds.definitions` | Your own definitions (`--target-kinds-config`) | `[]` |
 | `argocd.enabled` | Grant Argo CD Applications access | `false` |
 | `server.enabled` | Deploy the API server | `false` |
 | `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Without it the API is unauthenticated; `""` turns authentication off. | `sartor-api-keys` |
@@ -280,18 +348,19 @@ The `sartor-ui` image is nginx-unprivileged and serves the app plus a same-origi
 
 ## Development
 
-CI (`.github/workflows/ci.yml`) lints and packages the chart, validates the rendered manifests with `kubeconform -strict`, runs the template tests in `tests/unit`, compares the CRDs with sartor, and installs and upgrades the chart on a kind cluster. Run the same checks locally:
+CI (`.github/workflows/ci.yml`) lints and packages the chart, validates the rendered manifests with `kubeconform -strict`, runs the template tests in `tests/unit`, compares the CRDs and target kind presets with sartor, and installs and upgrades the chart on kind clusters with Kubernetes 1.29 and 1.37. Run the same checks locally:
 
 ```bash
 helm lint --strict .
 helm template sartor . -n sartor-system | kubeconform -strict -summary -skip CustomResourceDefinition
 helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3
 helm unittest -f 'tests/unit/*_test.yaml' .
+tests/presets-as-definitions.sh
 scripts/sync-crds.sh --check
 tests/install.sh   # needs a throwaway cluster that runs pods, such as kind: deletes the Sartor CRDs
 ```
 
-Don't edit `files/crds` by hand. After sartor changed its CRDs, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with.
+Don't edit `files/crds` and `files/target-kinds` by hand. After sartor changed its CRDs or presets, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with. A new preset needs a line in `values.yaml` and in the table above, and a new field of the format one in `values.schema.json`.
 
 ## License
 
