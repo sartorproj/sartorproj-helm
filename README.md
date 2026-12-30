@@ -31,7 +31,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.3 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.4 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -39,6 +39,13 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.3 to 0.3.4
+
+**With the default image tag, 0.2.0, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself.
+
+- Sartor sizes CronJobs, Jobs and ScaledJobs from the peak usage of their last runs. The Tailoring CRD gets the status fields for it. Without them, the savings of jobs are missing.
+- Your own definitions can set `lastRuns`.
 
 ### From 0.3.2 to 0.3.3
 
@@ -186,12 +193,14 @@ Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resource
 | `argo-rollouts` | Rollout |
 | `cloudnative-pg` | Cluster, Pooler |
 | `elastic` | Elasticsearch (ECK) |
-| `keda` | ScaledJob (recognized, but not analyzed yet) |
-| `kubernetes-batch` | CronJob, Job (recognized, but not analyzed yet) |
+| `keda` | ScaledJob |
+| `kubernetes-batch` | CronJob, Job |
 | `opstree-redis` | Redis, RedisCluster, RedisReplication, RedisSentinel (Opstree operator) |
 | `rabbitmq` | RabbitmqCluster |
 | `spotahome-redis` | RedisFailover (Spotahome operator) |
 | `strimzi` | Kafka, KafkaNodePool, KafkaConnect |
+
+CronJobs, Jobs and ScaledJobs are sized from the highest usage in their last runs, 10 by default. A definition of your own with `runs: true` can set another number, from 3 to 100, with `lastRuns`. A Job that isn't created again on each deployment gets a recommendation, but no pull request, because Kubernetes doesn't allow changes to it.
 
 [docs/target-kinds.md](https://github.com/sartorproj/sartor/blob/main/docs/target-kinds.md) in sartor tells how a Tailoring targets them, and describes every field of a definition.
 
