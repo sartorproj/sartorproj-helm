@@ -356,6 +356,76 @@ tests:
       - failedTemplate:
           errorPattern: runtime
         template: controller/deployment.yaml
+  - it: accepts 3 as the number of last runs
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: true, lastRuns: 3, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "lastRuns: 3\\n"}
+        template: target-kinds.yaml
+  - it: accepts 100 as the number of last runs
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: true, lastRuns: 100, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "lastRuns: 100\\n"}
+        template: target-kinds.yaml
+  - it: rejects fewer than 3 last runs
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: true, lastRuns: 2, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: lastRuns
+        template: controller/deployment.yaml
+  - it: rejects more than 100 last runs
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: true, lastRuns: 101, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: lastRuns
+        template: controller/deployment.yaml
+  - it: rejects a fraction of a run
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: true, lastRuns: 4.5, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: lastRuns
+        template: controller/deployment.yaml
+  - it: rejects text as the number of last runs
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: true, lastRuns: "10", components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: lastRuns
+        template: controller/deployment.yaml
+  - it: rejects last runs for pods that keep running
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], runs: false, lastRuns: 10, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: runs
+        template: controller/deployment.yaml
+  - it: rejects last runs without runs
+    set:
+      targetKinds.definitions:
+        - name: mine
+          kinds: [{group: example.com, kind: Backup, resource: backups, versions: [v1], lastRuns: 10, components: [{name: a, podSpec: spec, pods: {createdBy: Job}}]}]
+    asserts:
+      - failedTemplate:
+          errorPattern: runs
+        template: controller/deployment.yaml
   - it: rejects an unknown field
     set:
       targetKinds.definitions:
