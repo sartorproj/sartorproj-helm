@@ -1,5 +1,5 @@
 {{- if and (include "sartor.postgresql.enabled" .) .Values.postgresql.networkPolicy.enabled }}
-# Only the server reaches the database, and the database reaches nothing.
+# Only the server and the Job that registers the agent reach the database, and the database reaches nothing.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -17,6 +17,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "sartor.server.selectorLabels" . | nindent 14 }}
+        {{- if include "sartor.agentEnabled" . }}
+        - podSelector:
+            matchLabels:
+              {{- include "sartor.selectorLabels" (dict "ctx" . "component" "setup") | nindent 14 }}
+        {{- end }}
       ports:
         - port: postgresql
           protocol: TCP

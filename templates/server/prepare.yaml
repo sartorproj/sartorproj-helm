@@ -1,0 +1,47 @@
+{{- if include "sartor.withDatabase" . }}
+{{- $name := include "sartor.prepare.name" . }}
+{{- $createsCA := not .Values.server.agents.caSecret }}
+{{- $hook := "pre-install,pre-upgrade" }}
+{{- if $createsCA }}
+{{- /* The Secret with the certificate authority isn't part of the release: its key would be stored in every revision, and an
+uninstall would delete it. */}}
+{{- $secret := include "sartor.agents.caSecretName" . }}
+{{- $rules := list
+  (dict "apiGroups" (list "") "resources" (list "secrets") "resourceNames" (list $secret) "verbs" (list "get" "update"))
+  (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create")) }}
+{{- include "sartor.hook.access" (dict "ctx" . "name" $name "hook" $hook "rules" $rules) }}
+{{- end }}
+---
+# Stops an install or upgrade before it changes anything when the server image is too old for this mode. The tag can't
+# tell, but an older image exits on the flags.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" $name "hook" $hook) | nindent 2 }}
+spec:
+  backoffLimit: 1
+  # A failed Job stays for a while, so its log can be read.
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "sartor.selectorLabels" (dict "ctx" . "component" "prepare") | nindent 8 }}
+    spec:
+      {{- include "sartor.hook.podSpec" . | nindent 6 }}
+      {{- if $createsCA }}
+      serviceAccountName: {{ $name }}
+      initContainers:
+      {{- else }}
+      automountServiceAccountToken: false
+      containers:
+      {{- end }}
+        - name: check-image
+          args: [--cluster-name=check, --agent-addr=, --help]
+          {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- if $createsCA }}
+      containers:
+        - name: agent-ca
+          args: [agent-ca, create, --secret, {{ include "sartor.namespace" . }}/{{ include "sartor.agents.caSecretName" . }}]
+          {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- end }}
+{{- end }}

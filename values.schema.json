@@ -252,7 +252,7 @@
     "clusterDomain": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
     "mode": {
       "description": "Empty is the same as controller.",
-      "enum": ["", "controller", "all-in-one"]
+      "enum": ["", "controller", "all-in-one", "server", "agent"]
     },
     "cluster": {
       "type": "object",
@@ -453,11 +453,81 @@
         "apiKeySecretName": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
         "cors": { "type": "boolean" },
         "autoDiscover": { "$ref": "#/definitions/autoDiscover" },
+        "agents": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "caSecret": { "$ref": "#/definitions/optionalSecretName" },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+                "port": { "$ref": "#/definitions/port" },
+                "annotations": { "$ref": "#/definitions/stringMap" }
+              }
+            }
+          }
+        },
         "extraArgs": { "type": "array", "items": { "type": "string" } },
         "extraEnv": true,
         "serviceAccount": { "$ref": "#/definitions/serviceAccount" },
         "service": { "$ref": "#/definitions/service" },
         "ingress": { "$ref": "#/definitions/ingress" },
+        "resources": true,
+        "podSecurityContext": true,
+        "securityContext": true,
+        "livenessProbe": true,
+        "readinessProbe": true,
+        "nodeSelector": true,
+        "tolerations": true,
+        "affinity": true,
+        "podAnnotations": true,
+        "podLabels": true
+      }
+    },
+    "agent": {
+      "allOf": [{ "$ref": "#/definitions/podCommon" }],
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "replicaCount": true,
+        "image": {
+          "description": "Like the other images. The repository isn't required, so that --reuse-values from an older chart gets a better message.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "$ref": "#/definitions/image/properties/repository" },
+            "tag": { "$ref": "#/definitions/image/properties/tag" },
+            "digest": { "$ref": "#/definitions/image/properties/digest" },
+            "pullPolicy": { "$ref": "#/definitions/image/properties/pullPolicy" }
+          }
+        },
+        "server": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "addresses": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^(grpcs://[^/,@?#\\s]+:[0-9]+|wss?://[^,@?#\\s]+)$" }
+            },
+            "caHash": { "type": "string", "pattern": "^$|^sha256:[a-fA-F0-9]{64}$" },
+            "tlsCASecret": { "$ref": "#/definitions/optionalSecretName" }
+          }
+        },
+        "tokenSecret": { "$ref": "#/definitions/optionalSecretName" },
+        "prometheus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "pattern": "^$|^https?://[^@\\s]+$" },
+            "credentialsSecret": { "$ref": "#/definitions/optionalSecretName" },
+            "insecureSkipVerify": { "type": "boolean" }
+          }
+        },
+        "extraArgs": { "type": "array", "items": { "type": "string" } },
+        "extraEnv": true,
+        "serviceAccount": { "$ref": "#/definitions/serviceAccount" },
         "resources": true,
         "podSecurityContext": true,
         "securityContext": true,

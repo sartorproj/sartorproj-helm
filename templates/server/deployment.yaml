@@ -36,6 +36,11 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "sartor.server.serviceAccountName" . }}
+      {{- $agents := include "sartor.withDatabase" . }}
+      {{- if $agents }}
+      # The server takes up to 30 seconds to hand its agents and jobs over.
+      terminationGracePeriodSeconds: 45
+      {{- end }}
       {{- with $s.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -60,6 +65,11 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if $agents }}
+            - name: agents
+              containerPort: 8443
+              protocol: TCP
+            {{- end }}
           {{- with $s.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
@@ -76,8 +86,8 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- $databaseCA := and (include "sartor.withDatabase" .) (not .Values.postgresql.enabled) .Values.externalDatabase.caSecret }}
-          {{- if or $targetKinds $databaseCA }}
+          {{- $databaseCA := and $agents (include "sartor.databaseCASecret" .) }}
+          {{- if or $targetKinds $agents }}
           volumeMounts:
             {{- if $targetKinds }}
             - name: target-kinds
@@ -87,6 +97,11 @@ spec:
             {{- if $databaseCA }}
             - name: database-ca
               mountPath: /etc/sartor/database
+              readOnly: true
+            {{- end }}
+            {{- if $agents }}
+            - name: agent-ca
+              mountPath: /etc/sartor/agent-ca
               readOnly: true
             {{- end }}
       volumes:
@@ -101,6 +116,11 @@ spec:
             secretName: {{ $databaseCA }}
             items:
               - {key: ca.crt, path: ca.crt}
+        {{- end }}
+        {{- if $agents }}
+        - name: agent-ca
+          secret:
+            secretName: {{ include "sartor.agents.caSecretName" . }}
         {{- end }}
           {{- end }}
       {{- with $s.nodeSelector }}

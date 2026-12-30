@@ -1,5 +1,5 @@
 {{- include "sartor.validate" . }}
-{{- if .Values.controller.enabled }}
+{{- if include "sartor.controllerEnabled" . }}
 {{- $c := .Values.controller }}
 apiVersion: apps/v1
 kind: Deployment

@@ -12,13 +12,14 @@ namespaceOverride: ""
 # -- Cluster DNS domain, used to build fully qualified Service names
 clusterDomain: cluster.local
 
-# -- What the chart installs. PREVIEW: all-in-one adds the API server and a PostgreSQL database to the controller, and only
-# recommends. Empty or "controller" is the install without a database. See "All-in-one with a database" in the README.
+# -- What the chart installs. Empty or "controller" is the install without a database. PREVIEW, only recommends:
+# "all-in-one" is the API server, a PostgreSQL database and the agent for this cluster, "server" the same without the agent,
+# and "agent" only the agent, which connects this cluster to a server elsewhere. See "Server and agents" in the README.
 mode: ""
 
 cluster:
-  # -- Name of this cluster in the API v2 (--cluster-name). Only used with mode=all-in-one. Set it before the first
-  # install with a database, which saves the history under this name. When your metrics have a cluster label, use its value.
+  # -- Name of this cluster in the API v2 (--cluster-name). Only used with mode=all-in-one and server. Set it before the
+  # first install, which saves the history under this name. When your metrics have a cluster label, use its value.
   name: local
 
 global:
@@ -225,7 +226,7 @@ targetKinds:
   definitions: []
 
 postgresql:
-  # -- Run PostgreSQL in the cluster, as a single pod. Only used with mode=all-in-one. Turn it off to use externalDatabase.
+  # -- Run PostgreSQL in the cluster, as a single pod. Only used with mode=all-in-one and server. Turn it off to use externalDatabase.
   enabled: true
   image:
     # -- The official PostgreSQL image
@@ -292,7 +293,7 @@ postgresql:
   # -- Pod labels
   podLabels: {}
 
-# Your own PostgreSQL, 15 or later. Only used with mode=all-in-one and postgresql.enabled=false.
+# Your own PostgreSQL, 15 or later. Only used with mode=all-in-one or server, and postgresql.enabled=false.
 externalDatabase:
   # -- Secret in the release namespace with the connection URL, such as
   # postgres://sartor:PASSWORD@postgres.example.com:5432/sartor?sslmode=verify-full
@@ -315,7 +316,7 @@ flux:
   enabled: false
 
 server:
-  # -- Deploy the REST API server (used by the UI and integrations). Always on with mode=all-in-one.
+  # -- Deploy the REST API server (used by the UI and integrations). Always on with mode=all-in-one and server.
   enabled: false
   # -- Number of replicas
   replicaCount: 1
@@ -355,6 +356,20 @@ server:
     # when kube-state-metrics exports the node labels. An image without this flag, up to 0.3.0 or a build of main before
     # commit 77ff2dd, doesn't start.
     readNodes: false
+
+  # Connections of agents. Only used with mode=all-in-one and server.
+  agents:
+    # -- Your own Secret of the type kubernetes.io/tls with the certificate authority for agents. Empty creates one, as
+    # <fullname>-agent-ca, and never replaces it.
+    caSecret: ""
+    # Service for agents that connect directly. A proxy in front of it must pass TLS through.
+    service:
+      # -- Service type. Agents in other clusters need LoadBalancer or NodePort, or the Ingress of the API.
+      type: ClusterIP
+      # -- Service port
+      port: 8443
+      # -- Service annotations
+      annotations: {}
 
   # -- Extra server arguments
   extraArgs: []
@@ -442,8 +457,109 @@ server:
   # -- Pod labels
   podLabels: {}
 
+# Connects this cluster to a server. Only used with mode=all-in-one and agent.
+agent:
+  # -- Number of replicas. Only one connects; extra replicas are hot standbys.
+  replicaCount: 1
+
+  image:
+    # -- Agent image repository
+    repository: ghcr.io/sartorproj/sartor-agent
+    # -- Image tag (defaults to the chart appVersion)
+    tag: ""
+    # -- Image digest (sha256:...)
+    digest: ""
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  server:
+    # -- Addresses of the server, in the order they are tried: grpcs://host:port for its Service for agents, wss://host for
+    # its Ingress. Only for mode=agent.
+    addresses: []
+    # -- Hash of the server's certificate authority, sha256:..., as "server agent-ca hash" prints it. Only for mode=agent,
+    # and only needed when the Secret with the token doesn't have it as ca-hash.
+    caHash: ""
+    # -- Secret with the key ca.crt, the certificate authority of a wss:// address if it isn't a public one
+    tlsCASecret: ""
+
+  # -- Secret with the keys token, the bootstrap token, and ca-hash. Defaults to <fullname>-agent-token. Only for
+  # mode=agent, and only needed until the cluster is registered.
+  tokenSecret: ""
+
+  # Metrics that the server can only reach through the agent.
+  prometheus:
+    # -- Address of a Prometheus-compatible API in this cluster. Empty if the server reaches the metrics itself.
+    url: ""
+    # -- Secret with username and password, or token. They never leave the cluster.
+    credentialsSecret: ""
+    # -- Don't verify the certificate of url
+    insecureSkipVerify: false
+
+  # -- Extra agent arguments
+  extraArgs: []
+  # -- Extra environment variables, for example HTTPS_PROXY for a wss:// address
+  extraEnv: []
+
+  serviceAccount:
+    # -- Create the agent service account
+    create: true
+    # -- Service account name (defaults to <fullname>-agent)
+    name: ""
+    # -- Service account annotations
+    annotations: {}
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: health
+    initialDelaySeconds: 15
+    periodSeconds: 20
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+  # -- Node selector
+  nodeSelector: {}
+  # -- Tolerations
+  tolerations: []
+  # -- Affinity rules
+  affinity: {}
+  # -- Pod annotations
+  podAnnotations: {}
+  # -- Pod labels
+  podLabels: {}
+
 ui:
-  # -- Deploy the web UI (github.com/sartorproj/sartor-ui). Requires server.enabled.
+  # -- Deploy the web UI (github.com/sartorproj/sartor-ui). Requires the server.
   enabled: false
   # -- Number of replicas
   replicaCount: 1

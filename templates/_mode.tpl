@@ -1,19 +1,44 @@
 {{/*
-"true" when a mode with a database is on, else empty. It also stops when the
-default values are missing, because every template with a database asks this
-first. An upgrade from an older chart with --reuse-values leaves them out.
+The mode, with "controller" for an empty one. It also stops when the default
+values are missing, because every template asks for the mode first. An upgrade
+from an older chart with --reuse-values leaves them out.
+*/}}
+{{- define "sartor.mode" -}}
+{{- $mode := .Values.mode | default "controller" }}
+{{- if and (ne $mode "controller") (not (and .Values.postgresql .Values.externalDatabase .Values.cluster (.Values.agent).server .Values.server.agents)) }}
+{{- fail (printf "mode=%s needs the default values of this chart, which --reuse-values leaves out. Use --reset-then-reuse-values instead (Helm 3.14 or later), or pass your values with -f" $mode) }}
+{{- end }}
+{{- $mode }}
+{{- end }}
+
+{{/*
+What runs in this mode: "true" or empty.
 */}}
 {{- define "sartor.withDatabase" -}}
-{{- if eq (.Values.mode | default "controller") "all-in-one" }}
-{{- if not (and .Values.postgresql .Values.externalDatabase .Values.cluster) }}
-{{- fail (printf "mode=%s needs the default values of this chart, which --reuse-values leaves out. Use --reset-then-reuse-values instead (Helm 3.14 or later), or pass your values with -f" .Values.mode) }}
-{{- end -}}
-true
+{{- if has (include "sartor.mode" .) (list "all-in-one" "server") }}true{{ end }}
 {{- end }}
+
+{{- define "sartor.controllerEnabled" -}}
+{{- if and .Values.controller.enabled (eq (include "sartor.mode" .) "controller") }}true{{ end }}
 {{- end }}
 
 {{- define "sartor.serverEnabled" -}}
-{{- if or .Values.server.enabled (include "sartor.withDatabase" .) }}true{{ end }}
+{{- if or (include "sartor.withDatabase" .) (and .Values.server.enabled (eq (include "sartor.mode" .) "controller")) }}true{{ end }}
+{{- end }}
+
+{{- define "sartor.agentEnabled" -}}
+{{- if has (include "sartor.mode" .) (list "all-in-one" "agent") }}true{{ end }}
+{{- end }}
+
+{{/*
+The components of sartor that run and read targetKinds, as a JSON list.
+*/}}
+{{- define "sartor.running" -}}
+{{- $running := list }}
+{{- if include "sartor.agentEnabled" . }}{{ $running = append $running "agent" }}{{ end }}
+{{- if include "sartor.controllerEnabled" . }}{{ $running = append $running "controller" }}{{ end }}
+{{- if include "sartor.serverEnabled" . }}{{ $running = append $running "server" }}{{ end }}
+{{- $running | toJson }}
 {{- end }}
 
 {{/*
@@ -56,7 +81,7 @@ password every time, and when there is a volume already.
 {{- if $live.password }}
 {{- $live.password }}
 {{- else if not (lookup "v1" "Namespace" "" "kube-system") }}
-{{- fail "mode=all-in-one needs postgresql.auth.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the password it generated before. Create a Secret with a password and set its name" }}
+{{- fail "the bundled PostgreSQL needs postgresql.auth.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the password it generated before. Create a Secret with a password and set its name" }}
 {{- else if lookup "v1" "PersistentVolumeClaim" $ns $name }}
 {{- fail (printf "the volume %s/%s has a database, but the Secret %s with its password is gone. Create the Secret again with the old password in the key \"password\" and set postgresql.auth.existingSecret to its name. See \"A lost or changed password\" in the README" $ns $name $name) }}
 {{- else }}
@@ -90,21 +115,221 @@ the URL, where special characters would have to be encoded.
 {{- end }}
 {{- end }}
 
+{{- define "sartor.agent.fullname" -}}
+{{- printf "%s-agent" (include "sartor.fullname" . | trunc 54 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "sartor.agent.labels" -}}
+{{ include "sartor.componentLabels" (dict "ctx" . "component" "agent") }}
+{{- end }}
+
+{{- define "sartor.agent.selectorLabels" -}}
+{{ include "sartor.selectorLabels" (dict "ctx" . "component" "agent") }}
+{{- end }}
+
+{{- define "sartor.agent.serviceAccountName" -}}
+{{- if .Values.agent.serviceAccount.create }}
+{{- default (include "sartor.agent.fullname" .) .Values.agent.serviceAccount.name }}
+{{- else }}
+{{- default "default" .Values.agent.serviceAccount.name }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.agent.tokenSecretName" -}}
+{{- .Values.agent.tokenSecret | default (printf "%s-token" (include "sartor.agent.fullname" .)) }}
+{{- end }}
+
+{{/*
+Where agents connect directly, and the authority for their certificates.
+*/}}
+{{- define "sartor.agents.serviceName" -}}
+{{- printf "%s-server-agents" (include "sartor.fullname" . | trunc 49 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "sartor.agents.caSecretName" -}}
+{{- .Values.server.agents.caSecret | default (printf "%s-agent-ca" (include "sartor.fullname" . | trunc 54 | trimSuffix "-")) }}
+{{- end }}
+
+{{- define "sartor.databaseCASecret" -}}
+{{- if not .Values.postgresql.enabled }}{{ .Values.externalDatabase.caSecret }}{{ end }}
+{{- end }}
+
+{{/*
+Jobs that run commands of the server around an install or upgrade, with the
+settings of the server's pod. Their permissions only exist while they run.
+*/}}
+{{- define "sartor.prepare.name" -}}
+{{- printf "%s-prepare" (include "sartor.fullname" . | trunc 54 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "sartor.setup.name" -}}
+{{- printf "%s-setup" (include "sartor.fullname" . | trunc 54 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "sartor.hook.metadata" -}}
+name: {{ .name }}
+namespace: {{ include "sartor.namespace" .ctx }}
+labels:
+  {{- include "sartor.labels" .ctx | nindent 2 }}
+annotations:
+  helm.sh/hook: {{ .hook }}
+  helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+  {{- with .weight }}
+  helm.sh/hook-weight: {{ . | quote }}
+  {{- end }}
+{{- end }}
+
+{{/*
+include with (dict "ctx" $ "name" "x" "hook" "pre-install" "rules" (list ...))
+*/}}
+{{- define "sartor.hook.access" }}
+{{- $metadata := include "sartor.hook.metadata" (merge (dict "weight" "-1") .) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  {{- $metadata | nindent 2 }}
+{{- if .ctx.Values.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  {{- $metadata | nindent 2 }}
+rules:
+  {{- toYaml .rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  {{- $metadata | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .name }}
+    namespace: {{ include "sartor.namespace" .ctx }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.hook.podSpec" -}}
+{{- $s := .Values.server -}}
+restartPolicy: Never
+{{- with .Values.global.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $s.podSecurityContext }}
+securityContext:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $s.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $s.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $s.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.hook.container" -}}
+{{- $s := .Values.server -}}
+image: {{ include "sartor.image" (dict "image" $s.image "ctx" $) | quote }}
+imagePullPolicy: {{ $s.image.pullPolicy }}
+terminationMessagePolicy: FallbackToLogsOnError
+{{- with $s.resources }}
+resources:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $s.securityContext }}
+securityContext:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{- define "sartor.agent.args" -}}
+{{- $a := .Values.agent -}}
+{{- if eq (include "sartor.mode" .) "agent" }}
+- --server={{ join "," $a.server.addresses }}
+{{- else }}
+- --server=grpcs://{{ include "sartor.agents.serviceName" . }}.{{ include "sartor.namespace" . }}.svc:{{ .Values.server.agents.service.port }}
+{{- end }}
+{{- with $a.server.caHash }}
+- --server-ca-hash={{ . }}
+{{- end }}
+- --identity-secret={{ include "sartor.agent.fullname" . }}-identity
+{{- if $a.server.tlsCASecret }}
+- --server-ca-file=/etc/sartor/server-tls/ca.crt
+{{- end }}
+{{- with $a.prometheus.url }}
+- --prometheus-url={{ . }}
+{{- if $a.prometheus.credentialsSecret }}
+- --prometheus-credentials-dir=/etc/sartor/prometheus
+{{- end }}
+{{- if $a.prometheus.insecureSkipVerify }}
+- --prometheus-insecure-skip-verify=true
+{{- end }}
+{{- end }}
+{{- include "sartor.targetKinds.args" . }}
+{{- with $a.extraArgs }}
+{{ toYaml . }}
+{{- end }}
+{{- end }}
+
 {{/*
 Validate mode and what belongs to it. mode=controller accepts the settings of
 the other modes, so that going back only needs that one value.
 */}}
 {{- define "sartor.validateMode" -}}
 {{- $external := .Values.externalDatabase | default dict }}
-{{- $postgresql := .Values.postgresql | default dict }}
-{{- if include "sartor.withDatabase" . }}
-{{- $mode := printf "mode=%s" .Values.mode }}
-{{- if not .Values.controller.enabled }}
-{{- fail (printf "%s requires controller.enabled=true, because the controller calculates the recommendations" $mode) }}
-{{- end }}
+{{- $kind := include "sartor.mode" . }}
+{{- $mode := printf "mode=%s" $kind }}
+{{- if ne $kind "controller" }}
 {{- if or .Values.controller.gitWriteback.enabled .Values.controller.oomPatching.enabled }}
 {{- fail (printf "%s is a preview that only recommends. Set controller.gitWriteback.enabled and controller.oomPatching.enabled to false, or stay with mode=controller" $mode) }}
 {{- end }}
+{{- if .Values.controller.metrics.serviceMonitor.enabled }}
+{{- fail (printf "%s runs without the controller. Set controller.metrics.serviceMonitor.enabled to false" $mode) }}
+{{- end }}
+{{- range $component := include "sartor.running" . | fromJsonArray }}
+{{- include "sartor.requireNewerImage" (dict "image" (index $.Values $component).image "ctx" $ "component" $component "effect" "doesn't support it" "feature" $mode) }}
+{{- end }}
+{{- end }}
+{{- if include "sartor.agentEnabled" . }}
+{{- range .Values.agent.extraArgs }}
+{{- $flagName := include "sartor.flagName" . }}
+{{- if eq $flagName "enable-oom-patching" }}
+{{- fail (printf "%s is a preview that only recommends. Remove --enable-oom-patching from agent.extraArgs" $mode) }}
+{{- end }}
+{{- if has $flagName (list "server" "server-ca-hash" "server-ca-hash-file" "server-ca-file" "token-file" "identity-secret" "prometheus-url" "prometheus-credentials-dir" "prometheus-insecure-skip-verify" "target-kinds-config" "health-probe-bind-address") }}
+{{- fail (printf "agent.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if eq $kind "agent" }}
+{{- if or .Values.server.enabled .Values.atelier.create $external.existingSecret (ne .Values.cluster.name "local") }}
+{{- fail "mode=agent only connects this cluster to a server elsewhere. Remove server.enabled, atelier.create, externalDatabase.existingSecret and cluster.name: they belong to the install of the server, which also gives the cluster its name" }}
+{{- end }}
+{{- if not .Values.agent.server.addresses }}
+{{- fail "mode=agent requires agent.server.addresses, where the server is" }}
+{{- end }}
+{{- else if ne $kind "controller" }}
+{{- if or .Values.agent.server.addresses .Values.agent.server.caHash .Values.agent.tokenSecret }}
+{{- fail (printf "agent.server.addresses, agent.server.caHash and agent.tokenSecret are only for mode=agent. With %s, the chart fills them in" $mode) }}
+{{- end }}
+{{- $keyless := not (or .Values.ui.apiKey.existingSecret .Values.ui.apiKey.value .Values.ui.apiUrl) }}
+{{- if and .Values.ui.enabled $keyless }}
+{{- fail (printf "%s answers only requests with an API key, so the UI needs one: set ui.apiKey.existingSecret. See \"API keys\" in the README" $mode) }}
+{{- end }}
+{{- end }}
+{{- if include "sartor.withDatabase" . }}
+{{- $postgresql := .Values.postgresql }}
 {{- range .Values.server.extraArgs }}
 {{- $flagName := include "sartor.flagName" . }}
 {{- if eq $flagName "mcp-allow-writes" }}
@@ -112,6 +337,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if eq $flagName "cluster-name" }}
 {{- fail (printf "server.extraArgs must not set --cluster-name with %s; use cluster.name instead" $mode) }}
+{{- end }}
+{{- if hasPrefix "agent-" $flagName }}
+{{- fail (printf "server.extraArgs must not set --%s with %s; use server.agents instead" $flagName $mode) }}
 {{- end }}
 {{- end }}
 {{- range .Values.server.extraEnv }}
@@ -129,15 +357,12 @@ the other modes, so that going back only needs that one value.
 {{- if and $postgresql.enabled $major (ne $major "18") }}
 {{- fail (printf "postgresql.image.tag is %s, but this chart works with PostgreSQL 18. Another major version can't read its files" (toString $postgresql.image.tag)) }}
 {{- end }}
-{{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
-{{- include "sartor.requireNewerImage" (dict "image" $config.image "ctx" $ "component" $component "effect" "has no support for a database" "feature" $mode) }}
-{{- end }}
 {{- else if not .Values.mode }}
 {{- if $external.existingSecret }}
-{{- fail "externalDatabase.existingSecret has no effect without mode=all-in-one. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- fail "externalDatabase.existingSecret has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- if ne ((.Values.cluster).name | default "local") "local" }}
-{{- fail "cluster.name has no effect without mode=all-in-one. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- fail "cluster.name has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- end }}
 {{- end }}

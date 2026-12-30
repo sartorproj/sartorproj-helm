@@ -4,8 +4,8 @@ release:
   namespace: sartor-system
 set:
   mode: all-in-one
-  controller.image.tag: main
   server.image.tag: main
+  agent.image.tag: main
   postgresql.auth.existingSecret: own
 tests:
   - it: installs nothing new by default
@@ -17,7 +17,11 @@ tests:
       - postgresql/secret.yaml
       - postgresql/service.yaml
       - postgresql/statefulset.yaml
-      - server/image-check.yaml
+      - agent/deployment.yaml
+      - agent/rbac.yaml
+      - agent/setup.yaml
+      - server/agents.yaml
+      - server/prepare.yaml
       - server/deployment.yaml
     asserts:
       - hasDocuments: {count: 0}
@@ -34,18 +38,114 @@ tests:
     template: server/deployment.yaml
     asserts:
       - notContains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=local}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --agent-addr=:8443}
       - notExists: {path: "spec.template.spec.containers[0].env"}
-  - it: refuses modes that don't exist yet
-    set: {mode: agent}
+      - notExists: {path: spec.template.spec.volumes}
+      - notExists: {path: spec.template.spec.terminationGracePeriodSeconds}
+  - it: refuses an unknown mode
+    set: {mode: agents}
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "mode"}
+  - it: runs no controller in the other modes
+    templates: &controller
+      - controller/deployment.yaml
+      - controller/rbac.yaml
+      - controller/service.yaml
+      - controller/servicemonitor.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs only the agent with mode=agent
+    set: &agent
+      mode: agent
+      server.image.tag: null
+      postgresql.auth.existingSecret: ""
+      agent.server.addresses: ["grpcs://sartor.example.com:8443", "wss://sartor.example.com"]
+    templates:
+      - controller/deployment.yaml
+      - server/deployment.yaml
+      - server/agents.yaml
+      - server/prepare.yaml
+      - agent/setup.yaml
+      - postgresql/statefulset.yaml
+      - postgresql/secret.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs no agent with mode=server
+    set: {mode: server, agent.image.tag: null}
+    templates:
+      - agent/deployment.yaml
+      - agent/rbac.yaml
+      - agent/setup.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: connects the agent to the server of the release
+    template: agent/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["--server=grpcs://sartor-server-agents.sartor-system.svc:8443", --identity-secret=sartor-agent-identity]
+      - equal: {path: "spec.template.spec.volumes[0].secret", value: {secretName: sartor-agent-token, optional: true}}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+  - it: connects the agent to a server elsewhere
+    set:
+      <<: *agent
+      agent.tokenSecret: registration
+      agent.server.caHash: sha256:0123456789012345678901234567890123456789012345678901234567890123
+      agent.server.tlsCASecret: proxy-ca
+      agent.prometheus.url: http://prometheus.monitoring:9090
+      agent.prometheus.credentialsSecret: prometheus-auth
+    template: agent/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --server=grpcs://sartor.example.com:8443,wss://sartor.example.com
+            - --server-ca-hash=sha256:0123456789012345678901234567890123456789012345678901234567890123
+            - --identity-secret=sartor-agent-identity
+            - --server-ca-file=/etc/sartor/server-tls/ca.crt
+            - --prometheus-url=http://prometheus.monitoring:9090
+            - --prometheus-credentials-dir=/etc/sartor/prometheus
+      - equal: {path: "spec.template.spec.volumes[0].secret.secretName", value: registration}
+  - it: gives the agent no access to a preset that is off, nor to Flux
+    set: {targetKinds.presets.strimzi.enabled: false}
+    template: agent/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - notContains: {path: rules, content: {apiGroups: [kafka.strimzi.io]}, any: true}
+      - notContains: {path: rules, content: {apiGroups: [helm.toolkit.fluxcd.io]}, any: true}
+      - contains: {path: rules, content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list, watch]}}
+  - it: lets the agent read Flux
+    set: {flux.enabled: true}
+    template: agent/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [helm.toolkit.fluxcd.io], resources: [helmreleases], verbs: [list, watch]}}
+  - it: registers the agent with access to one Secret, and without the key of the authority
+    set: {cluster.name: production}
+    template: agent/setup.yaml
+    asserts:
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [sartor-agent-token], verbs: [get, update]}]
+        documentSelector: {path: kind, value: Role}
+      - notExists: {path: data}
+        documentSelector: {path: kind, value: Secret}
+      - equal:
+          path: spec.template.spec.volumes
+          value: [{name: agent-ca, secret: {secretName: sartor-agent-ca, items: [{key: tls.crt, path: tls.crt}]}}]
+        documentSelector: {path: kind, value: Job}
+      - contains: {path: "spec.template.spec.containers[0].args", content: production}
+        documentSelector: {path: kind, value: Job}
 
   - it: connects the server to the bundled database
     set: {cluster.name: production, postgresql.auth.existingSecretKey: pw}
     template: server/deployment.yaml
     asserts:
       - contains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=production}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --agent-ca-dir=/etc/sartor/agent-ca}
       - equal:
           path: spec.template.spec.containers[0].env
           value:
@@ -84,7 +184,9 @@ tests:
       - equal:
           path: spec.ingress
           value:
-            - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: sartor-server, app.kubernetes.io/instance: sartor}}}]
+            - from:
+                - podSelector: {matchLabels: {app.kubernetes.io/name: sartor-server, app.kubernetes.io/instance: sartor}}
+                - podSelector: {matchLabels: {app.kubernetes.io/name: sartor-setup, app.kubernetes.io/instance: sartor}}
               ports: [{port: postgresql, protocol: TCP}]
   - it: can leave out the network policy
     set: {postgresql.networkPolicy.enabled: false}
@@ -138,7 +240,7 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].env
           value: [{name: SARTOR_DATABASE_URL, valueFrom: {secretKeyRef: {name: db, key: url}}}]
-      - notExists: {path: spec.template.spec.volumes}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
   - it: runs no PostgreSQL with an external database
     set: *external
     templates:
@@ -161,29 +263,74 @@ tests:
           path: spec.template.spec.containers[0].volumeMounts
           content: {name: database-ca, mountPath: /etc/sartor/database, readOnly: true}
 
-  - it: tries the image of the server before anything is installed
+  - it: tries the image of the server and creates the authority before anything is installed
     set: {server.image.tag: "4c7b08e"}
-    template: server/image-check.yaml
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
     asserts:
       - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
-      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/sartorproj/sartor-server:4c7b08e"}
-      - equal: {path: "spec.template.spec.containers[0].args", value: [--cluster-name=check, --help]}
+      - equal: {path: "spec.template.spec.initContainers[0].image", value: "ghcr.io/sartorproj/sartor-server:4c7b08e"}
+      - equal: {path: "spec.template.spec.initContainers[0].args", value: [--cluster-name=check, --agent-addr=, --help]}
+      - equal: {path: "spec.template.spec.containers[0].args", value: [agent-ca, create, --secret, sartor-system/sartor-agent-ca]}
+  - it: only tries the image with an own authority
+    set: {server.agents.caSecret: mine}
+    template: server/prepare.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - notExists: {path: spec.template.spec.initContainers}
+  - it: leaves the permissions of the Jobs to you
+    set: {rbac.create: false}
+    templates: [server/prepare.yaml, agent/setup.yaml, agent/rbac.yaml]
+    asserts:
+      - notEqual: {path: kind, value: Role}
+      - notEqual: {path: kind, value: RoleBinding}
 
-  - it: "refuses the default image of the controller"
-    set: {controller.image.tag: null}
+  - it: "refuses the default image of the agent"
+    set: {agent.image.tag: null}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor:"}
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-agent:"}
   - it: "refuses a release of the server without a database"
     set: {server.image.tag: v0.3.0}
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-server:v0.3.0"}
-  - it: "refuses no controller"
-    set: {controller.enabled: false}
+  - it: "refuses mode=agent without a server"
+    set: {mode: agent}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "mode=all-in-one requires controller.enabled=true"}
+      - failedTemplate: {errorPattern: "requires agent.server.addresses"}
+  - it: "refuses a server elsewhere with a server here"
+    set: {agent.server.addresses: ["wss://sartor.example.com"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "are only for mode=agent"}
+  - it: "refuses a name for the cluster with mode=agent"
+    set: {<<: *agent, cluster.name: production}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "gives the cluster its name"}
+  - it: "refuses an address without TLS or a port"
+    set: {<<: *agent, agent.server.addresses: ["https://sartor.example.com"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.server.addresses.0|agent/server/addresses/0"}
+  - it: "refuses the UI without an API key"
+    set: {ui.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "the UI needs one: set ui.apiKey.existingSecret"}
+  - it: "refuses changes by the agent"
+    set: {agent.extraArgs: [--enable-oom-patching]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Remove --enable-oom-patching from agent.extraArgs"}
+  - it: "refuses the flags for agents in extraArgs of the server"
+    set: {server.extraArgs: [--agent-addr=]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.agents instead"}
   - it: "refuses write-back"
     set: {controller.gitWriteback.enabled: true}
     template: controller/deployment.yaml

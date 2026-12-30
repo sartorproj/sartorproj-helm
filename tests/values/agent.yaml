@@ -1,0 +1,11 @@
+# Only the agent, for a server in another cluster.
+mode: agent
+agent:
+  image: {tag: main}
+  tokenSecret: sartor-registration
+  server:
+    addresses: ["grpcs://sartor.example.com:8443", "wss://sartor.example.com"]
+    tlsCASecret: proxy-ca
+  prometheus:
+    url: http://prometheus.monitoring:9090
+    credentialsSecret: prometheus-auth

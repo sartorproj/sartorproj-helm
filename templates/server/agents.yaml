@@ -1,0 +1,24 @@
+{{- if include "sartor.withDatabase" . }}
+{{- $service := .Values.server.agents.service }}
+# For agents that connect directly. They can also use the path /agent/connect of the API.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sartor.agents.serviceName" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.server.labels" . | nindent 4 }}
+  {{- with $service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $service.type }}
+  ports:
+    - name: agents
+      port: {{ $service.port }}
+      targetPort: agents
+      protocol: TCP
+  selector:
+    {{- include "sartor.server.selectorLabels" . | nindent 4 }}
+{{- end }}

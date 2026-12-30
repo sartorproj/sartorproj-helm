@@ -1,6 +1,6 @@
 {{- $ns := include "sartor.namespace" . -}}
 Sartor {{ .Chart.AppVersion }} is installed in namespace {{ $ns }} (release {{ .Release.Name }}).
-{{- if .Values.controller.enabled }}
+{{- if include "sartor.controllerEnabled" . }}
 {{- $c := .Values.controller }}
 
 Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
@@ -20,9 +20,13 @@ Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
   Bind your scraper's service account to ClusterRole {{ include "sartor.fullname" . }}-metrics-reader or scrapes will get 403.
 {{- end }}
 {{- end }}
-{{- if include "sartor.withDatabase" . }}
+{{- $mode := include "sartor.mode" . }}
+{{- if ne $mode "controller" }}
 
-PREVIEW: mode={{ .Values.mode }} only recommends, and its values can still change.
+PREVIEW: mode={{ $mode }} only recommends, and its values can still change.
+{{- end }}
+{{- $server := printf "kubectl exec -n %s deploy/%s -- /server" $ns (include "sartor.server.fullname" .) }}
+{{- if include "sartor.withDatabase" . }}
 {{- if include "sartor.postgresql.enabled" . }}
   Database: PostgreSQL in pod {{ include "sartor.postgresql.fullname" . }}-0, password in Secret {{ include "sartor.postgresql.secretName" . }}.
             It is a single pod without a backup. Uninstalling keeps the volume {{ include "sartor.postgresql.fullname" . }}{{ if not .Values.postgresql.auth.existingSecret }} and the Secret{{ end }}.
@@ -31,16 +35,29 @@ PREVIEW: mode={{ .Values.mode }} only recommends, and its values can still chang
 {{- end }}
   The server is ready once it reached the database. If it doesn't get ready, its log says why:
     kubectl logs -n {{ $ns }} deploy/{{ include "sartor.server.fullname" . }}
-  Create an API key. The first one turns authentication on for all requests, also those of the UI:
-    kubectl exec -n {{ $ns }} deploy/{{ include "sartor.server.fullname" . }} -- /server keys create --name NAME --role viewer
+  Every request to the API needs an API key. Create one:
+    {{ $server }} keys create --name NAME --role viewer
+{{- end }}
+{{- if eq $mode "all-in-one" }}
+  The agent connects this cluster within about three minutes, as {{ .Values.cluster.name }}. Check it:
+    {{ $server }} clusters list
+{{- else if eq $mode "server" }}
+  Connect a cluster: create it and its token, and install the chart there with mode=agent. See "Server and agents" in the README.
+    {{ $server }} clusters create NAME
+    {{ $server }} clusters token NAME
+    {{ $server }} agent-ca hash --dir /etc/sartor/agent-ca
+{{- else if eq $mode "agent" }}
+  Server: {{ join ", " .Values.agent.server.addresses }}
+  To register, the agent needs {{ if .Values.agent.server.caHash }}token{{ else }}token and ca-hash{{ end }} in Secret {{ include "sartor.agent.tokenSecretName" . }}. It looks for them every minute.
+  Its log says whether it is connected:
+    kubectl logs -n {{ $ns }} deploy/{{ include "sartor.agent.fullname" . }}
 {{- end }}
 {{- if include "sartor.serverEnabled" . }}
 
 API server
-{{- if .Values.server.apiKeySecretName }}
-  The API is unauthenticated unless Secret {{ .Values.server.apiKeySecretName }} in {{ $ns }}{{ if include "sartor.withDatabase" . }} or the database{{ end }} has API keys.
-{{- else if include "sartor.withDatabase" . }}
-  The API is unauthenticated until the database has an API key, because server.apiKeySecretName is empty.
+{{- if include "sartor.withDatabase" . }}
+{{- else if .Values.server.apiKeySecretName }}
+  The API is unauthenticated unless Secret {{ .Values.server.apiKeySecretName }} in {{ $ns }} has API keys.
 {{- else }}
   The API is unauthenticated because server.apiKeySecretName is empty.
 {{- end }}
@@ -59,6 +76,7 @@ UI
   Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy
   gives the API to anyone who can reach the UI. Never expose it publicly.
 {{- end }}
+{{- if ne $mode "agent" }}
 
 Next steps
   1. Create the credentials Secret(s) in {{ $ns }}. Sartor reads Secrets only in this namespace.
@@ -69,5 +87,6 @@ Next steps
      and references those Secrets, or set atelier.create=true and atelier.spec.
 {{- end }}
   3. Create a FitProfile and a Tailoring per workload. Start with spec.paused: true to review recommendations first.
+{{- end }}
 
 Docs: https://github.com/sartorproj/sartor
