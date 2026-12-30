@@ -6,7 +6,13 @@ Sartor {{ .Chart.AppVersion }} is installed in namespace {{ $ns }} (release {{ .
 Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
   analysis interval: {{ $c.analysisInterval }}
   OOM patching:      {{ if $c.oomPatching.enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
-  git write-back:    {{ if $c.gitWriteback.enabled }}ENABLED - non-paused Tailorings open pull requests{{ else }}disabled (recommend-only){{ end }}
+  git write-back:    {{ if $c.gitWriteback.enabled }}ENABLED - non-paused Tailorings open pull requests (merge requests on GitLab){{ else }}disabled (recommend-only){{ end }}
+  {{- if (.Values.flux).enabled }}
+  Flux:              read access to HelmReleases and Kustomizations{{ if not .Values.rbac.create }}, which you have to grant because of rbac.create=false{{ end }}
+  {{- if not (.Values.atelier | default dict).create }}
+                     Set spec.flux.enabled: true in your Atelier too, or Sartor doesn't use it.
+  {{- end }}
+  {{- end }}
   logs: kubectl logs -n {{ $ns }} deploy/{{ include "sartor.controller.fullname" . }}
 {{- if and $c.metrics.enabled $c.metrics.secure (not $c.metrics.readerSubjects) $c.metrics.serviceMonitor.enabled }}
 

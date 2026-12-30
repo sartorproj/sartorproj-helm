@@ -274,7 +274,23 @@
       "properties": {
         "create": { "type": "boolean" },
         "name": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
-        "spec": { "type": "object" }
+        "spec": {
+          "description": "Passed on as it is. The CRD has all fields; these are the ones the chart itself reads.",
+          "type": "object",
+          "properties": {
+            "flux": {
+              "type": ["object", "null"],
+              "properties": { "enabled": { "type": "boolean" } }
+            },
+            "gitProvider": {
+              "type": ["object", "null"],
+              "properties": {
+                "type": { "enum": ["github", "gitlab", "bitbucket"] },
+                "baseURL": { "type": ["string", "null"] }
+              }
+            }
+          }
+        }
       }
     },
     "targetKinds": {
@@ -293,6 +309,7 @@
       }
     },
     "argocd": { "$ref": "#/definitions/toggle" },
+    "flux": { "$ref": "#/definitions/toggle" },
     "controller": {
       "allOf": [{ "$ref": "#/definitions/podCommon" }],
       "type": "object",

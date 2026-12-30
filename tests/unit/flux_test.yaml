@@ -1,0 +1,65 @@
+suite: Flux
+templates:
+  - controller/rbac.yaml
+release:
+  name: sartor
+  namespace: sartor-system
+tests:
+  - it: grants nothing by default
+    asserts:
+      - hasDocuments:
+          count: 6
+  - it: grants nothing without the value, which releases before 0.3.5 don't have
+    set:
+      flux: null
+    asserts:
+      - hasDocuments:
+          count: 6
+  - it: grants only get, to the controller
+    set:
+      controller.image.tag: main
+      flux.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 8
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [helm.toolkit.fluxcd.io], resources: [helmreleases], verbs: [get]}
+            - {apiGroups: [kustomize.toolkit.fluxcd.io], resources: [kustomizations], verbs: [get]}
+        documentSelector: &role
+          path: $[?(@.kind == "ClusterRole")].metadata.name
+          value: sartor-flux-reader
+      - equal:
+          path: roleRef
+          value: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: sartor-flux-reader}
+        documentSelector: &binding
+          path: $[?(@.kind == "ClusterRoleBinding")].metadata.name
+          value: sartor-flux-reader
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: sartor-controller, namespace: sartor-system}]
+        documentSelector: *binding
+  - it: leaves permissions to you with rbac.create=false
+    set:
+      controller.image.tag: main
+      flux.enabled: true
+      rbac.create: false
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceAccount
+  - it: refuses other values than true and false
+    set:
+      controller.image.tag: main
+      flux.enabled: "true"
+    asserts:
+      - failedTemplate:
+          errorPattern: flux.enabled
+  - it: refuses unknown keys
+    set:
+      flux.enable: true
+    asserts:
+      - failedTemplate:
+          errorPattern: enable

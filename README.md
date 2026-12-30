@@ -1,6 +1,6 @@
 # Sartor Helm Chart
 
-Helm chart for [Sartor](https://github.com/sartorproj/sartor), a Kubernetes controller that recommends CPU/memory requests from Prometheus-compatible metrics (Prometheus, VictoriaMetrics) or ClickHouse and opens GitOps pull requests.
+Helm chart for [Sartor](https://github.com/sartorproj/sartor), a Kubernetes controller that recommends CPU/memory requests from Prometheus-compatible metrics (Prometheus, VictoriaMetrics) or ClickHouse and opens GitOps pull requests on GitHub or merge requests on GitLab.
 
 The chart installs:
 
@@ -18,7 +18,7 @@ A default install is **recommend-only**: the controller analyses workloads and r
 | Value | Controller flag | Default | What it allows | Extra RBAC |
 |-------|-----------------|---------|----------------|------------|
 | `controller.oomPatching.enabled` | `--enable-oom-patching` | `false` | Raise memory limits of OOM-killed containers in workloads with a non-paused Tailoring | `pods` get/list/watch; `deployments`, `statefulsets`, `daemonsets` update/patch (cluster-wide) |
-| `controller.gitWriteback.enabled` | `--enable-git-writeback` | `false` | Open/update one PR per non-paused Tailoring | none (writes go to the git provider) |
+| `controller.gitWriteback.enabled` | `--enable-git-writeback` | `false` | Open/update one pull request, or merge request on [GitLab](#gitlab), per non-paused Tailoring | none (writes go to the git provider) |
 | `controller.gitWriteback.trackPullRequests` | `--track-pull-requests` | same as `gitWriteback.enabled` | Read from the git provider whether Sartor's pull requests were merged or closed | none |
 | `controller.analysisInterval` | `--analysis-interval` | `6h` | How often a Tailoring is re-analysed | - |
 
@@ -31,7 +31,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.4 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.5 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -39,6 +39,22 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.4 to 0.3.5
+
+**Nothing has to be done and nothing changes**, with two exceptions. The Deployments and the permissions stay as they are, and `--reuse-values` works.
+
+- With `crds.install=false`, apply `files/crds` yourself.
+- With `type: gitlab` in the Atelier and `controller.gitWriteback.enabled=true`, the chart now refuses release tags up to 0.3.0. These images only support GitHub: they give recommendations, but every write-back fails with `git provider "gitlab" is not supported yet`. Use a newer image, or turn write-back off. The chart can't check an Atelier that you created yourself.
+
+The default image tag stays 0.2.0. With images newer than 0.3.0:
+
+- Sartor can open merge requests on [GitLab](#gitlab).
+- Tailorings can write to HelmReleases and Kustomizations of Flux, and show whether Flux or Argo CD deploys the workload. Neither needs a new value or permission. [`flux.enabled`](#flux) adds warnings, for example about a suspended HelmRelease.
+- Tailorings can write the values of several containers of a Helm chart, with `spec.writeBack.containers`.
+- The Atelier CRD also gets `spec.pricing.gpus`, your own prices of GPUs.
+
+**Before you go back to chart 0.3.4 or older**, change the Tailorings that use `spec.writeBack.type: flux-helmrelease` or `flux-kustomization`, `spec.writeBack.flux` or `spec.writeBack.containers`. The older CRDs don't have them, so these Tailorings would be invalid or lose the fields.
 
 ### From 0.3.3 to 0.3.4
 
@@ -99,8 +115,12 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 | `targetKinds`, with a preset that is off or own definitions | controller and server | Exits with the same error |
 | `atelier.spec.metricsSource` with ClickHouse | controller and server | Ignores it: analysis fails with a Prometheus error, or uses `prometheus` when that is set too |
 | `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
+| `atelier.spec.gitProvider.type: gitlab` with write-back | controller | Doesn't support GitLab: every write-back fails with `git provider "gitlab" is not supported yet` |
+| `flux.enabled` | controller | Ignores it |
 
 Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
+
+**It can't check Tailorings either.** The CRDs accept `spec.writeBack.type: flux-helmrelease` and `flux-kustomization` and `spec.writeBack.containers` whatever the image, but images up to 0.3.0, and so the default one, can't write them. With write-back on, such a Tailoring gets its recommendation, but no pull request: it shows `WriteBackFailed`, with `unsupported writeBack type` or `helmValuePath is required`. Others are not affected.
 
 `helm rollback` also puts the older CRDs back, and the API server then drops the status fields that they don't have. After going back to a chart 0.2.x or to images up to 0.3.0, the recommendation history and the pull request changes are lost. Tailorings and their recommendations stay.
 
@@ -134,6 +154,49 @@ atelier:
 
 `atelier.spec` is passed on as it is; [docs/configuration.md](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md) in sartor lists all fields. The chart only fills in the namespace of each `secretRef`: create these Secrets in the release namespace, the only one Sartor reads Secrets from.
 
+`type` is `github` or `gitlab`. There is one Git provider for each install.
+
+### GitLab
+
+Needs an image newer than 0.3.0 (the default is 0.2.0), and GitLab 16.0 or later for a self-hosted one.
+
+```yaml
+controller:
+  gitWriteback:
+    enabled: true
+atelier:
+  create: true
+  spec:
+    prometheus:
+      url: http://prometheus.monitoring:9090
+    gitProvider:
+      type: gitlab
+      baseURL: https://gitlab.example.com   # only for a self-hosted GitLab
+      secretRef:
+        name: gitlab-token
+```
+
+Create the Secret in the release namespace. The chart never takes a token as a value, because values are stored in the release:
+
+```bash
+kubectl create secret generic gitlab-token -n sartor-system \
+  --from-literal=token=YOUR_GITLAB_TOKEN \
+  --from-file=ca.crt=ca.crt   # only for a private certificate authority
+```
+
+| Key | Required | Content |
+|-----|----------|---------|
+| `token` | Yes | A project, group, service account or personal access token with the scope `api`, whose user has at least the role Developer in every project Sartor writes to |
+| `ca.crt` | No | PEM certificates of a private certificate authority, trusted in addition to those of the system |
+
+- `baseURL` is the address of the web interface, also with a path. It must start with `https://`. There is no setting to skip the check of the certificate; use `ca.crt`.
+- A changed Secret is used from the next request on, without a restart.
+- `kubectl describe atelier default` shows in the condition `GitProviderConnected` why a connection fails, and from 14 days before that the token expires.
+
+[GitLab](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#gitlab) in sartor's documentation has more on tokens, protected branches and renamed projects.
+
+### ClickHouse and prices
+
 **Usage from ClickHouse** instead of Prometheus. Needs images newer than 0.3.0. The preset is `otel` (OpenTelemetry collector, ClickStack), `prometheus-names` or `signoz`:
 
 ```yaml
@@ -166,7 +229,7 @@ atelier:
       url: http://opencost.opencost:9003
 ```
 
-What to know:
+### What to know
 
 - **First install: use `--wait`.** Helm can't create an Atelier in the same step as its CRD, so on the first install it is a post-install hook. The API server needs a moment before it knows the new CRD, on any cluster, and without `--wait` Helm may be faster:
 
@@ -182,6 +245,22 @@ What to know:
 - **Upgrades.** The first upgrade after that install replaces the Atelier once and makes it part of the release. Later upgrades change it in place and keep its status.
 - **An Atelier you created yourself** is never taken over; Helm stops with `invalid ownership metadata`. Leave `atelier.create` off, or delete yours first. Sartor uses only one Atelier, so don't add a second one with another name.
 - **Uninstall** deletes the Atelier, except after a first install without any upgrade. Then delete it with `kubectl delete atelier default`.
+
+## Flux
+
+**The default image, 0.2.0, can't do this yet.** With images newer than 0.3.0, Sartor writes to the files of [HelmReleases](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-helmrelease) and [Kustomizations](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-kustomization), and shows in each Tailoring whether Flux or Argo CD [deploys the workload](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#who-deploys-a-workload). That needs no value and no permission.
+
+`flux.enabled=true` also lets the controller read the HelmRelease or Kustomization in the cluster. Sartor then warns in the Tailoring, and in the pull or merge request, when it is suspended, not ready, or overrides the values that Sartor writes.
+
+```yaml
+flux:
+  enabled: true
+```
+
+- **Permission:** only `get` on `helmreleases.helm.toolkit.fluxcd.io` and `kustomizations.kustomize.toolkit.fluxcd.io`, in all namespaces, in a ClusterRole of its own. It is off by default, because a HelmRelease can have secrets in `spec.values`. Sartor stores none of the values. With `rbac.create=false`, grant it yourself.
+- **Atelier:** the value also sets `spec.flux.enabled` in the Atelier that the chart creates. With `atelier.create=false`, set that field in your own Atelier; the value then only grants the permission.
+- **Flux doesn't have to be installed.** Without its CRDs, a Tailoring whose workload has the labels of Flux gets a note, and everything else works.
+- It applies from the next analysis of each Tailoring.
 
 ## Target kinds
 
@@ -265,7 +344,7 @@ The controller gets:
 
 There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets anywhere. Credentials referenced by an Atelier (`prometheus.secretRef`, `metricsSource.clickhouse.secretRef`, `gitProvider.secretRef`, `argocd.secretRef`) must therefore live in the release namespace.
 
-Workload `update`/`patch` and `pods` read are granted only when `controller.oomPatching.enabled=true`. `argoproj.io` Applications access is granted only when `argocd.enabled=true`.
+Workload `update`/`patch` and `pods` read are granted only when `controller.oomPatching.enabled=true`. `argoproj.io` Applications access is granted only when `argocd.enabled=true`, and `get` on the HelmReleases and Kustomizations of Flux only when `flux.enabled=true`, in the ClusterRole `<fullname>-flux-reader`.
 
 The server, when enabled, gets read-only access to Sartor CRs, `get` on Secrets in the release namespace, and Applications access only when `argocd.enabled=true`.
 
@@ -325,6 +404,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `targetKinds.presets.<name>.enabled` | Use a preset of [target kinds](#target-kinds), and grant read access to its kinds | `true` |
 | `targetKinds.definitions` | Your own definitions (`--target-kinds-config`) | `[]` |
 | `argocd.enabled` | Grant Argo CD Applications access | `false` |
+| `flux.enabled` | Read the HelmReleases and Kustomizations of [Flux](#flux): grants `get`, and sets `spec.flux.enabled` in the Atelier | `false` |
 | `server.enabled` | Deploy the API server | `false` |
 | `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Without it the API is unauthenticated; `""` turns authentication off. | `sartor-api-keys` |
 | `server.cors` | `--enable-cors` | `false` |
