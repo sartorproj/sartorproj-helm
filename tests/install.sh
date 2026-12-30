@@ -517,7 +517,6 @@ webhook() { # <method> <path> [curl arguments]
 }
 # It can't reach its private address, but the server says so only after it has decrypted the URL and the secret.
 webhook_says() { # <message>
-  [ "$webhooks" = true ] || return 0
   local id problem=
   id=$(webhook POST test/test | jq .id)
   for _ in $(seq 20); do
@@ -529,13 +528,8 @@ webhook_says() { # <message>
   echo "ok   the stored webhook: $1"
 }
 readable="The address isn't allowed"
-webhooks=false
-if webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" | jq -e '.name == "test"' >/dev/null 2>&1; then
-  webhooks=true
-  webhook_says "$readable"
-else
-  echo "skip server image $AGENT_IMAGE has no /api/v2/webhooks yet"
-fi
+webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
+webhook_says "$readable"
 
 step "all-in-one: password, authority and data stay"
 preview --set server.replicaCount=2 --set agent.replicaCount=2
