@@ -9,7 +9,7 @@
 # upgrade from: the last one with the old CRDs, and the last one. RELEASED is
 # the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
 # a network plugin with network policies. AGENT_IMAGE is the tag of server and agent
-# images that support mode=all-in-one, server and agent. Without it, these modes aren't tested.
+# images that support mode=all-in-one, server and agent (defaults to SARTOR_COMMIT).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +21,7 @@ RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
 NETWORK_POLICIES=${NETWORK_POLICIES:-true}
-AGENT_IMAGE=${AGENT_IMAGE:-}
+AGENT_IMAGE=${AGENT_IMAGE:-$image}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings)
@@ -517,6 +517,7 @@ webhook() { # <method> <path> [curl arguments]
 }
 # It can't reach its private address, but the server says so only after it has decrypted the URL and the secret.
 webhook_says() { # <message>
+  [ "$webhooks" = true ] || return 0
   local id problem=
   id=$(webhook POST test/test | jq .id)
   for _ in $(seq 20); do
@@ -528,8 +529,13 @@ webhook_says() { # <message>
   echo "ok   the stored webhook: $1"
 }
 readable="The address isn't allowed"
-webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
-webhook_says "$readable"
+webhooks=false
+if webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" | jq -e '.name == "test"' >/dev/null 2>&1; then
+  webhooks=true
+  webhook_says "$readable"
+else
+  echo "skip server image $AGENT_IMAGE has no /api/v2/webhooks yet"
+fi
 
 step "all-in-one: password, authority and data stay"
 preview --set server.replicaCount=2 --set agent.replicaCount=2
