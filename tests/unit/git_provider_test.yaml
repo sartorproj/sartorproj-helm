@@ -74,14 +74,14 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: gitProvider.type
-  - it: refuses an image that sends the token to GitHub
+  - it: refuses write-back with an image that doesn't support GitLab
     template: controller/deployment.yaml
     set:
       controller.image.tag: 0.3.0
     asserts:
       - failedTemplate:
-          errorPattern: gitProvider.type=gitlab needs an image newer than 0.3.0.*sends the token there
-  - it: accepts that image while it doesn't use the token
+          errorPattern: gitProvider.type=gitlab needs an image newer than 0.3.0.*doesn't support GitLab
+  - it: accepts that image without write-back
     template: controller/deployment.yaml
     set:
       controller.image.tag: 0.3.0

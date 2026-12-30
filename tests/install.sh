@@ -354,7 +354,7 @@ step "Flux: refused values, off again, and an Atelier of your own"
 now=$(revision)
 invalid "Flux only in the Atelier" "Set only flux.enabled" --set flux.enabled=false --set atelier.spec.flux.enabled=true
 invalid "an image without Flux" "flux.enabled needs an image newer than" --set-string controller.image.tag=0.3.0
-invalid "an image that takes GitLab for GitHub" "sends the token there" --set flux.enabled=false --set-string controller.image.tag=0.3.0
+invalid "an image without GitLab" "doesn't support GitLab" --set flux.enabled=false --set-string controller.image.tag=0.3.0
 invalid "an address without TLS" "must be the https address" --set atelier.spec.gitProvider.baseURL=http://gitlab.example.com
 invalid "an unknown provider" "gitProvider.type" --set atelier.spec.gitProvider.type=gitlap
 expect "revision after the refused upgrades" "$(revision)" "$now"

@@ -45,12 +45,13 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 **Nothing has to be done and nothing changes**, with two exceptions. The Deployments and the permissions stay as they are, and `--reuse-values` works.
 
 - With `crds.install=false`, apply `files/crds` yourself.
-- With `type: gitlab` in the Atelier and `controller.gitWriteback.enabled=true`, the chart now refuses release tags up to 0.3.0. These images take every provider for GitHub and, without `baseURL`, **send the GitLab token to GitHub**. If you ran this combination, replace the token. The chart can't check an Atelier that you created yourself.
+- With `type: gitlab` in the Atelier and `controller.gitWriteback.enabled=true`, the chart now refuses release tags up to 0.3.0. These images only support GitHub: they give recommendations, but every write-back fails with `git provider "gitlab" is not supported yet`. Use a newer image, or turn write-back off. The chart can't check an Atelier that you created yourself.
 
-With images newer than 0.3.0:
+The default image tag stays 0.2.0. With images newer than 0.3.0:
 
 - Sartor can open merge requests on [GitLab](#gitlab).
 - Tailorings can write to HelmReleases and Kustomizations of Flux, and show whether Flux or Argo CD deploys the workload. Neither needs a new value or permission. [`flux.enabled`](#flux) adds warnings, for example about a suspended HelmRelease.
+- Tailorings can write the values of several containers of a Helm chart, with `spec.writeBack.containers`.
 - The Atelier CRD also gets `spec.pricing.gpus`, your own prices of GPUs.
 
 **Before you go back to chart 0.3.4 or older**, change the Tailorings that use `spec.writeBack.type: flux-helmrelease` or `flux-kustomization`, `spec.writeBack.flux` or `spec.writeBack.containers`. The older CRDs don't have them, so these Tailorings would be invalid or lose the fields.
@@ -114,10 +115,12 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 | `targetKinds`, with a preset that is off or own definitions | controller and server | Exits with the same error |
 | `atelier.spec.metricsSource` with ClickHouse | controller and server | Ignores it: analysis fails with a Prometheus error, or uses `prometheus` when that is set too |
 | `atelier.spec.pricing` | controller and server | Ignores it: savings have no cost figures |
-| `atelier.spec.gitProvider.type: gitlab` with write-back | controller | Takes it for GitHub and, without `baseURL`, sends the token there |
+| `atelier.spec.gitProvider.type: gitlab` with write-back | controller | Doesn't support GitLab: every write-back fails with `git provider "gitlab" is not supported yet` |
 | `flux.enabled` | controller | Ignores it |
 
 Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
+
+**It can't check Tailorings either.** The CRDs accept `spec.writeBack.type: flux-helmrelease` and `flux-kustomization` and `spec.writeBack.containers` whatever the image, but images up to 0.3.0, and so the default one, can't write them. With write-back on, such a Tailoring gets its recommendation, but no pull request: it shows `WriteBackFailed`, with `unsupported writeBack type` or `helmValuePath is required`. Others are not affected.
 
 `helm rollback` also puts the older CRDs back, and the API server then drops the status fields that they don't have. After going back to a chart 0.2.x or to images up to 0.3.0, the recommendation history and the pull request changes are lost. Tailorings and their recommendations stay.
 
@@ -155,7 +158,7 @@ atelier:
 
 ### GitLab
 
-Needs images newer than 0.3.0, and GitLab 16.0 or later for a self-hosted one.
+Needs an image newer than 0.3.0 (the default is 0.2.0), and GitLab 16.0 or later for a self-hosted one.
 
 ```yaml
 controller:
@@ -245,7 +248,7 @@ atelier:
 
 ## Flux
 
-With images newer than 0.3.0, Sartor writes to the files of [HelmReleases](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-helmrelease) and [Kustomizations](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-kustomization), and shows in each Tailoring whether Flux or Argo CD [deploys the workload](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#who-deploys-a-workload). That needs no value and no permission.
+**The default image, 0.2.0, can't do this yet.** With images newer than 0.3.0, Sartor writes to the files of [HelmReleases](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-helmrelease) and [Kustomizations](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-kustomization), and shows in each Tailoring whether Flux or Argo CD [deploys the workload](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#who-deploys-a-workload). That needs no value and no permission.
 
 `flux.enabled=true` also lets the controller read the HelmRelease or Kustomization in the cluster. Sartor then warns in the Tailoring, and in the pull or merge request, when it is suspended, not ready, or overrides the values that Sartor writes.
 

@@ -480,7 +480,7 @@ Validate value combinations that the schema cannot express.
 {{- $git := $atelier.spec.gitProvider | default dict }}
 {{- $writeback := .Values.controller.gitWriteback }}
 {{- if and .Values.controller.enabled (eq ($git.type | default "") "gitlab") (or $writeback.enabled (eq (toString $writeback.trackPullRequests) "true")) }}
-{{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "takes every provider for GitHub and, without baseURL, sends the token there" "feature" "atelier.spec.gitProvider.type=gitlab") }}
+{{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "doesn't support GitLab, so every write-back fails" "feature" "atelier.spec.gitProvider.type=gitlab") }}
 {{- /* What sartor accepts. The message leaves out the value, which can hold credentials. */}}
 {{- if and $git.baseURL (not (regexMatch "(?i)^((https://)?([^\\s/?#@:\\[\\]]+|\\[[0-9a-f:.]+\\])|http://(localhost|127\\.[0-9.]+|\\[::1\\]))(:[0-9]+)?(/[^\\s?#]*)?$" (trim $git.baseURL))) }}
 {{- fail "atelier.spec.gitProvider.baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query" }}
