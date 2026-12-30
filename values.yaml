@@ -333,7 +333,9 @@ server:
 
   # -- Name of the Secret (in the release namespace) holding API keys, in entries named api-key or key-*. Without it the
   # API is unauthenticated. With an image newer than 0.3.0, a Secret with another name than the default must exist, and
-  # "" turns authentication off.
+  # "" turns authentication off. Every key in this Secret has the role admin: it can do everything and never expires, and
+  # there is no narrower role for a Secret key. Only a proxy's X-Sartor-Max-Role header (ui.maxRole) can limit it. With
+  # mode=all-in-one and mode=server, don't give such a key to the UI; use a key from the database there instead (see README).
   apiKeySecretName: sartor-api-keys
   # -- Send CORS headers (--enable-cors). Needed when the UI is served from another origin.
   cors: false
@@ -582,6 +584,8 @@ ui:
   # -- API key the UI proxy sends to the server (SARTOR_API_KEY). Optional: without one no key is sent.
   # The proxy adds the key server-side for every visitor. Deploy the UI on a private network or behind an
   # authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. Never expose it publicly.
+  # With mode=all-in-one and mode=server, put a key from the database in this Secret ("server keys create --role viewer"),
+  # not a key from server.apiKeySecretName: those always have the role admin.
   apiKey:
     # -- Use this existing Secret in the release namespace (takes precedence over value)
     existingSecret: ""
@@ -592,7 +596,9 @@ ui:
 
   # -- Most that visitors may do with the API key above (SARTOR_MAX_ROLE): viewer, operator or admin.
   # Only used with mode=all-in-one and mode=server. Everyone who can open the UI gets this role, up to what the key
-  # allows; with operator or admin, anyone who can reach the UI can change things.
+  # allows; with operator or admin, anyone who can reach the UI can change things. An older UI image ignores this and
+  # sends no header, so the key itself must have no more rights than visitors should get: with the default viewer, use a
+  # database key with the role viewer.
   maxRole: viewer
 
   # -- Extra environment variables

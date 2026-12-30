@@ -436,19 +436,30 @@ externalDatabase:
 kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name NAME --role viewer
 ```
 
-`/server keys list` and `/server keys revoke` manage them. Keys in the Secret `server.apiKeySecretName` work too. So the UI can have its key from the start, before there is a database:
+`/server keys list` and `/server keys revoke` manage them.
+
+**Keys in the Secret `server.apiKeySecretName` are different: every one of them has the role `admin`.** It can do everything and never expires, and there is no narrower role for a Secret key. Only the header `X-Sartor-Max-Role` (what `ui.maxRole` sets) can limit it, and only with a UI image that sends it. **So don't give the UI such a key.** With an older UI image, everyone who can open the UI would be an admin.
+
+Give the UI a key from the database instead, with the role `viewer` by default. That stays safe however old the UI image is:
 
 ```bash
-kubectl create secret generic sartor-api-keys -n sartor-system --from-literal=api-key="$(openssl rand -hex 32)"
+# Install the server first, without the UI (ui.enabled stays false). This is also the first key, so from now on every request needs one.
+kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name ui --role viewer > /tmp/ui-key
+kubectl create secret generic sartor-ui-api-key -n sartor-system --from-literal=api-key="$(cat /tmp/ui-key)"
+rm /tmp/ui-key
 ```
 
 ```yaml
 ui:
   enabled: true
   image: {tag: TAG}
-  apiKey: {existingSecret: sartor-api-keys}
+  apiKey: {existingSecret: sartor-ui-api-key}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
+
+The key is shown only once and expires after 90 days by default (`--expires-in`). If `ui.maxRole` is `operator` or `admin`, create the key with that role instead: the header can only take rights away, never add them. If the UI already has a key from `server.apiKeySecretName`, replace it as above and remove that key from the Secret; it can't be narrowed.
+
+Without a database (`mode=controller`), keys from `server.apiKeySecretName` are the only kind there is, and they are all `admin` there too.
 
 ### Uninstall and going back
 
@@ -664,7 +675,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `argocd.enabled` | Grant Argo CD Applications access | `false` |
 | `flux.enabled` | Read the HelmReleases and Kustomizations of [Flux](#flux): grants `get`, and sets `spec.flux.enabled` in the Atelier | `false` |
 | `server.enabled` | Deploy the API server. Always on with `mode=all-in-one` and `server` | `false` |
-| `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Without it the API is unauthenticated; `""` turns authentication off. | `sartor-api-keys` |
+| `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Every key in it has the role `admin` and never expires. Without it the API is unauthenticated; `""` turns authentication off. See [API keys](#api-keys). | `sartor-api-keys` |
 | `server.cors` | `--enable-cors` | `false` |
 | `server.autoDiscover.enabled` | `--auto-discover`, see [Discovery](#discovery) | `false` |
 | `server.autoDiscover.interval` | `--auto-discover-interval` (Go duration, at least `5m`) | `6h` |
@@ -678,7 +689,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |
 | `ui.apiKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_API_KEY` | `""` / `api-key` |
 | `ui.apiKey.value` | Chart-created Secret for `SARTOR_API_KEY` (prefer `existingSecret`) | `""` |
-| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role | `viewer` |
+| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role. Older UI images ignore it, so the UI's key itself must be no stronger | `viewer` |
 | `ui.ingress.*` | UI Ingress | disabled |
 
 See [`values.yaml`](values.yaml) for every option.
@@ -695,7 +706,7 @@ The `sartor-ui` image is nginx-unprivileged and serves the app plus a same-origi
 - **API key (optional).** `SARTOR_API_KEY` comes from a Secret through `secretKeyRef`:
   - `ui.apiKey.existingSecret` and `ui.apiKey.existingSecretKey` reference your own Secret (preferred);
   - `ui.apiKey.value` makes the chart create one. A `checksum/secret` pod annotation rolls the pod when the value changes.
-- **Access control.** Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. **Never expose it publicly**, and never expose the server's own Ingress publicly either.
+- **Access control.** Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. **Never expose it publicly**, and never expose the server's own Ingress publicly either. With `mode=all-in-one` and `server`, give the UI a database key with the role `viewer` (see [API keys](#api-keys)), not a key from `server.apiKeySecretName`: those are always `admin`.
 
 ## Development
 
