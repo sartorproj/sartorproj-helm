@@ -171,11 +171,9 @@ jobs:
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
+      # Publishes only a version that isn't published yet.
       - name: Push chart to GitHub Container Registry
-        run: |
-          for chart in .helm-releases/*.tgz; do
-            helm push "$chart" oci://ghcr.io/${{ github.repository_owner }}/charts
-          done
+        run: scripts/push-chart.sh .helm-releases/*.tgz oci://ghcr.io/${{ github.repository_owner }}/charts
 
       - name: Logout from registry
         if: always()
