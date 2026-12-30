@@ -202,6 +202,9 @@ because an older server exits on an unknown flag.
 - --enable-cors={{ $s.cors }}
 - --api-key-secret-name={{ $s.apiKeySecretName | default "" }}
 - --api-key-secret-namespace={{ include "sartor.namespace" . }}
+{{- if include "sartor.withDatabase" . }}
+- --cluster-name={{ .Values.cluster.name }}
+{{- end }}
 {{- if $d.enabled }}
 - --auto-discover=true
 {{- with $d.interval }}
@@ -397,10 +400,11 @@ then the Deployments don't change at all.
 Validate value combinations that the schema cannot express.
 */}}
 {{- define "sartor.validate" -}}
+{{- include "sartor.validateMode" . }}
 {{- if and (gt (int .Values.controller.replicaCount) 1) (not .Values.controller.leaderElection.enabled) }}
 {{- fail "controller.replicaCount > 1 requires controller.leaderElection.enabled=true" }}
 {{- end }}
-{{- if and .Values.ui.enabled (not .Values.server.enabled) (not .Values.ui.apiUrl) }}
+{{- if and .Values.ui.enabled (not (include "sartor.serverEnabled" .)) (not .Values.ui.apiUrl) }}
 {{- fail "ui.enabled=true requires server.enabled=true (or an explicit ui.apiUrl)" }}
 {{- end }}
 {{- if and .Values.ui.apiKey.existingSecret .Values.ui.apiKey.value }}
@@ -427,7 +431,7 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- if include "sartor.targetKinds.config" . }}
 {{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
-{{- if $config.enabled }}
+{{- if or $config.enabled (include "sartor.withDatabase" $) }}
 {{- include "sartor.requireNewerImage" (dict "image" $config.image "ctx" $ "component" $component "effect" "exits on the unknown flag" "feature" "targetKinds") }}
 {{- end }}
 {{- end }}
@@ -441,7 +445,7 @@ Validate value combinations that the schema cannot express.
 {{- fail "server.autoDiscover.readNodes=true requires server.autoDiscover.enabled=true" }}
 {{- end }}
 {{- if $discover.enabled }}
-{{- if not .Values.server.enabled }}
+{{- if not (include "sartor.serverEnabled" .) }}
 {{- fail "server.autoDiscover.enabled=true requires server.enabled=true" }}
 {{- end }}
 {{- range .Values.server.extraArgs }}
@@ -498,7 +502,7 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- if $atelier.create }}
 {{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
-{{- if $config.enabled }}
+{{- if or $config.enabled (include "sartor.withDatabase" $) }}
 {{- $require := dict "image" $config.image "ctx" $ "component" $component "effect" "ignores it" }}
 {{- if eq (($atelier.spec.metricsSource).type | default "prometheus") "clickhouse" }}
 {{- include "sartor.requireNewerImage" (merge (dict "feature" "atelier.spec.metricsSource") $require) }}

@@ -73,6 +73,11 @@ jobs:
           helm template sartor . -n sartor-system -f tests/values/clickhouse.yaml -f tests/values/all-features.yaml > rendered.yaml
           kubeconform -strict -summary -skip CustomResourceDefinition,Atelier rendered.yaml
 
+      - name: Render all-in-one and validate
+        run: |
+          helm template sartor . -n sartor-system -f tests/values/all-in-one.yaml > rendered.yaml
+          kubeconform -strict -summary -skip CustomResourceDefinition rendered.yaml
+
       - name: Pass sartor's presets as definitions
         run: tests/presets-as-definitions.sh
 

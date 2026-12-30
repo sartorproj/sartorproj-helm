@@ -10,6 +10,7 @@ The chart installs:
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
 - **UI** (`ghcr.io/sartorproj/sartor-ui`): optional, off by default, requires the server.
 - **Atelier**, Sartor's configuration: optional, off by default. See [Atelier](#atelier).
+- **PostgreSQL**: only with `mode=all-in-one`, a preview. See [All-in-one with a database](#all-in-one-with-a-database-preview).
 
 ## Safe defaults
 
@@ -31,7 +32,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.6 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.7 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -39,6 +40,14 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.6 to 0.3.7
+
+**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works. The default image tag stays 0.2.0.
+
+- New: `mode=all-in-one`, a preview with a database. See [All-in-one with a database](#all-in-one-with-a-database-preview). To turn it on in an existing release, use `--reset-then-reuse-values` (Helm 3.14 or later) or your values file, because `--reuse-values` leaves out the new default values.
+
+**To go back to chart 0.3.6 or older**, use `helm rollback`, or `helm upgrade` with your values without `mode`, `cluster`, `postgresql` and `externalDatabase`. The volume and the Secret of the database stay.
 
 ### From 0.3.5 to 0.3.6
 
@@ -127,6 +136,7 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 | `atelier.spec.pricing`, also `gpus` | controller and server | Ignores it: savings have no cost figures |
 | `atelier.spec.gitProvider.type: gitlab` with write-back | controller | Doesn't support GitLab: every write-back fails with `git provider "gitlab" is not supported yet` |
 | `flux.enabled` | controller | Ignores it |
+| `mode: all-in-one` | controller and server | The server ignores the database. The chart also [tries the image](#images) before it installs anything |
 
 Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
 
@@ -273,6 +283,104 @@ flux:
 - **Atelier:** the value also sets `spec.flux.enabled` in the Atelier that the chart creates. With `atelier.create=false`, set that field in your own Atelier; the value then only grants the permission.
 - **Flux doesn't have to be installed.** Without its CRDs, a Tailoring whose workload has the labels of Flux gets a note, and everything else works.
 - It applies from the next analysis of each Tailoring.
+
+## All-in-one with a database (preview)
+
+`mode=all-in-one` installs the controller, the API server and a PostgreSQL, in which the server keeps the history of recommendations and changes for 400 days, and API keys with roles.
+
+**It is a preview: it only recommends, and its values can still change.** The chart refuses write-back, OOM patching and `--mcp-allow-writes` together with it. Without `mode`, or with `mode=controller`, nothing of this is installed. The modes `server` and `agent`, for several clusters, don't exist yet.
+
+### Images
+
+**No release of Sartor supports this yet.** Set both images to a build of sartor's `main` from commit `4c7b08e` on:
+
+```yaml
+mode: all-in-one
+cluster:
+  name: production   # how this cluster is called in the database
+controller:
+  image: {tag: 4c7b08e}
+server:
+  image: {tag: 4c7b08e}
+```
+
+An older server would ignore the database without a message. So the chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined: -cluster-name`:
+
+```bash
+kubectl logs -n sartor-system job/sartor-check-server-image
+```
+
+Choose `cluster.name` before you install. With another name later, the history starts again under that name.
+
+### The bundled PostgreSQL
+
+It is one pod with the official image, pinned by digest, and a volume of 8 GiB (`postgresql.storage`). It meets the Pod Security Standard `restricted`. Only the server can connect to it, if your network plugin supports network policies. The connection isn't encrypted; use an [external database](#external-database) if you need that.
+
+- **It isn't highly available and has no backup.** While it is down, the controller goes on with its recommendations.
+- **Password.** The chart generates one and keeps it across upgrades, in the Secret `<fullname>-postgresql`. For your own, create a Secret with the key `password` and set `postgresql.auth.existingSecret`.
+- **Argo CD, `helm template` and other tools that render without access to the cluster need `postgresql.auth.existingSecret`.** The chart can't read the generated password there, and stops instead of making a new one every time.
+- **Uninstalling keeps the volume and the generated Secret**, and so does going back to `mode=controller`. A new install with the same release name and namespace uses them again. To delete the data for good:
+
+  ```bash
+  kubectl delete pvc/sartor-postgresql secret/sartor-postgresql -n sartor-system
+  ```
+- **Backup**, and restore into an empty database of a new install, while the server is scaled to 0:
+
+  ```bash
+  kubectl exec -n sartor-system sartor-postgresql-0 -- pg_dump -U sartor --clean --if-exists sartor > sartor.sql
+  kubectl exec -i -n sartor-system sartor-postgresql-0 -- psql -U sartor -v ON_ERROR_STOP=1 --single-transaction sartor < sartor.sql
+  ```
+- **The size** can be raised if the StorageClass allows it. The major version of PostgreSQL stays 18, because another one can't read the files.
+
+### A lost or changed password
+
+PostgreSQL stores the password when it creates the database. A change of the Secret alone locks the server out: new server pods don't get ready, and their log says `password authentication failed`. The old pods keep running. Set the password of the Secret in the database too, with each `'` in it doubled. This doesn't ask for the old one:
+
+```bash
+kubectl exec -i -n sartor-system sartor-postgresql-0 -- psql -U postgres <<'SQL'
+ALTER ROLE sartor PASSWORD 'NEW_PASSWORD';
+SQL
+kubectl rollout restart -n sartor-system deploy/sartor-server
+```
+
+If the Secret of the chart is gone, the chart refuses to make a new password for the old volume. Create a Secret under another name with the old or a new password, set `postgresql.auth.existingSecret` to it, upgrade, and for a new password run the commands above.
+
+`helm rollback` also puts back the generated Secret as it was in that revision. If you changed the password since then, set it again. With `postgresql.auth.existingSecret` this can't happen.
+
+### External database
+
+PostgreSQL 15 or later, with a database that belongs to Sartor's user. That user needs no other rights:
+
+```sql
+CREATE ROLE sartor LOGIN PASSWORD 'PASSWORD';
+CREATE DATABASE sartor OWNER sartor;
+```
+
+```bash
+kubectl create secret generic sartor-database -n sartor-system \
+  --from-literal=url='postgres://sartor:PASSWORD@postgres.example.com:5432/sartor?sslmode=verify-full'
+```
+
+```yaml
+postgresql:
+  enabled: false
+externalDatabase:
+  existingSecret: sartor-database
+  caSecret: ""   # a Secret with ca.crt, for a private certificate authority
+```
+
+- Encode special characters of the password in the URL, for example `@` as `%40`.
+- With PgBouncer, use the session mode or connect to PostgreSQL directly. The transaction mode doesn't work, because the server takes a lock while it prepares the tables.
+- After you change the Secret, restart the server.
+- Moving from the bundled database to an external one doesn't copy the data; use the backup commands above.
+
+### API keys
+
+```bash
+kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name NAME --role viewer
+```
+
+**The first key turns authentication on for every request**, also those of the UI: give the UI a key with `ui.apiKey.existingSecret`. The key is shown only once. `/server keys list` and `/server keys revoke` manage them. Keys in the Secret `server.apiKeySecretName` still work.
 
 ## Target kinds
 
@@ -429,6 +537,15 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
+| `mode` | `controller`, or `all-in-one` for the [preview with a database](#all-in-one-with-a-database-preview). Empty is `controller` | `""` |
+| `cluster.name` | `--cluster-name`: name of this cluster in the database. Only with `all-in-one` | `local` |
+| `postgresql.enabled` | Run PostgreSQL in the cluster, with `all-in-one` | `true` |
+| `postgresql.image.*` | The official image, pinned by digest | `18.7-trixie` |
+| `postgresql.auth.existingSecret` / `existingSecretKey` | Your own Secret with the password; empty generates one | `""` / `password` |
+| `postgresql.storage.size` / `storageClassName` | Volume | `8Gi` / default class |
+| `postgresql.networkPolicy.enabled` | Let only the server connect | `true` |
+| `externalDatabase.existingSecret` / `existingSecretKey` | Secret with the URL of your own PostgreSQL, with `postgresql.enabled=false` | `""` / `url` |
+| `externalDatabase.caSecret` | Secret with `ca.crt`, its certificate authority | `""` |
 | `namespaceOverride` | Namespace to deploy into | release namespace |
 | `clusterDomain` | Cluster DNS domain for fully qualified Service names | `cluster.local` |
 | `global.imagePullSecrets` | Pull secrets for all pods | `[]` |
@@ -457,7 +574,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `targetKinds.definitions` | Your own definitions (`--target-kinds-config`) | `[]` |
 | `argocd.enabled` | Grant Argo CD Applications access | `false` |
 | `flux.enabled` | Read the HelmReleases and Kustomizations of [Flux](#flux): grants `get`, and sets `spec.flux.enabled` in the Atelier | `false` |
-| `server.enabled` | Deploy the API server | `false` |
+| `server.enabled` | Deploy the API server. Always on with `mode=all-in-one` | `false` |
 | `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Without it the API is unauthenticated; `""` turns authentication off. | `sartor-api-keys` |
 | `server.cors` | `--enable-cors` | `false` |
 | `server.autoDiscover.enabled` | `--auto-discover`, see [Discovery](#discovery) | `false` |
@@ -466,7 +583,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
 | `server.ingress.*` | Server Ingress | disabled |
-| `ui.enabled` | Deploy the UI (requires `server.enabled`) | `false` |
+| `ui.enabled` | Deploy the UI (requires the server) | `false` |
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |
 | `ui.apiKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_API_KEY` | `""` / `api-key` |
 | `ui.apiKey.value` | Chart-created Secret for `SARTOR_API_KEY` (prefer `existingSecret`) | `""` |

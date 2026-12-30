@@ -1,0 +1,17 @@
+{{- if include "sartor.postgresql.enabled" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sartor.postgresql.fullname" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.postgresql.labels" . | nindent 4 }}
+data:
+  # Runs once, in an empty volume. Sartor's user isn't a superuser, and the superuser can't log in over the network.
+  sartor.sql: |
+    \getenv password POSTGRES_PASSWORD
+    CREATE ROLE sartor LOGIN PASSWORD :'password';
+    CREATE DATABASE sartor OWNER sartor;
+    REVOKE CONNECT, TEMPORARY ON DATABASE sartor FROM PUBLIC;
+    ALTER ROLE postgres PASSWORD NULL;
+{{- end }}

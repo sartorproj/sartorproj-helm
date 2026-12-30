@@ -7,17 +7,19 @@
 #
 # CHART is the chart to test. PREVIOUS and LAST are the released versions to
 # upgrade from: the last one with the old CRDs, and the last one. RELEASED is
-# the chart they are pulled from.
+# the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
+# a network plugin with network policies.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.5}
+LAST=${LAST:-0.3.6}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
+NETWORK_POLICIES=${NETWORK_POLICIES:-true}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings)
@@ -432,6 +434,118 @@ quiet kubectl delete atelier default
 
 quiet kubectl delete crd "${fluxes[@]}"
 quiet kubectl delete deployments,tailorings --all -n apps
+
+step "all-in-one: upgrade from $LAST, in a namespace with strict pod security"
+reset
+quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted
+install_released "$LAST" --set server.enabled=true
+preview() { quiet helm upgrade --install sartor "$CHART" -n "$ns" --set mode=all-in-one "${new_images[@]}" --wait --timeout 3m "$@"; }
+password() { kubectl get secret sartor-postgresql -n "$ns" -o 'jsonpath={.data.password}'; }
+sql() { kubectl exec -n "$ns" sartor-postgresql-0 -- psql -U sartor -d sartor -Atc "$1"; }
+keys() { sql "SELECT string_agg(name, ' ') FROM api_keys"; }
+api() { # <path>
+  kubectl get --raw "/api/v1/namespaces/$ns/services/sartor-server:8080/proxy$1" >/dev/null 2>&1 && echo open || echo closed
+}
+invalid "--reuse-values without the new defaults" "Use --reset-then-reuse-values instead" --set mode=all-in-one "${new_images[@]}"
+invalid "the default image" "mode=all-in-one needs an image newer than" --reset-values --set mode=all-in-one
+preview
+generated=$(password)
+expect "length of the password" "$(base64 -d <<<"$generated" | wc -c | tr -d ' ')" 32
+expect "the database is prepared" "$(sql 'SELECT count(*) > 0 FROM goose_db_version')" t
+expect "Sartor isn't a superuser" "$(sql "SELECT rolsuper OR rolcreaterole OR rolcreatedb FROM pg_roles WHERE rolname = current_user")" f
+connects() { kubectl exec -n "$ns" sartor-postgresql-0 -- sh -c "PGPASSWORD=\$POSTGRES_PASSWORD psql -h \$(hostname -i) -U $1 -d sartor -Atc 'SELECT 1'" 2>/dev/null || true; }
+expect "sartor can connect" "$(connects sartor)" 1
+expect "the superuser can't connect" "$(connects postgres)" ""
+
+step "all-in-one: an API key turns authentication on"
+expect "API without a key" "$(api /api/v1/tailorings)" open
+quiet kubectl exec -n "$ns" deploy/sartor-server -- /server keys create --name first --role viewer
+for _ in $(seq 60); do [ "$(api /api/v1/tailorings)" = open ] || break; sleep 1; done
+expect "API without a key, after the first one" "$(api /api/v1/tailorings)" closed
+
+if [ "$NETWORK_POLICIES" = true ]; then
+  step "all-in-one: only the server reaches the database"
+  image=$(kubectl get statefulset sartor-postgresql -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].image}')
+  reaches() { # <pod> <name label> <expected phase>
+    jq -n --arg pod "$1" --arg name "$2" --arg image "$image" \
+      '{apiVersion: "v1", kind: "Pod",
+        metadata: {name: $pod, labels: {"app.kubernetes.io/name": $name, "app.kubernetes.io/instance": "sartor"}},
+        spec: {restartPolicy: "Never", securityContext: {runAsUser: 999, runAsNonRoot: true, seccompProfile: {type: "RuntimeDefault"}},
+          containers: [{name: "test", image: $image,
+            command: ["sh", "-c", "for i in 1 2 3 4 5; do pg_isready -t 3 -h sartor-postgresql && exit 0; sleep 1; done; exit 1"],
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}' |
+      quiet kubectl create -n "$ns" -f -
+    quiet kubectl wait "pod/$1" -n "$ns" --for=jsonpath='{.status.phase}'="$3" --timeout=90s
+    echo "ok   a pod with the name $2: $3"
+    quiet kubectl delete pod "$1" -n "$ns"
+  }
+  reaches like-the-server sartor-server Succeeded
+  reaches unrelated other Failed
+fi
+
+step "all-in-one: password and data stay"
+preview --set server.replicaCount=2
+expect "password after an upgrade" "$(password)" "$generated"
+quiet kubectl delete pod sartor-postgresql-0 -n "$ns"
+quiet kubectl rollout status statefulset/sartor-postgresql -n "$ns" --timeout=120s
+expect "data after a restart" "$(keys)" first
+running=$(kubectl get pods -n "$ns" -l app.kubernetes.io/part-of=sartor -o name; kubectl get deploy -n "$ns" -o name)
+invalid "an image without a database" "pre-upgrade hooks failed" --set-string server.image.tag=0bf4bc6 --timeout 90s
+grep -q 'not defined: -cluster-name' <<<"$(kubectl logs -n "$ns" job/sartor-check-server-image)"
+expect "Deployments after the refused image" "$(kubectl get pods -n "$ns" -l app.kubernetes.io/part-of=sartor -o name; kubectl get deploy -n "$ns" -o name)" "$running"
+
+step "all-in-one: back to the controller, to $LAST, and forward again"
+quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
+expect "Deployments" "$(kubectl get deploy,statefulset -n "$ns" -o name)" deployment.apps/sartor-controller
+expect "volume" "$(kubectl get pvc -n "$ns" -o name)" persistentvolumeclaim/sartor-postgresql
+preview
+expect "password" "$(password)" "$generated"
+expect "data" "$(keys)" first
+quiet helm rollback sartor 1 -n "$ns" --wait
+expect "StatefulSets of $LAST" "$(kubectl get statefulset -n "$ns" -o name)" ""
+preview
+expect "password after the rollback" "$(password)" "$generated"
+expect "data after the rollback" "$(keys)" first
+
+step "all-in-one: uninstall and a new install"
+quiet helm uninstall sartor -n "$ns" --wait
+expect "volume and Secret" "$(kubectl get pvc,secret -n "$ns" -l app.kubernetes.io/part-of=sartor -o name | tr '\n' ' ')" \
+  "persistentvolumeclaim/sartor-postgresql secret/sartor-postgresql "
+preview
+expect "password" "$(password)" "$generated"
+expect "data" "$(keys)" first
+
+step "all-in-one: a wrong and a lost password"
+quiet kubectl patch secret sartor-postgresql -n "$ns" -p '{"stringData":{"password":"wrong"}}'
+quiet kubectl rollout restart deploy/sartor-server -n "$ns"
+for _ in $(seq 60); do
+  log=$(kubectl logs -n "$ns" -l app.kubernetes.io/name=sartor-server --tail=-1 2>/dev/null || true)
+  ! grep -qF 'password authentication failed' <<<"$log" || break
+  sleep 1
+done
+grep -qF 'password authentication failed' <<<"$log" || expect "message about the password" "$log" "password authentication failed"
+expect "the old server pod stays" "$(kubectl get deploy sartor-server -n "$ns" -o 'jsonpath={.status.availableReplicas}')" 1
+quiet kubectl exec -n "$ns" sartor-postgresql-0 -- psql -U postgres -c "ALTER ROLE sartor PASSWORD 'wrong'"
+quiet kubectl rollout status deploy/sartor-server -n "$ns" --timeout=120s
+echo "ok   the server connects after the password was changed in the database"
+quiet kubectl delete secret sartor-postgresql -n "$ns"
+invalid "a new password for the old volume" "the Secret sartor-postgresql with its password is gone"
+quiet kubectl create secret generic own -n "$ns" --from-literal=password=wrong
+preview --set postgresql.auth.existingSecret=own
+expect "data with an existing Secret" "$(keys)" first
+
+step "all-in-one: an external database"
+quiet kubectl create secret generic external -n "$ns" --from-literal=url="postgres://sartor:p%40ss%2F1@external.$ns.svc:5432/sartor?sslmode=disable"
+quiet kubectl apply -n "$ns" -f "$here/external-database.yaml"
+quiet kubectl wait pod/external -n "$ns" --for=condition=Ready --timeout=120s
+preview --set postgresql.enabled=false --set externalDatabase.existingSecret=external
+expect "StatefulSets" "$(kubectl get statefulset -n "$ns" -o name)" ""
+expect "tables" "$(kubectl exec -n "$ns" external -- psql -U sartor -d sartor -Atc 'SELECT count(*) > 0 FROM goose_db_version')" t
+
+quiet kubectl delete -n "$ns" -f "$here/external-database.yaml"
+quiet helm uninstall sartor -n "$ns" --wait
+quiet kubectl delete pvc/sartor-postgresql secret/own secret/external -n "$ns"
+quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce-
 reset
 echo
 echo "All checks passed."

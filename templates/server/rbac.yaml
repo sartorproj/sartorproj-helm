@@ -1,4 +1,4 @@
-{{- if .Values.server.enabled }}
+{{- if include "sartor.serverEnabled" . }}
 {{- $s := .Values.server }}
 {{- if $s.serviceAccount.create }}
 apiVersion: v1

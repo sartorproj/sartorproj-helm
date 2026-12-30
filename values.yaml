@@ -12,6 +12,15 @@ namespaceOverride: ""
 # -- Cluster DNS domain, used to build fully qualified Service names
 clusterDomain: cluster.local
 
+# -- What the chart installs. PREVIEW: all-in-one adds the API server and a PostgreSQL database to the controller, and only
+# recommends. Empty or "controller" is the install without a database. See "All-in-one with a database" in the README.
+mode: ""
+
+cluster:
+  # -- Name of this cluster in the API v2 (--cluster-name). Only used with mode=all-in-one. Set it before the first
+  # install with a database, which saves the history under this name. When your metrics have a cluster label, use its value.
+  name: local
+
 global:
   # -- Image pull secrets for all components
   imagePullSecrets: []
@@ -215,6 +224,84 @@ targetKinds:
   # preset's definition of that kind. See the README.
   definitions: []
 
+postgresql:
+  # -- Run PostgreSQL in the cluster, as a single pod. Only used with mode=all-in-one. Turn it off to use externalDatabase.
+  enabled: true
+  image:
+    # -- The official PostgreSQL image
+    repository: docker.io/library/postgres
+    # -- Image tag. The major version must stay 18: another one can't read the files.
+    tag: 18.7-trixie
+    # -- Image digest. It decides which image is used, so change or empty it together with the tag.
+    digest: sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  auth:
+    # -- Secret in the release namespace with the password for the database. Empty lets the chart generate a password and
+    # keep it. Required when the chart is rendered without access to the cluster, as Argo CD does.
+    existingSecret: ""
+    # -- Key within existingSecret
+    existingSecretKey: password
+
+  storage:
+    # -- Size of the volume. It can be raised later if the StorageClass allows it, but not lowered.
+    size: 8Gi
+    # -- StorageClass (empty uses the default of the cluster). Can't be changed later.
+    storageClassName: ""
+
+  networkPolicy:
+    # -- Let only the server connect to the database, and the database to nothing. Needs a network plugin that supports it.
+    enabled: true
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+  # -- Pod security context. 999 is the user of the image; fsGroup makes the volume writable for it.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+
+  # -- Container security context
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    capabilities:
+      drop:
+        - ALL
+
+  # -- Node selector
+  nodeSelector: {}
+  # -- Tolerations
+  tolerations: []
+  # -- Affinity rules
+  affinity: {}
+  # -- Pod annotations
+  podAnnotations: {}
+  # -- Pod labels
+  podLabels: {}
+
+# Your own PostgreSQL, 15 or later. Only used with mode=all-in-one and postgresql.enabled=false.
+externalDatabase:
+  # -- Secret in the release namespace with the connection URL, such as
+  # postgres://sartor:PASSWORD@postgres.example.com:5432/sartor?sslmode=verify-full
+  existingSecret: ""
+  # -- Key within existingSecret
+  existingSecretKey: url
+  # -- Secret with the key ca.crt, the certificate authority of the database if it isn't a public one
+  caSecret: ""
+
 argocd:
   # -- Grant read on argoproj.io Applications (and update/patch for refreshes) to the controller and server.
   # Only needed when an Atelier sets spec.argocd.enabled.
@@ -228,7 +315,7 @@ flux:
   enabled: false
 
 server:
-  # -- Deploy the REST API server (used by the UI and integrations)
+  # -- Deploy the REST API server (used by the UI and integrations). Always on with mode=all-in-one.
   enabled: false
   # -- Number of replicas
   replicaCount: 1

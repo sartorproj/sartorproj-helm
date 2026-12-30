@@ -1,4 +1,4 @@
-{{- if .Values.server.enabled }}
+{{- if include "sartor.serverEnabled" . }}
 {{- $s := .Values.server }}
 apiVersion: apps/v1
 kind: Deployment
@@ -46,9 +46,15 @@ spec:
           imagePullPolicy: {{ $s.image.pullPolicy }}
           args:
             {{- include "sartor.server.args" . | nindent 12 }}
-          {{- with $s.extraEnv }}
+          {{- $databaseEnv := include "sartor.database.env" . | trim }}
+          {{- if or $databaseEnv $s.extraEnv }}
           env:
+            {{- with $databaseEnv }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with $s.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           ports:
             - name: http
@@ -70,15 +76,32 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if $targetKinds }}
+          {{- $databaseCA := and (include "sartor.withDatabase" .) (not .Values.postgresql.enabled) .Values.externalDatabase.caSecret }}
+          {{- if or $targetKinds $databaseCA }}
           volumeMounts:
+            {{- if $targetKinds }}
             - name: target-kinds
               mountPath: /etc/sartor/target-kinds
               readOnly: true
+            {{- end }}
+            {{- if $databaseCA }}
+            - name: database-ca
+              mountPath: /etc/sartor/database
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if $targetKinds }}
         - name: target-kinds
           configMap:
             name: {{ include "sartor.targetKinds.configMapName" . }}
+        {{- end }}
+        {{- if $databaseCA }}
+        - name: database-ca
+          secret:
+            secretName: {{ $databaseCA }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- end }}
           {{- end }}
       {{- with $s.nodeSelector }}
       nodeSelector:

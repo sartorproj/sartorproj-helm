@@ -1,0 +1,109 @@
+{{- if include "sartor.postgresql.enabled" . }}
+{{- $p := .Values.postgresql }}
+{{- $name := include "sartor.postgresql.fullname" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.postgresql.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  selector:
+    matchLabels:
+      {{- include "sartor.postgresql.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with $p.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "sartor.postgresql.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: postgresql
+        {{- with $p.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The image asks for SIGINT, which closes the connections and stops at once.
+      terminationGracePeriodSeconds: 120
+      {{- with $p.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgresql
+          image: {{ include "sartor.image" (dict "image" $p.image "ctx" $) | quote }}
+          imagePullPolicy: {{ $p.image.pullPolicy }}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sartor.postgresql.secretName" . }}
+                  key: {{ include "sartor.postgresql.secretKey" . }}
+            # Sorts by code point, so another version of the C library can't break the indexes.
+            - name: POSTGRES_INITDB_ARGS
+              value: --encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8
+          ports:
+            - name: postgresql
+              containerPort: 5432
+              protocol: TCP
+          # Over TCP, because the first start prepares the database with a server that only listens on a socket.
+          # There is no liveness probe: it could interrupt the recovery after a crash.
+          readinessProbe:
+            exec:
+              command: [pg_isready, --host=127.0.0.1, --username=sartor, --dbname=sartor]
+            periodSeconds: 5
+            timeoutSeconds: 5
+          {{- with $p.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $p.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}
+        - name: init
+          configMap:
+            name: {{ $name }}
+        - name: run
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+      {{- with $p.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

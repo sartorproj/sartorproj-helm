@@ -1,4 +1,4 @@
-{{- if or .Values.controller.enabled .Values.server.enabled }}
+{{- if or .Values.controller.enabled (include "sartor.serverEnabled" .) }}
 {{- with include "sartor.targetKinds.config" . }}
 # The part of targetKinds that differs from sartor's built-in presets.
 apiVersion: v1

@@ -1,0 +1,21 @@
+{{- if include "sartor.postgresql.enabled" . }}
+{{- $s := .Values.postgresql.storage }}
+# Not a volumeClaimTemplate, because the size of those can't be changed.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "sartor.postgresql.fullname" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.postgresql.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $s.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $s.size }}
+{{- end }}

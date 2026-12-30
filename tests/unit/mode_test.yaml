@@ -1,0 +1,241 @@
+suite: Modes and the database
+release:
+  name: sartor
+  namespace: sartor-system
+set:
+  mode: all-in-one
+  controller.image.tag: main
+  server.image.tag: main
+  postgresql.auth.existingSecret: own
+tests:
+  - it: installs nothing new by default
+    set: {mode: ""}
+    templates: &new
+      - postgresql/configmap.yaml
+      - postgresql/networkpolicy.yaml
+      - postgresql/pvc.yaml
+      - postgresql/secret.yaml
+      - postgresql/service.yaml
+      - postgresql/statefulset.yaml
+      - server/image-check.yaml
+      - server/deployment.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: installs nothing new with mode=controller, also with the settings of another mode
+    set:
+      mode: controller
+      cluster.name: production
+      externalDatabase.existingSecret: db
+    templates: *new
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: gives the server no database without a mode
+    set: {mode: "", server.enabled: true}
+    template: server/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=local}
+      - notExists: {path: "spec.template.spec.containers[0].env"}
+  - it: refuses modes that don't exist yet
+    set: {mode: agent}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode"}
+
+  - it: connects the server to the bundled database
+    set: {cluster.name: production, postgresql.auth.existingSecretKey: pw}
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=production}
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SARTOR_DATABASE_URL
+              value: postgres://sartor@sartor-postgresql.sartor-system.svc:5432/sartor?sslmode=disable
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: own, key: pw}}
+  - it: creates no Secret with an existing one
+    template: postgresql/secret.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: pins the image, and runs without privileges
+    template: postgresql/statefulset.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/postgres:18\.\d+-trixie@sha256:[0-9a-f]{64}$
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", value: false}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.capabilities.drop", value: [ALL]}
+  - it: keeps the volume on uninstall
+    set: {postgresql.storage.size: 20Gi, postgresql.storage.storageClassName: fast}
+    template: postgresql/pvc.yaml
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+      - equal: {path: spec.resources.requests.storage, value: 20Gi}
+      - equal: {path: spec.storageClassName, value: fast}
+  - it: lets only the server connect to the database
+    template: postgresql/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.egress}
+      - equal:
+          path: spec.ingress
+          value:
+            - from: [{podSelector: {matchLabels: {app.kubernetes.io/name: sartor-server, app.kubernetes.io/instance: sartor}}}]
+              ports: [{port: postgresql, protocol: TCP}]
+  - it: can leave out the network policy
+    set: {postgresql.networkPolicy.enabled: false}
+    template: postgresql/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: generates a password for a new database
+    set: {postgresql.auth.existingSecret: ""}
+    kubernetesProvider: &cluster
+      scheme: &scheme
+        v1/Namespace: {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        v1/Secret: {gvr: {version: v1, resource: secrets}, namespaced: true}
+        v1/PersistentVolumeClaim: {gvr: {version: v1, resource: persistentvolumeclaims}, namespaced: true}
+      objects:
+        - &kube-system {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+    template: postgresql/secret.yaml
+    asserts:
+      - matchRegex: {path: data.password, pattern: "^[A-Za-z0-9+/=]{44}$"}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+  - it: keeps the password the cluster has
+    set: {postgresql.auth.existingSecret: ""}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-postgresql, namespace: sartor-system}, data: {password: a2VwdA==}}
+    template: postgresql/secret.yaml
+    asserts:
+      - equal: {path: data.password, value: a2VwdA==}
+  - it: refuses a new password for an old database
+    set: {postgresql.auth.existingSecret: ""}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: sartor-postgresql, namespace: sartor-system}}
+    template: postgresql/secret.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "the Secret sartor-postgresql with its password is gone"}
+  - it: needs an existing Secret without access to the cluster
+    set: {postgresql.auth.existingSecret: ""}
+    template: postgresql/secret.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs postgresql.auth.existingSecret when the chart is rendered without access to the cluster"}
+
+  - it: uses an external database
+    set: &external {postgresql.enabled: false, externalDatabase.existingSecret: db}
+    template: server/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value: [{name: SARTOR_DATABASE_URL, valueFrom: {secretKeyRef: {name: db, key: url}}}]
+      - notExists: {path: spec.template.spec.volumes}
+  - it: runs no PostgreSQL with an external database
+    set: *external
+    templates:
+      - postgresql/configmap.yaml
+      - postgresql/networkpolicy.yaml
+      - postgresql/pvc.yaml
+      - postgresql/secret.yaml
+      - postgresql/service.yaml
+      - postgresql/statefulset.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: trusts the certificate authority of an external database
+    set: {postgresql.enabled: false, externalDatabase.existingSecret: db, externalDatabase.caSecret: ca}
+    template: server/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PGSSLROOTCERT, value: /etc/sartor/database/ca.crt}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: database-ca, mountPath: /etc/sartor/database, readOnly: true}
+
+  - it: tries the image of the server before anything is installed
+    set: {server.image.tag: "4c7b08e"}
+    template: server/image-check.yaml
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
+      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/sartorproj/sartor-server:4c7b08e"}
+      - equal: {path: "spec.template.spec.containers[0].args", value: [--cluster-name=check, --help]}
+
+  - it: "refuses the default image of the controller"
+    set: {controller.image.tag: null}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor:"}
+  - it: "refuses a release of the server without a database"
+    set: {server.image.tag: v0.3.0}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-server:v0.3.0"}
+  - it: "refuses no controller"
+    set: {controller.enabled: false}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one requires controller.enabled=true"}
+  - it: "refuses write-back"
+    set: {controller.gitWriteback.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "is a preview that only recommends"}
+  - it: "refuses changes to workloads"
+    set: {controller.oomPatching.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "is a preview that only recommends"}
+  - it: "refuses changes through MCP"
+    set: {server.extraArgs: [--mcp-allow-writes]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Remove --mcp-allow-writes from server.extraArgs"}
+  - it: "refuses the name of the cluster in extraArgs"
+    set: {server.extraArgs: [--cluster-name=x]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use cluster.name instead"}
+  - it: "refuses the database in extraEnv"
+    set: {server.extraEnv: [{name: SARTOR_DATABASE_URL, value: x}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "must not set SARTOR_DATABASE_URL"}
+  - it: "refuses two databases"
+    set: {externalDatabase.existingSecret: db}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "set only one database"}
+  - it: "refuses no database"
+    set: {postgresql.enabled: false}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "postgresql.enabled=false requires externalDatabase.existingSecret"}
+  - it: "refuses another major version of PostgreSQL"
+    set: {postgresql.image.tag: 19.1-trixie}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "this chart works with PostgreSQL 18"}
+  - it: "refuses missing defaults, as with --reuse-values from an older chart"
+    set: {postgresql: null}
+    template: server/service.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Use --reset-then-reuse-values instead"}
+  - it: "refuses an external database without a mode"
+    set: {mode: "", externalDatabase.existingSecret: db}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "externalDatabase.existingSecret has no effect without mode=all-in-one"}
+  - it: "refuses the name of the cluster without a mode"
+    set: {mode: "", cluster.name: production}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "cluster.name has no effect without mode=all-in-one"}
