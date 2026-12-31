@@ -130,9 +130,10 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.10 to 0.3.11
 
-**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works.
+**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels and, with `ui.apiKey.generate=false`, when a Job runs. `--reuse-values` works.
 
 - New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
+- With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
 
 **To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`.
 
@@ -950,8 +951,8 @@ With `ui.enabled=true` and no key of your own, a Job creates a key with the role
 
 **To turn it off**, set `ui.apiKey.generate=false`, together with a key of your own or with `ui.enabled=false`:
 
-- **The chart revokes every key it created**, in a Job after the upgrade, and removes the Secret and everything that renews it. Keys that you created yourself stay, also with the name `ui`. With Argo CD, the Secret is only removed if the application prunes.
-- If that Job fails, the upgrade does too. The keys may still be valid then: repeat the upgrade, or use `/server keys setup --revoke`.
+- **The chart revokes every key it created**, in a Job after the upgrade or a new install on the same database, and removes the Secret and everything that renews it. Keys that you created yourself stay, also with the name `ui`. With Argo CD, the Secret is only removed if the application prunes.
+- If that Job fails, the upgrade or install does too. The keys may still be valid then: upgrade again, or use `/server keys setup --revoke`.
 - Only `ui.enabled=false`, only a key of your own, or an uninstall removes the Secret, but the key stays valid until it expires. The same command revokes it.
 
 **For your own key**, for example for the role `operator`, which `ui.maxRole` then has to allow:

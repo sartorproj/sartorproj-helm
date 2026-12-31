@@ -134,7 +134,7 @@ tests:
     asserts:
       - hasDocuments: {count: 1}
       - isKind: {of: Job}
-      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-upgrade,post-rollback"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-install,post-upgrade,post-rollback"}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
       - equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}
   - it: uses only the key of your own when it is turned off

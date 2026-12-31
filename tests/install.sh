@@ -791,6 +791,11 @@ expect "the UI with the new key" "$(ui_answers)" true
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" --set ui.apiKey.generate=false --wait --timeout 3m
 expect "keys after it is turned off" "$(usable)" 0
 expect "what is left of the key" "$(kubectl get secret,job,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+expect "keys after it is turned on again" "$(usable)" 1
+quiet helm uninstall sartor -n "$ns" --wait
+quiet helm install sartor "$CHART" -n "$ns" "${start[@]}" --set ui.apiKey.generate=false --wait --timeout 4m
+expect "keys after a new install with the old database" "$(usable)" 0
 
 step "sign-in: refused values, and settings that the Job refuses before anything changes"
 cookie=$(openssl rand -hex 32)
