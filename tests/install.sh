@@ -924,9 +924,12 @@ signed_out "a new install with the old database"
 step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait
 secrets=(sartor-postgresql sartor-encryption-key sartor-agent-ca)
-prepare() { # <state of the Job>
+apply_prepare() {
   quiet kubectl delete job/sartor-prepare job/sartor-prepare-ui -n "$ns" --ignore-not-found
   KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s templates/server/prepare.yaml 2>/dev/null | quiet kubectl apply -n "$ns" -f -
+}
+prepare() { # <state of the Job>
+  apply_prepare
   quiet kubectl wait job/sartor-prepare -n "$ns" --for="condition=$1" --timeout=120s
 }
 values() { kubectl get secret "${secrets[@]}" -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .data}]' | sha256sum; }
@@ -940,8 +943,9 @@ start+=("${sign_in[@]}" --set server.auth.existingSecret=missing)
 prepare Failed
 grep -q '^Error: ' <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-sign-in)"
 echo "ok   a missing Secret for sign-in stops the Job with a reason"
+# The other Job has a lower weight, so sartor-prepare only starts after it. Here nothing waits for that.
 start+=(--set server.auth.caSecret=missing)
-prepare Failed
+apply_prepare
 quiet kubectl wait job/sartor-prepare-ui -n "$ns" --for=condition=Failed --timeout=120s
 grep -q "there is no Secret missing with the key ca.crt" <<<"$(kubectl logs -n "$ns" job/sartor-prepare-ui)"
 expect "a missing caSecret stops the other Job, which has no token" "$(kubectl get job sartor-prepare-ui -n "$ns" -o 'jsonpath={.spec.template.spec.automountServiceAccountToken}')" false
