@@ -523,7 +523,7 @@ agent:
     credentialsSecret: clickhouse-auth   # username and password of a read-only user
 ```
 
-The server sends only the name of a query and its parameters, and the agent runs its own SQL. With `clusterAttribute`, the server gets no data of other clusters through this agent. Use the same version of Sartor for both. Set only one of `agent.prometheus.url` and `agent.clickhouse.config`.
+The server sends only the name of a query and its parameters, and the agent runs its own SQL. With `clusterAttribute`, the server gets no data of other clusters through this agent. **If you replace queries with `queries`, that's up to you:** they have to filter by the parameters `cluster` and `clusters` themselves. Use the same version of Sartor for both. Set only one of `agent.prometheus.url` and `agent.clickhouse.config`.
 
 ### The certificate authority
 
