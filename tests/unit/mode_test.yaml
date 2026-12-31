@@ -682,7 +682,7 @@ tests:
       - equal: {path: spec.type, value: ClusterIP}
       - equal: {path: "spec.ports[0].port", value: 8082}
       - equal: {path: spec.selector, value: {app.kubernetes.io/name: sartor-agent, app.kubernetes.io/instance: other}}
-  - it: "lets only KEDA read the forecasts, and everyone reach the other ports"
+  - it: "lets only KEDA read the forecasts, and everyone reach only the port of the probes"
     set: {agent.forecast: {enabled: true, kedaNamespace: autoscaling}}
     template: agent/forecast.yaml
     documentSelector: {path: kind, value: NetworkPolicy}
@@ -697,9 +697,6 @@ tests:
               ports: [{port: 8082, protocol: TCP}]
             - ports:
                 - {port: 8081, protocol: TCP}
-                - {port: 1, endPort: 8081, protocol: TCP}
-                - {port: 8083, endPort: 65535, protocol: TCP}
-                - {port: 1, endPort: 65535, protocol: UDP}
   - it: "lets the agent read and change only the ConfigMaps of the forecasts"
     set: *forecast
     template: agent/forecast.yaml

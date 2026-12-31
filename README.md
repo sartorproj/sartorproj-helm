@@ -152,7 +152,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.10 to 0.3.13
 
-**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the new optional field `spec.autoscaling.forecast` in the CRD of the Tailoring, and `--reuse-values` works.
+**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the CRD of the Tailoring, where `spec.autoscaling.forecast` can now be `write` and the status has new fields. `--reuse-values` works.
 
 - New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, newer images of the server and the agent, and preferably KEDA 2.17 or newer. An agent that doesn't know it exits with `flag provided but not defined`.
 
@@ -508,13 +508,15 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes. With an older build, this is what works:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes, except the rows of this table with a newer commit:
 
 | You use | Server and agent from commit |
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
+| [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
+| [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `TAG` |
 
 ```yaml
 mode: all-in-one
@@ -725,7 +727,9 @@ Before 2.17, KEDA scales to the `fallback` after a single failed read, however h
 2. Does another NetworkPolicy keep KEDA from connecting to the namespace of Sartor?
 3. Does the `url` of the trigger in the ScaledObject have the right address?
 
-**Who can read the forecasts.** The agent answers without a login. An answer has only a number of pods, the reason for it and how long it counts. The NetworkPolicy lets only the pods of KEDA in `kedaNamespace` reach port 8082, and leaves all other ports of the agent, and what the agent connects to, as they were.
+**Who can read the forecasts.** The agent answers without a login. An answer has only a number of pods, the reason for it and how long it counts. The NetworkPolicy lets only the pods of KEDA in `kedaNamespace` reach port 8082. What the agent connects to stays as it was.
+
+**All other ports of the agent are closed, except 8081 for the health checks,** which everyone can reach. By default the agent has no others. If you open one in `agent.extraArgs`, for example with `--metrics-bind-address`, add a NetworkPolicy of your own that lets your Prometheus reach it.
 
 > **Without support for NetworkPolicies in the cluster, there is no such protection:** every pod in the cluster can then read the forecasts. Kubernetes accepts the policy anyway, without a warning. Whether it works depends on the network plugin: Calico and Cilium enforce policies, Flannel alone doesn't.
 

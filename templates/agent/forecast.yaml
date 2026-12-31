@@ -17,7 +17,8 @@ spec:
       targetPort: forecast
       protocol: TCP
 ---
-# The forecasts need no login, so only KEDA may read them. All other ports stay open to everyone, as without this policy.
+# The forecasts need no login, so only KEDA may read them. This closes every other port of the agent except the one of the
+# probes, so that a port from agent.extraArgs is only open if a policy of the user allows it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -42,18 +43,8 @@ spec:
         - port: 8082
           protocol: TCP
     - ports:
-        # The probes by themselves too, because some network plugins ignore endPort.
         - port: 8081
           protocol: TCP
-        - port: 1
-          endPort: 8081
-          protocol: TCP
-        - port: 8083
-          endPort: 65535
-          protocol: TCP
-        - port: 1
-          endPort: 65535
-          protocol: UDP
 {{- if .Values.rbac.create }}
 ---
 # The stored forecasts, which a restarted agent answers from. A permission to create can't be limited to a name.
