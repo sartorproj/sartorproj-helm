@@ -566,7 +566,8 @@ cluster_is connected
 
 step "all-in-one: uninstall and a new install"
 quiet helm uninstall sartor -n "$ns" --wait
-expect "what stays" "$(kubectl get pvc,secret -n "$ns" -o name | tr '\n' ' ')" \
+# The namespace also has Secrets of the steps before.
+expect "what stays" "$(kubectl get pvc,secret -n "$ns" -o name | grep /sartor | tr '\n' ' ')" \
   "persistentvolumeclaim/sartor-postgresql secret/sartor-agent-ca secret/sartor-agent-identity secret/sartor-encryption-key secret/sartor-postgresql "
 preview
 expect "password" "$(secret sartor-postgresql password)" "$generated"
