@@ -39,6 +39,7 @@ spec:
           args:
             - --cluster-name=check
             - --agent-addr=
+            - --enable-analysis
             {{- if .Values.server.webhooks.allowedNetworks }}
             - --webhook-allowed-networks=
             {{- end }}

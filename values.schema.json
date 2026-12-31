@@ -469,6 +469,7 @@
             }
           }
         },
+        "analysisInterval": { "$ref": "#/definitions/duration" },
         "webhooks": {
           "type": "object",
           "additionalProperties": false,

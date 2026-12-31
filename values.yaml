@@ -359,6 +359,10 @@ server:
     # commit 77ff2dd, doesn't start.
     readNodes: false
 
+  # -- Interval between analyses of a Tailoring by the server (--analysis-interval). Go duration. Only used with
+  # mode=all-in-one and server, where the server analyses instead of the controller.
+  analysisInterval: 6h
+
   # Connections of agents. Only used with mode=all-in-one and server.
   agents:
     # -- Your own Secret of the type kubernetes.io/tls with the certificate authority for agents. Empty creates one, as

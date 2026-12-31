@@ -43,7 +43,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.6 to 0.3.7
 
-**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works. The default image tag stays 0.2.0.
+**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels and the new optional field `status.summary` in the CRD of the Tailoring, and `--reuse-values` works. The default image tag stays 0.2.0.
 
 - New: `mode=all-in-one`, `server` and `agent`, a preview with a database and for several clusters. See [Server and agents](#server-and-agents-preview). To turn it on in an existing release, use `--reset-then-reuse-values` (Helm 3.14 or later) or your values file, because `--reuse-values` leaves out the new default values.
 
@@ -293,7 +293,7 @@ flux:
 | `server` | API server and PostgreSQL | A cluster that only runs the server |
 | `agent` | Agent | Each further cluster |
 
-An agent sends the server what it needs to know about the workloads of its cluster, over a connection that it opens itself. The database keeps the history of recommendations and changes for 400 days, and API keys with roles. The controller doesn't run in these modes.
+An agent sends the server what it needs to know about the workloads of its cluster, over a connection that it opens itself. The database keeps the history of recommendations and changes for 400 days, and API keys with roles. **The server analyses the Tailorings of all clusters with an agent**, every `server.analysisInterval` (`6h`), and the agent writes a short form of the result into `status.summary` of each. The controller doesn't run in these modes.
 
 **It is a preview: it only recommends, and its values can still change.** The chart refuses write-back, OOM patching and `--mcp-allow-writes` together with it.
 
@@ -311,7 +311,7 @@ agent:
   image: {tag: TAG}
 ```
 
-The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
+The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't analyse yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
 
 ```bash
 kubectl logs -n sartor-system job/sartor-prepare -c check-image
@@ -364,8 +364,63 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 The Secret is only needed until the cluster is registered. The agent then has a certificate of its own in the Secret `<fullname>-agent-identity`, and renews it.
 
 - For a `wss://` address with a private certificate authority, set `agent.server.tlsCASecret` to a Secret with `ca.crt`.
-- If the server can't reach the metrics of that cluster, `agent.prometheus.url` lets it ask through the agent. The credentials in `agent.prometheus.credentialsSecret` stay in the cluster.
+- `agent.prometheus.url` lets the server read the metrics of that cluster [through the agent](#where-the-metrics-come-from).
 - A cluster has one agent. More replicas are standbys.
+
+### Recommendations
+
+The server needs an [Atelier](#atelier) in its own cluster. Its settings apply to all clusters.
+
+- **Results** are in the UI and the API, and in short form in `status.summary` of the Tailoring. `applicable` in the API is `false` with the reason `recommendOnly`, because the server doesn't write to Git yet.
+- **A new Tailoring** is analysed within 10 minutes, so that many new ones don't query the metrics at once. An edited one keeps its result until its next analysis, at most `server.analysisInterval` later. Only another target counts at once.
+- **Workloads without a Tailoring** are missing in the UI and the API unless you turn on [discovery](#discovery) with `server.autoDiscover.enabled=true`. It is off by default.
+- **If an analysis fails**, for example because the metrics can't be read, the last result stays. The reason is in the condition `Analyzed` of the workload in the API, not in `clusters list`.
+
+**When you switch from the controller:**
+
+- There are no recommendations for a few minutes, until the agent is registered and the server has analysed.
+- `kubectl get tailoring -o yaml` still shows the last result of the controller in `status.lastAnalysis`. The current one is in `status.summary`.
+- Pull requests that the controller opened stay listed with their last state. The server doesn't follow them.
+
+**When you go back to the controller,** the history keeps the server's value of that day until the controller's next analysis.
+
+### Never a controller and an agent in the same cluster
+
+Two analyses of the same Tailorings would contradict each other. Within a release this can't happen: the chart never installs the controller together with an agent or with the analysis of the server.
+
+**A controller of another release** is found by the agent, by the controller's Lease. The server then doesn't analyse that cluster, and `clusters list` shows a problem with a controller. The analysis starts within about three minutes after the controller is gone.
+
+**A controller without `--leader-elect` can't be found** (`controller.leaderElection.enabled=false`), and both would analyse the cluster. Look for one before you connect a cluster:
+
+```bash
+kubectl get deploy -A -l app.kubernetes.io/name=sartor-controller
+```
+
+What to do with that controller:
+
+- **Change that release** to `mode=all-in-one` or `mode=agent` instead of installing a second one. The CRDs and Tailorings stay.
+- **Or uninstall it** first. With the default `crds.keep=true`, the CRDs and Tailorings stay. An Atelier of that release is deleted with it, so set `atelier` in the release with the server.
+- If you need the controller, for example because it opens pull requests, keep it. The server then shows that cluster without analysing it.
+
+### Where the metrics come from
+
+The usage of each cluster comes from one of two places:
+
+| Source | Reads |
+|--------|-------|
+| `agent` | A Prometheus-compatible API that the agent reaches, at `agent.prometheus.url`. The credentials in `agent.prometheus.credentialsSecret` stay in that cluster |
+| `central` | The metrics backend of the Atelier |
+| `auto` (default) | `agent` if `agent.prometheus.url` is set, else `central` |
+
+```bash
+server="kubectl exec -n sartor-system deploy/sartor-server -- /server"
+$server clusters list                                             # METRICS shows which one is used
+$server clusters metrics staging --source central --label stage   # change one or both
+```
+
+- With `central` and more than one cluster, the Atelier needs `prometheus.clusterLabel` or `metricsSource.clickhouse.clusterAttribute`. The value of that label is the name of the cluster, or what `--label` says.
+- ClickHouse works only as `central`.
+- There is no fallback to the other source, because results from two of them can't be compared.
 
 ### The certificate authority
 
@@ -481,6 +536,8 @@ ui:
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
 
+The key in the Secret must not end in a line break. `--from-literal`, as above, creates it correctly.
+
 The key is shown only once and expires after 90 days by default (`--expires-in`). If `ui.maxRole` is `operator` or `admin`, create the key with that role instead: the header can only take rights away, never add them. If the UI already has a key from `server.apiKeySecretName`, replace it as above and remove that key from the Secret; it can't be narrowed.
 
 Without a database (`mode=controller`), keys from `server.apiKeySecretName` are the only kind there is, and they are all `admin` there too.
@@ -495,7 +552,7 @@ kubectl delete -n sartor-system pvc/sartor-postgresql secret/sartor-postgresql s
 
 ### Permissions
 
-- **Agent:** `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare` and `<fullname>-setup`.
 
@@ -570,6 +627,7 @@ server:
 
 - `cluster` is this cluster's value of the label in the Atelier's `prometheus.clusterLabel` or `metricsSource.clickhouse.clusterAttribute`. It is required when the Atelier sets one of them, and must be empty otherwise. The chart checks this when it creates the Atelier; with your own Atelier, a wrong value makes every scan fail with an error that says so.
 - With `namespaces`, the server gets its permissions only in these namespaces, which must exist.
+- With `mode=all-in-one` and `server`, the clusters with an agent are scanned too, from what their agents sent. Their results are only in the API v2 (`/api/v2/discovery`). `namespaces` counts for all clusters. The server scans its own cluster itself, so it still needs the permissions there.
 - Without an Atelier, the server looks for a Prometheus or VictoriaMetrics in the cluster. That works with `namespaces` only when one of them runs it.
 
 ### GPUs
@@ -706,6 +764,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.autoDiscover.namespaces` | `--auto-discover-namespaces`; empty scans all | `[]` |
 | `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
+| `server.analysisInterval` | `--analysis-interval` (Go duration), only with `mode=all-in-one` and `server` | `6h` |
 | `server.agents.caSecret` | Your own [certificate authority](#the-certificate-authority) for agents | `""` |
 | `server.agents.service.type` / `port` / `annotations` | Service for agents that connect directly | `ClusterIP` / `8443` / `{}` |
 | `server.webhooks.encryptionKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_ENCRYPTION_KEY`, see [The encryption key of webhooks](#the-encryption-key-of-webhooks). Empty generates one | `""` / `key` |
@@ -750,7 +809,7 @@ scripts/sync-crds.sh --check
 tests/install.sh   # needs a throwaway cluster that runs pods, such as kind: deletes the Sartor CRDs
 ```
 
-`tests/install.sh` tests the modes with a server and an agent only when `AGENT_IMAGE` is set, to the tag of images that support them.
+`tests/install.sh` tests the modes with a server and an agent with the images of `files/crds/SARTOR_COMMIT`, or of the tag in `AGENT_IMAGE`.
 
 Don't edit `files/crds` and `files/target-kinds` by hand. After sartor changed its CRDs or presets, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with. A new preset needs a line in `values.yaml` and in the table above, and a new field of the format one in `values.schema.json`.
 

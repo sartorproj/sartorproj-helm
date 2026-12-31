@@ -437,13 +437,6 @@ quiet kubectl delete atelier default
 quiet kubectl delete crd "${fluxes[@]}"
 quiet kubectl delete deployments,tailorings --all -n apps
 
-if [ -z "$AGENT_IMAGE" ]; then
-  reset
-  echo
-  echo "All checks passed, WITHOUT mode=all-in-one, server and agent: AGENT_IMAGE is empty."
-  exit
-fi
-
 step "all-in-one: upgrade from $LAST, in a namespace with strict pod security"
 reset
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite
@@ -493,6 +486,9 @@ for resource in deployments.apps rollouts.argoproj.io tailorings.autoscaling.sar
   for verb in create update patch delete; do expect "agent may not $verb $resource" "$(allowed agent "$verb" "$resource")" false; done
 done
 for verb in get list watch update delete; do expect "agent may not $verb Secrets" "$(allowed agent "$verb" secrets. "$ns")" false; done
+lease=(leases.coordination.k8s.io -A --as="system:serviceaccount:$ns:sartor-agent")
+expect "agent may list the Lease of a controller" "$(kubectl auth can-i list "${lease[0]}/fd3f361c.sartorproj.io" "${lease[@]:1}" 2>/dev/null || true)" yes
+expect "agent may not list other Leases" "$(kubectl auth can-i list "${lease[@]}" 2>/dev/null || true)" no
 expect "agent may not get HelmReleases" "$(allowed agent list "${fluxes[0]}")" false
 if kubectl logs -n "$ns" deploy/sartor-agent | grep -i forbidden; then expect "permissions of the agent" "too few" enough; fi
 
@@ -505,6 +501,10 @@ for _ in $(seq 30); do [ "$(status_of /healthz)" != 200 ] || break; sleep 1; don
 expect "without a key" "$(status_of /api/v2/clusters)" 401
 expect "with a key" "$(status_of /api/v2/clusters "$key")" 200
 kill "$forward"
+
+quiet kubectl create secret generic ui-key -n "$ns" --from-literal=api-key=$'x\n'
+invalid "a key of the UI with a line break" "must not have a line break" --set ui.enabled=true --set ui.image.tag=main --set ui.apiKey.existingSecret=ui-key
+quiet kubectl delete secret ui-key -n "$ns"
 
 step "all-in-one: a stored webhook"
 admin=$(server keys create --name webhooks --role admin 2>/dev/null)

@@ -5,7 +5,7 @@ from an older chart with --reuse-values leaves them out.
 */}}
 {{- define "sartor.mode" -}}
 {{- $mode := .Values.mode | default "controller" }}
-{{- if and (ne $mode "controller") (not (and .Values.postgresql .Values.externalDatabase .Values.cluster (.Values.agent).server .Values.server.agents .Values.server.webhooks)) }}
+{{- if and (ne $mode "controller") (not (and .Values.postgresql .Values.externalDatabase .Values.cluster (.Values.agent).server .Values.server.agents .Values.server.webhooks .Values.server.analysisInterval)) }}
 {{- fail (printf "mode=%s needs the default values of this chart, which --reuse-values leaves out. Use --reset-then-reuse-values instead (Helm 3.14 or later), or pass your values with -f" $mode) }}
 {{- end }}
 {{- $mode }}
@@ -376,6 +376,16 @@ the other modes, so that going back only needs that one value.
 {{- $postgresql := .Values.postgresql }}
 {{- if .Values.ui.enabled }}
 {{- include "sartor.requireNewerImage" (dict "image" .Values.ui.image "ctx" $ "component" "ui" "effect" "doesn't support it" "feature" $mode) }}
+{{- $key := .Values.ui.apiKey.value | default "" }}
+{{- $from := "ui.apiKey.value" }}
+{{- with .Values.ui.apiKey.existingSecret }}
+{{- $live := (lookup "v1" "Secret" (include "sartor.namespace" $) .).data | default dict }}
+{{- $key = get $live (include "sartor.ui.apiKeySecretKey" $) | b64dec }}
+{{- $from = printf "the key %q of the Secret %s" (include "sartor.ui.apiKeySecretKey" $) . }}
+{{- end }}
+{{- if regexMatch "[\\r\\n]" $key }}
+{{- fail (printf "%s must not have a line break, also not at its end. Create the Secret with --from-literal, as the README shows under \"API keys\"" $from) }}
+{{- end }}
 {{- range .Values.ui.extraEnv }}
 {{- if eq .name "SARTOR_MAX_ROLE" }}
 {{- fail (printf "ui.extraEnv must not set SARTOR_MAX_ROLE with %s; use ui.maxRole instead" $mode) }}
@@ -389,6 +399,12 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if eq $flagName "cluster-name" }}
 {{- fail (printf "server.extraArgs must not set --cluster-name with %s; use cluster.name instead" $mode) }}
+{{- end }}
+{{- if eq $flagName "enable-analysis" }}
+{{- fail (printf "server.extraArgs must not set --enable-analysis with %s, which always sets it" $mode) }}
+{{- end }}
+{{- if eq $flagName "analysis-interval" }}
+{{- fail (printf "server.extraArgs must not set --analysis-interval with %s; use server.analysisInterval instead" $mode) }}
 {{- end }}
 {{- if hasPrefix "agent-" $flagName }}
 {{- fail (printf "server.extraArgs must not set --%s with %s; use server.agents instead" $flagName $mode) }}
@@ -424,6 +440,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ne ((.Values.ui).maxRole | default "viewer") "viewer" }}
 {{- fail "ui.maxRole has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ne ((.Values.server).analysisInterval | default "6h") "6h" }}
+{{- fail "server.analysisInterval has no effect without mode=all-in-one or mode=server. Without a mode, the controller analyses: use controller.analysisInterval. Or set mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- $wh := (.Values.server).webhooks | default dict }}
 {{- if or (($wh.encryptionKey).existingSecret) $wh.allowedNetworks $wh.deniedNetworks }}

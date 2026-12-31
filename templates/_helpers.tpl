@@ -206,6 +206,8 @@ because an older server exits on an unknown flag.
 - --cluster-name={{ .Values.cluster.name }}
 - --agent-ca-dir=/etc/sartor/agent-ca
 - --agent-addr=:8443
+- --enable-analysis=true
+- --analysis-interval={{ $s.analysisInterval }}
 {{- with ($s.webhooks).allowedNetworks }}
 - --webhook-allowed-networks={{ join "," . }}
 {{- end }}
@@ -435,6 +437,9 @@ Validate value combinations that the schema cannot express.
 {{- range .Values.server.extraArgs }}
 {{- if eq (include "sartor.flagName" .) "target-kinds-config" }}
 {{- fail "server.extraArgs must not set --target-kinds-config; use targetKinds instead" }}
+{{- end }}
+{{- if and (eq (include "sartor.flagName" .) "enable-analysis") (not (include "sartor.withDatabase" $)) }}
+{{- fail "server.extraArgs must not set --enable-analysis: the controller and the server must never analyse the same cluster. Use mode=all-in-one or mode=server, where the server analyses and there is no controller" }}
 {{- end }}
 {{- end }}
 {{- if include "sartor.targetKinds.config" . }}

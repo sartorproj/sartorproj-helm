@@ -119,6 +119,7 @@ tests:
       - notContains: {path: rules, content: {apiGroups: [kafka.strimzi.io]}, any: true}
       - notContains: {path: rules, content: {apiGroups: [helm.toolkit.fluxcd.io]}, any: true}
       - contains: {path: rules, content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list, watch]}}
+      - contains: {path: rules, content: {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [fd3f361c.sartorproj.io], verbs: [list]}}
   - it: lets the agent read Flux
     set: {flux.enabled: true}
     template: agent/rbac.yaml
@@ -276,7 +277,7 @@ tests:
     asserts:
       - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
       - equal: {path: "spec.template.spec.initContainers[0].image", value: "ghcr.io/sartorproj/sartor-server:4c7b08e"}
-      - equal: {path: "spec.template.spec.initContainers[0].args", value: [--cluster-name=check, --agent-addr=, --help]}
+      - equal: {path: "spec.template.spec.initContainers[0].args", value: [--cluster-name=check, --agent-addr=, --enable-analysis, --help]}
       - equal: {path: "spec.template.spec.containers[0].args", value: [agent-ca, create, --secret, sartor-system/sartor-agent-ca]}
   - it: only tries the image with an own authority
     set: {server.agents.caSecret: mine}
@@ -357,6 +358,31 @@ tests:
     template: ui/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "ui.maxRole|ui/maxRole"}
+  - it: "refuses a line break in ui.apiKey.value"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.value: "x\n"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.apiKey.value must not have a line break"}
+  - it: "refuses a line break in the Secret with the key of the UI"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.apiKey.existingSecretKey: other}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: Secret, metadata: {name: keys, namespace: sartor-system}, data: {other: eAo=, api-key: eA==}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'the key "other" of the Secret keys must not have a line break'}
+  - it: "accepts a Secret with a correct key of the UI"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: Secret, metadata: {name: keys, namespace: sartor-system}, data: {api-key: eA==}}
+    template: ui/deployment.yaml
+    asserts:
+      - isKind: {of: Deployment}
   - it: "refuses SARTOR_MAX_ROLE in ui.extraEnv with a database"
     set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.extraEnv: [{name: SARTOR_MAX_ROLE, value: admin}]}
     template: controller/deployment.yaml
@@ -419,6 +445,32 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "Remove --enable-oom-patching from agent.extraArgs"}
+  - it: "analyses on the server"
+    set: {server.analysisInterval: 90m}
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --enable-analysis=true}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --analysis-interval=90m}
+  - it: "refuses to turn the analysis off"
+    set: {server.extraArgs: [--enable-analysis=false]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "which always sets it"}
+  - it: "refuses the interval of the analysis in extraArgs"
+    set: {server.extraArgs: [--analysis-interval=1h]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.analysisInterval instead"}
+  - it: "refuses the analysis of the server together with the controller"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.enabled: true, server.extraArgs: [--enable-analysis]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "must never analyse the same cluster"}
+  - it: "refuses server.analysisInterval without mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.analysisInterval: 1h}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use controller.analysisInterval"}
   - it: "refuses the flags for agents in extraArgs of the server"
     set: {server.extraArgs: [--agent-addr=]}
     template: controller/deployment.yaml
