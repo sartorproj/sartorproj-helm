@@ -573,7 +573,7 @@ agent:
       name: cluster-autoscaler-status
 
   # Lets KEDA scale on a forecast of the load. Which workloads get one is up to their Tailorings and policies.
-  # See "Scaling on a forecast" in the README.
+  # KEDA 2.17 or newer is recommended. See "Scaling on a forecast" in the README.
   forecast:
     # -- Let the agent tell KEDA how many pods workloads need soon (--forecast-bind-address). Adds the Service
     # sartor-forecast, whose name pull requests write into ScaledObjects, and a NetworkPolicy. Take the triggers out of

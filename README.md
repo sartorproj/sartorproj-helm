@@ -47,7 +47,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 **Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the new optional field `spec.autoscaling.forecast` in the CRD of the Tailoring, and `--reuse-values` works.
 
-- New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, and newer images of the server and the agent. An agent that doesn't know it exits with `flag provided but not defined`.
+- New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, newer images of the server and the agent, and preferably KEDA 2.17 or newer. An agent that doesn't know it exits with `flag provided but not defined`.
 
 **To go back to chart 0.3.9**, first [take the triggers out](#turning-it-off) if you had turned `agent.forecast.enabled` on. Then use `helm rollback`, or `helm upgrade` with your values without `agent.forecast`.
 
@@ -560,6 +560,16 @@ Set it in the release that runs the agent of that cluster. It scales nothing by 
 | `enabled` | KEDA can ask the agent how many pods a workload needs soon | The Service and the NetworkPolicy `sartor-forecast`, and the Role `sartor-agent-forecasts` |
 | `measurePodStarts` | Forecasts know how long new pods of each workload really take to be ready, and start them that much earlier. **Without it, Sartor assumes 15 minutes for every workload**: too early for most, which costs pod hours, and too late for slow ones. It also assumes that for a workload with fewer than 5 measured starts in 30 days. Only pods that a ScaledObject adds to running ones count, not those of a rollout | `list` and `watch` on pods in the whole cluster |
 
+**Use KEDA 2.17 or newer.** The version decides what happens while the agent doesn't answer, for example after its node failed:
+
+| ScaledObject | KEDA 2.17 or newer | Older KEDA |
+|---|---|---|
+| Only cpu and memory triggers | Sartor also adds a `fallback`. After a few failed reads, the live load alone scales, in both directions | Sartor adds no `fallback`. Pods are added for the live load, but **none are removed** until the agent answers again |
+| Has a `fallback` of your own | Sartor adds the trigger | Sartor doesn't add the trigger, and shows `KedaTooOld` |
+| Has other triggers, or is in Helm values | Sartor adds no `fallback`: pods are added, but none are removed | The same |
+
+Before 2.17, KEDA scales to the `fallback` after a single failed read, however high the load is. If Sartor can't tell the version, it treats it as old. After an update of KEDA, Sartor adds the `fallback` with a pull request. The oldest version that Sartor is tested with is 2.14.
+
 `enabled` needs KEDA in the same cluster, and images of the server and the agent that know `--forecast-bind-address`. For `forecast: show` and `measurePodStarts`, the images from commit `3183539` on are enough.
 
 **If Sartor shows `notRead` for the trigger**, KEDA hasn't asked for the forecast. Check in this order:
@@ -589,7 +599,7 @@ Set it in the release that runs the agent of that cluster. It scales nothing by 
 **First take the trigger out of every ScaledObject, then set `enabled: false`.** The same goes for an uninstall and for going [back to the controller](#back-to-the-controller).
 
 1. Set `forecast` to `show` or `off` in the policies and Tailorings. From then on, the agent answers 0 pods, so the forecast adds none.
-2. Merge the pull requests that take the triggers out. If you do it by hand and only cpu and memory triggers are left, take `fallback` out in the same change. Otherwise KEDA refuses it with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
+2. Merge the pull requests that take the triggers out. If you do it by hand and only cpu and memory triggers are left, take the `fallback` out in the same change, if there is one. Otherwise KEDA refuses it with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
 3. Check that this shows nothing:
 
    ```bash
@@ -600,10 +610,10 @@ Set it in the release that runs the agent of that cluster. It scales nothing by 
 
 **In the wrong order,** KEDA asks an address that no longer exists:
 
-- **With other triggers than cpu and memory:** pods are still added for the live load, but **none are removed** until the trigger is gone.
-- **With only cpu and memory triggers:** the pull request also added a `fallback`. After a few failed attempts, scaling works on live load again, in both directions. In Helm values, Sartor adds no fallback, so there it is as above.
+- **With a `fallback`:** after a few failed reads, scaling works on the live load again, in both directions. Sartor only adds one with KEDA 2.17 or newer, for cpu and memory triggers, and not in Helm values.
+- **Without a `fallback`:** pods are still added for the live load, but **none are removed** until the trigger is gone.
 
-To repair it, turn `enabled` on again, or take the trigger out by hand, with its `fallback` as in step 2.
+To repair it, turn `enabled` on again, or take the trigger out by hand, as in step 2.
 
 ### From the controller to the server
 
