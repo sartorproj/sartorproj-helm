@@ -331,12 +331,12 @@ mode: all-in-one
 cluster:
   name: production   # how this cluster is called in the database
 server:
-  image: {tag: TAG}
+  image: {tag: "TAG"}
 agent:
-  image: {tag: TAG}
+  image: {tag: "TAG"}
 ```
 
-The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
+Keep the quotes: without them, a tag of only digits, as some commit ids are, becomes another number. The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
 
 ```bash
 kubectl logs -n sartor-system job/sartor-prepare -c check-image
@@ -381,7 +381,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    ```yaml
    mode: agent
    agent:
-     image: {tag: TAG}
+     image: {tag: "TAG"}
      server:
        addresses: ["grpcs://sartor.example.com:8443"]   # several are tried in this order
    ```
@@ -433,9 +433,9 @@ The server takes over what the controller knows from the status of each Tailorin
      gitWriteback: {enabled: false}
      oomPatching: {enabled: false}
    server:
-     image: {tag: TAG}
+     image: {tag: "TAG"}
    agent:
-     image: {tag: TAG}
+     image: {tag: "TAG"}
      oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
    postgresql:
      backup: {enabled: true}
@@ -709,7 +709,7 @@ rm /tmp/ui-key
 ```yaml
 ui:
   enabled: true
-  image: {tag: TAG}
+  image: {tag: "TAG"}
   apiKey: {existingSecret: sartor-ui-api-key}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
