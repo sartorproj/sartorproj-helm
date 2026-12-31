@@ -281,6 +281,24 @@
             "storageClassName": { "type": "string" }
           }
         },
+        "backup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "schedule": { "type": "string", "pattern": "^(@[a-z]+|\\S+( +\\S+){4})$" },
+            "keep": { "type": "integer", "minimum": 1 },
+            "storage": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingClaim": { "$ref": "#/definitions/optionalSecretName" },
+                "size": { "$ref": "#/properties/postgresql/properties/storage/properties/size" },
+                "storageClassName": { "type": "string" }
+              }
+            }
+          }
+        },
         "networkPolicy": { "$ref": "#/definitions/toggle" },
         "resources": { "type": "object" },
         "podSecurityContext": { "type": "object" },
@@ -342,6 +360,10 @@
                 "type": { "enum": ["github", "gitlab", "bitbucket"] },
                 "baseURL": { "type": ["string", "null"] }
               }
+            },
+            "prSettings": {
+              "type": ["object", "null"],
+              "properties": { "maxChangePercent": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 } }
             },
             "pricing": {
               "type": ["object", "null"],
@@ -453,10 +475,25 @@
         "apiKeySecretName": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
         "cors": { "type": "boolean" },
         "autoDiscover": { "$ref": "#/definitions/autoDiscover" },
+        "gitWriteback": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "prCheckInterval": { "$ref": "#/definitions/optionalDuration" }
+          }
+        },
         "agents": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "addresses": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(grpcs://[A-Za-z0-9.:\\[\\]-]+:[0-9]+|wss://[A-Za-z0-9.:\\[\\]-]+(/[A-Za-z0-9._~/-]*)?)$"
+              }
+            },
             "caSecret": { "$ref": "#/definitions/optionalSecretName" },
             "service": {
               "type": "object",
@@ -548,6 +585,21 @@
             "insecureSkipVerify": { "type": "boolean" }
           }
         },
+        "clickhouse": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "config": {
+              "description": "Passed on as it is. The agent refuses unknown fields.",
+              "type": "object",
+              "if": { "minProperties": 1 },
+              "then": { "required": ["url"] },
+              "properties": { "url": { "type": "string", "pattern": "^https?://[^@\\s]+$" } }
+            },
+            "credentialsSecret": { "$ref": "#/definitions/optionalSecretName" }
+          }
+        },
+        "oomPatching": { "$ref": "#/definitions/toggle" },
         "extraArgs": { "type": "array", "items": { "type": "string" } },
         "extraEnv": true,
         "serviceAccount": { "$ref": "#/definitions/serviceAccount" },

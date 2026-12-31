@@ -6,7 +6,8 @@
 #   tests/install.sh
 #
 # CHART is the chart to test. PREVIOUS and LAST are the released versions to
-# upgrade from: the last one with the old CRDs, and the last one. RELEASED is
+# upgrade from: the last one with the old CRDs, and the last one. WITHOUT_MODES
+# is the last one that has only the controller. RELEASED is
 # the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
 # a network plugin with network policies. AGENT_IMAGE is the tag of server and agent
 # images that support mode=all-in-one, server and agent (defaults to SARTOR_COMMIT).
@@ -15,7 +16,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.6}
+LAST=${LAST:-0.3.7}
+WITHOUT_MODES=${WITHOUT_MODES:-0.3.6}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
@@ -437,12 +439,12 @@ quiet kubectl delete atelier default
 quiet kubectl delete crd "${fluxes[@]}"
 quiet kubectl delete deployments,tailorings --all -n apps
 
-step "all-in-one: upgrade from $LAST, in a namespace with strict pod security"
+step "all-in-one: upgrade from $WITHOUT_MODES, in a namespace with strict pod security"
 reset
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite
-install_released "$LAST" --set server.enabled=true
+install_released "$WITHOUT_MODES" --set server.enabled=true
 agent_images=(--set-string "server.image.tag=$AGENT_IMAGE" --set-string "agent.image.tag=$AGENT_IMAGE")
-preview() { quiet helm upgrade --install sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@]}" --wait --timeout 3m "$@"; }
+modes() { quiet helm upgrade --install sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@]}" --wait --timeout 3m "$@"; }
 secret() { kubectl get secret "$1" -n "$ns" -o "jsonpath={.data.$2}"; }
 sql() { kubectl exec -n "$ns" sartor-postgresql-0 -- psql -U sartor -d sartor -Atc "$1"; }
 server() { kubectl exec -n "$ns" deploy/sartor-server -- /server "$@"; }
@@ -464,7 +466,7 @@ status_of() { # <path> [key]
 }
 invalid "--reuse-values without the new defaults" "Use --reset-then-reuse-values instead" --set mode=all-in-one "${agent_images[@]}"
 invalid "the default image" "mode=all-in-one needs an image newer than" --reset-values --set mode=all-in-one
-preview
+modes
 expect "Deployments" "$(kubectl get deploy -n "$ns" -o name | tr '\n' ' ')" "deployment.apps/sartor-agent deployment.apps/sartor-server "
 generated=$(secret sartor-postgresql password)
 expect "length of the password" "$(base64 -d <<<"$generated" | wc -c | tr -d ' ')" 32
@@ -486,6 +488,7 @@ for resource in deployments.apps rollouts.argoproj.io tailorings.autoscaling.sar
   for verb in create update patch delete; do expect "agent may not $verb $resource" "$(allowed agent "$verb" "$resource")" false; done
 done
 for verb in get list watch update delete; do expect "agent may not $verb Secrets" "$(allowed agent "$verb" secrets. "$ns")" false; done
+for verb in get list watch; do expect "agent may $verb namespaces" "$(allowed agent "$verb" namespaces.)" true; done
 lease=(leases.coordination.k8s.io -A --as="system:serviceaccount:$ns:sartor-agent")
 expect "agent may list the Lease of a controller" "$(kubectl auth can-i list "${lease[0]}/fd3f361c.sartorproj.io" "${lease[@]:1}" 2>/dev/null || true)" yes
 expect "agent may not list other Leases" "$(kubectl auth can-i list "${lease[@]}" 2>/dev/null || true)" no
@@ -519,7 +522,7 @@ webhook() { # <method> <path> [curl arguments]
 webhook_says() { # <message>
   local id problem=
   id=$(webhook POST test/test | jq .id)
-  for _ in $(seq 20); do
+  for _ in $(seq 60); do
     problem=$(webhook GET test/deliveries | jq -r --argjson id "$id" '.items[] | select(.id == $id) | .lastError // empty')
     [ -z "$problem" ] || break
     sleep 1
@@ -528,11 +531,12 @@ webhook_says() { # <message>
   echo "ok   the stored webhook: $1"
 }
 readable="The address isn't allowed"
-webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
+# Only test events: a webhook that fails gets one attempt every 5 to 15 seconds, so other events would delay them.
+webhook PUT test --data "{\"actions\": [\"webhook.test\"], \"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
 webhook_says "$readable"
 
 step "all-in-one: password, authority and data stay"
-preview --set server.replicaCount=2 --set agent.replicaCount=2
+modes --set server.replicaCount=2 --set agent.replicaCount=2
 expect "password after an upgrade" "$(secret sartor-postgresql password)" "$generated"
 expect "authority after an upgrade" "$(secret sartor-agent-ca 'tls\.crt')" "$authority"
 expect "encryption key after an upgrade" "$(secret sartor-encryption-key key)" "$encryption"
@@ -548,28 +552,71 @@ invalid "an image without agents" "pre-upgrade hooks failed" --set-string server
 grep -q 'not defined: -agent-addr' <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-image)"
 expect "Deployments after the refused image" "$(running)" "$before"
 
-step "all-in-one: back to the controller, to $LAST, and forward again"
+step "all-in-one: backup and restore"
+backup=(--set postgresql.backup.enabled=true --set postgresql.backup.keep=2)
+modes "${backup[@]}"
+quiet kubectl wait job -n "$ns" -l app.kubernetes.io/name=sartor-postgresql-backup --for=condition=Complete --timeout=180s
+saved=$(kubectl logs -n "$ns" -l app.kubernetes.io/name=sartor-postgresql-backup --tail=-1 | grep -oE 'sartor-[0-9TZ]+\.dump' | sort | tail -1)
+server keys create --name later --role viewer >/dev/null 2>&1
+sql "CREATE TABLE later (id int)" >/dev/null
+restore() { # <message>
+  local log=
+  kubectl create job restore -n "$ns" --from=cronjob/sartor-postgresql-backup --dry-run=client -o yaml |
+    kubectl set env --local -f - "RESTORE=$saved" -o yaml | quiet kubectl create -f -
+  for _ in $(seq 60); do
+    log=$(kubectl logs -n "$ns" job/restore 2>/dev/null || true)
+    ! grep -qF "$1" <<<"$log" || break
+    sleep 2
+  done
+  quiet kubectl delete job restore -n "$ns"
+  grep -qF "$1" <<<"$log" || expect "the restore" "$log" "$1"
+  echo "ok   the restore: $1"
+}
+restore "Something is connected to the database"
+expect "data after the refused restore" "$(keys)" "first later"
+quiet kubectl scale deploy/sartor-server -n "$ns" --replicas=0
+quiet kubectl wait pod -n "$ns" -l app.kubernetes.io/name=sartor-server --for=delete --timeout=120s
+restore "Restored $saved"
+quiet kubectl scale deploy/sartor-server -n "$ns" --replicas=1
+quiet kubectl rollout status deploy/sartor-server -n "$ns" --timeout=120s
+expect "data after the restore" "$(keys)" first
+expect "a table that is newer than the backup" "$(sql "SELECT to_regclass('later') IS NULL")" t
+cluster_is connected
+webhook_says "$readable"
+
+step "all-in-one: write-back and OOM patching"
+modes --set server.gitWriteback.enabled=true --set agent.oomPatching.enabled=true
+cluster_is connected
+expect "agent may patch Deployments" "$(allowed agent patch deployments.apps)" true
+expect "the backups stay" "$(kubectl get pvc,cronjob -n "$ns" -o name | grep backup)" persistentvolumeclaim/sartor-postgresql-backup
+modes
+expect "agent may not patch Deployments" "$(allowed agent patch deployments.apps)" false
+
+step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
 expect "Deployments" "$(kubectl get deploy,statefulset -n "$ns" -o name)" deployment.apps/sartor-controller
-expect "volume" "$(kubectl get pvc -n "$ns" -o name)" persistentvolumeclaim/sartor-postgresql
-preview
+expect "volume" "$(kubectl get pvc -n "$ns" -o name | tr '\n' ' ')" "persistentvolumeclaim/sartor-postgresql persistentvolumeclaim/sartor-postgresql-backup "
+modes
 expect "password" "$(secret sartor-postgresql password)" "$generated"
 expect "data" "$(keys)" first
 cluster_is connected
 quiet helm rollback sartor 1 -n "$ns" --wait
-expect "StatefulSets of $LAST" "$(kubectl get statefulset -n "$ns" -o name)" ""
-preview
+expect "StatefulSets of $WITHOUT_MODES" "$(kubectl get statefulset -n "$ns" -o name)" ""
+modes
 expect "password after the rollback" "$(secret sartor-postgresql password)" "$generated"
 expect "encryption key after the rollback" "$(secret sartor-encryption-key key)" "$encryption"
 expect "data after the rollback" "$(keys)" first
 cluster_is connected
 
-step "all-in-one: uninstall and a new install"
+step "all-in-one: uninstall, a new install of $LAST, and an upgrade"
 quiet helm uninstall sartor -n "$ns" --wait
 # The namespace also has Secrets of the steps before.
 expect "what stays" "$(kubectl get pvc,secret -n "$ns" -o name | grep /sartor | tr '\n' ' ')" \
-  "persistentvolumeclaim/sartor-postgresql secret/sartor-agent-ca secret/sartor-agent-identity secret/sartor-encryption-key secret/sartor-postgresql "
-preview
+  "persistentvolumeclaim/sartor-postgresql persistentvolumeclaim/sartor-postgresql-backup secret/sartor-agent-ca secret/sartor-agent-identity secret/sartor-encryption-key secret/sartor-postgresql "
+install_released "$LAST" --set mode=all-in-one "${agent_images[@]}" --timeout 3m
+expect "password with $LAST" "$(secret sartor-postgresql password)" "$generated"
+cluster_is connected
+modes
 expect "password" "$(secret sartor-postgresql password)" "$generated"
 expect "data" "$(keys)" first
 cluster_is connected
@@ -578,10 +625,10 @@ webhook_says "$readable"
 step "all-in-one: a revoked and a removed cluster"
 server clusters revoke local 2>/dev/null
 cluster_is certificateRevoked
-preview
+modes
 cluster_is certificateRevoked
 server clusters remove local 2>/dev/null
-preview
+modes
 cluster_is connected
 
 step "all-in-one: a wrong and a lost password"
@@ -600,7 +647,7 @@ echo "ok   the server connects after the password was changed in the database"
 quiet kubectl delete secret sartor-postgresql -n "$ns"
 invalid "a new password for the old volume" "the Secret sartor-postgresql with its password is gone"
 quiet kubectl create secret generic own -n "$ns" --from-literal=password=wrong
-preview --set postgresql.auth.existingSecret=own
+modes --set postgresql.auth.existingSecret=own
 expect "data with an existing Secret" "$(keys)" first
 
 step "all-in-one: a lost encryption key"
@@ -610,7 +657,7 @@ lost="with the encryption key of the webhooks is gone"
 invalid "a new encryption key" "$lost" "${own[@]}"
 quiet kubectl create secret generic webhook-key -n "$ns" --from-literal=key="$(openssl rand -base64 32)"
 own_key=(--set server.webhooks.encryptionKey.existingSecret=webhook-key)
-preview "${own[@]}" "${own_key[@]}"
+modes "${own[@]}" "${own_key[@]}"
 webhook_says "encrypted with another SARTOR_ENCRYPTION_KEY"
 quiet kubectl patch secret webhook-key -n "$ns" -p "{\"data\":{\"key\":\"$encryption\"}}"
 quiet kubectl rollout restart deploy/sartor-server -n "$ns"
@@ -622,13 +669,13 @@ quiet kubectl create secret generic external -n "$ns" --from-literal=url="postgr
 quiet kubectl apply -n "$ns" -f "$here/external-database.yaml"
 quiet kubectl wait pod/external -n "$ns" --for=condition=Ready --timeout=120s
 external=(--set postgresql.enabled=false --set externalDatabase.existingSecret=external "${own_key[@]}")
-preview "${external[@]}"
+modes "${external[@]}"
 expect "StatefulSets" "$(kubectl get statefulset -n "$ns" -o name)" ""
 expect "tables" "$(kubectl exec -n "$ns" external -- psql -U sartor -d sartor -Atc 'SELECT count(*) > 0 FROM goose_db_version')" t
 cluster_is connected
 
 step "server and agent: two releases, directly and over WebSocket"
-preview "${external[@]}" --set mode=server
+modes "${external[@]}" --set mode=server
 expect "Deployments" "$(kubectl get deploy -n "$ns" -o name)" deployment.apps/sartor-server
 server clusters remove local 2>/dev/null
 server clusters create remote 2>/dev/null
@@ -657,7 +704,7 @@ quiet helm uninstall other -n "$other" --wait
 quiet kubectl delete namespace "$other"
 quiet kubectl delete -n "$ns" -f "$here/external-database.yaml"
 quiet helm uninstall sartor -n "$ns" --wait
-quiet kubectl delete pvc/sartor-postgresql secret/own secret/external secret/webhook-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
+quiet kubectl delete pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/own secret/external secret/webhook-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce-
 reset
 echo

@@ -12,7 +12,7 @@ namespaceOverride: ""
 # -- Cluster DNS domain, used to build fully qualified Service names
 clusterDomain: cluster.local
 
-# -- What the chart installs. Empty or "controller" is the install without a database. PREVIEW, only recommends:
+# -- What the chart installs. Empty or "controller" is the install without a database.
 # "all-in-one" is the API server, a PostgreSQL database and the agent for this cluster, "server" the same without the agent,
 # and "agent" only the agent, which connects this cluster to a server elsewhere. See "Server and agents" in the README.
 mode: ""
@@ -185,6 +185,8 @@ atelier:
   # docs/configuration.md in sartorproj/sartor for all fields. ClickHouse, prices and GitLab need image tags newer than
   # 0.3.0. Credentials belong in Secrets in the release namespace; the chart fills in the namespace of every secretRef.
   spec: {}
+  #  prSettings:
+  #    maxChangePercent: 50                  # how far one pull request changes a value, 1 to 100; 100 is no limit
   #  pricing:
   #    provider: aws                         # aws, azure or gcp
   #    region: eu-west-1
@@ -251,8 +253,26 @@ postgresql:
     # -- StorageClass (empty uses the default of the cluster). Can't be changed later.
     storageClassName: ""
 
+  # A daily copy of the database on a volume of its own. It doesn't have the Secrets that a new install also needs, see
+  # "Backup and restore" in the README.
+  backup:
+    # -- Back up the bundled database, once at once and then on the schedule
+    enabled: false
+    # -- When, as in a CronJob. In the time zone of the cluster, usually UTC.
+    schedule: "17 2 * * *"
+    # -- How many backups to keep
+    keep: 7
+    storage:
+      # -- Your own PersistentVolumeClaim in the release namespace, for example on a file server outside the cluster.
+      # Empty creates one.
+      existingClaim: ""
+      # -- Size of the volume
+      size: 8Gi
+      # -- StorageClass (empty uses the default of the cluster). Can't be changed later.
+      storageClassName: ""
+
   networkPolicy:
-    # -- Let only the server connect to the database, and the database to nothing. Needs a network plugin that supports it.
+    # -- Let only the server, the Job that registers the agent and the backup connect to the database, and the database to nothing. Needs a network plugin that supports it.
     enabled: true
 
   resources:
@@ -363,8 +383,18 @@ server:
   # mode=all-in-one and server, where the server analyses instead of the controller.
   analysisInterval: 6h
 
+  # Pull requests of the server. Only used with mode=all-in-one and server.
+  gitWriteback:
+    # -- Let the server open pull requests, or merge requests on GitLab, for all clusters with an agent (--enable-git-writeback).
+    enabled: false
+    # -- Time between checks of an open pull request (--pr-check-interval), at least 1m. Empty uses the server's default, 5m.
+    prCheckInterval: ""
+
   # Connections of agents. Only used with mode=all-in-one and server.
   agents:
+    # -- Addresses under which agents in other clusters reach this server (--agent-server-addresses), such as
+    # grpcs://sartor.example.com:8443 or wss://sartor.example.com. Only shown to those who add a cluster.
+    addresses: []
     # -- Your own Secret of the type kubernetes.io/tls with the certificate authority for agents. Empty creates one, as
     # <fullname>-agent-ca, and never replaces it.
     caSecret: ""
@@ -515,6 +545,19 @@ agent:
     credentialsSecret: ""
     # -- Don't verify the certificate of url
     insecureSkipVerify: false
+
+  # The same with ClickHouse. Set only one of the two.
+  clickhouse:
+    # -- Where the metrics are: the fields of metricsSource.clickhouse in an Atelier without secretRef, such as url, database
+    # and preset, and with clusterAttribute also cluster, its value for this cluster. Then the server can read no other cluster.
+    config: {}
+    # -- Secret with username and password. They never leave the cluster.
+    credentialsSecret: ""
+
+  oomPatching:
+    # -- Let the agent raise the memory limits of OOM-killed containers (--enable-oom-patching).
+    # Also grants pods read and deployments/statefulsets/daemonsets update/patch cluster-wide.
+    enabled: false
 
   # -- Extra agent arguments
   extraArgs: []

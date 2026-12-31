@@ -1,0 +1,14 @@
+{{- if include "sartor.agentEnabled" . }}
+{{- with include "sartor.agent.clickhouseConfig" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sartor.agent.clickhouseConfigMapName" $ }}
+  namespace: {{ include "sartor.namespace" $ }}
+  labels:
+    {{- include "sartor.agent.labels" $ | nindent 4 }}
+data:
+  config.yaml: |
+    {{- . | nindent 4 }}
+{{- end }}
+{{- end }}

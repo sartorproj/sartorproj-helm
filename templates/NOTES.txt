@@ -23,13 +23,19 @@ Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
 {{- $mode := include "sartor.mode" . }}
 {{- if ne $mode "controller" }}
 
-PREVIEW: mode={{ $mode }} only recommends, and its values can still change.
+Mode {{ $mode }}
+{{- if include "sartor.withDatabase" . }}
+  git write-back:    {{ if (.Values.server.gitWriteback).enabled }}ENABLED - the server opens pull requests (merge requests on GitLab) for all clusters with an agent{{ else }}disabled (recommend-only){{ end }}
+{{- end }}
+{{- if include "sartor.agentEnabled" . }}
+  OOM patching:      {{ if (.Values.agent.oomPatching).enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
+{{- end }}
 {{- end }}
 {{- $server := printf "kubectl exec -n %s deploy/%s -- /server" $ns (include "sartor.server.fullname" .) }}
 {{- if include "sartor.withDatabase" . }}
 {{- if include "sartor.postgresql.enabled" . }}
   Database: PostgreSQL in pod {{ include "sartor.postgresql.fullname" . }}-0, password in Secret {{ include "sartor.postgresql.secretName" . }}.
-            It is a single pod without a backup. Uninstalling keeps the volume {{ include "sartor.postgresql.fullname" . }}{{ if not .Values.postgresql.auth.existingSecret }} and the Secret{{ end }}.
+            It is a single pod{{ if (.Values.postgresql.backup).enabled }}. Backups are in the volume {{ .Values.postgresql.backup.storage.existingClaim | default (include "sartor.postgresql.backupName" .) }}, but the Secrets are not: see "Backup and restore" in the README{{ else }} without a backup, see postgresql.backup{{ end }}. Uninstalling keeps the volume {{ include "sartor.postgresql.fullname" . }}{{ if not .Values.postgresql.auth.existingSecret }} and the Secret{{ end }}.
 {{- else }}
   Database: your own, from Secret {{ .Values.externalDatabase.existingSecret }}.
 {{- end }}

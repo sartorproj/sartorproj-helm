@@ -40,6 +40,7 @@ spec:
             - --cluster-name=check
             - --agent-addr=
             - --enable-analysis
+            - --enable-git-writeback
             {{- if .Values.server.webhooks.allowedNetworks }}
             - --webhook-allowed-networks=
             {{- end }}

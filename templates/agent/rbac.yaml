@@ -15,7 +15,7 @@ metadata:
 {{- end }}
 {{- if .Values.rbac.create }}
 ---
-# Reads what an analysis needs, and changes only the status of Tailorings.
+# Reads what an analysis needs, and changes only the status of Tailorings{{ if ($a.oomPatching).enabled }}, and workloads after OOM kills{{ end }}.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -23,11 +23,10 @@ metadata:
   labels:
     {{- include "sartor.agent.labels" . | nindent 4 }}
 rules:
-  # Its UID tells one cluster from another.
+  # The UID of kube-system tells one cluster from another, and an annotation of a namespace can stop pull requests.
   - apiGroups: [""]
     resources: ["namespaces"]
-    resourceNames: ["kube-system"]
-    verbs: ["get"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["list", "watch"]
@@ -49,6 +48,15 @@ rules:
   - apiGroups: ["autoscaling.sartorproj.io"]
     resources: ["tailorings/status"]
     verbs: ["patch"]
+  {{- if ($a.oomPatching).enabled }}
+  # Higher memory limits after OOM kills.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "update", "patch"]
+  {{- end }}
   # The Lease of a controller, which can be in any namespace. The server doesn't analyse a cluster that has one.
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]

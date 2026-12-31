@@ -12,12 +12,14 @@ tests:
   - it: installs nothing new by default
     set: {mode: "", server.webhooks.encryptionKey.existingSecret: ""}
     templates: &new
+      - postgresql/backup.yaml
       - postgresql/configmap.yaml
       - postgresql/networkpolicy.yaml
       - postgresql/pvc.yaml
       - postgresql/secret.yaml
       - postgresql/service.yaml
       - postgresql/statefulset.yaml
+      - agent/clickhouse.yaml
       - agent/deployment.yaml
       - agent/rbac.yaml
       - agent/setup.yaml
@@ -32,6 +34,11 @@ tests:
       mode: controller
       cluster.name: production
       externalDatabase.existingSecret: db
+      server.gitWriteback.enabled: true
+      server.agents.addresses: ["wss://sartor.example.com"]
+      postgresql.backup.enabled: true
+      agent.oomPatching.enabled: true
+      agent.clickhouse.config: {url: "http://clickhouse:8123", preset: otel}
     templates: *new
     asserts:
       - hasDocuments: {count: 0}
@@ -277,7 +284,7 @@ tests:
     asserts:
       - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
       - equal: {path: "spec.template.spec.initContainers[0].image", value: "ghcr.io/sartorproj/sartor-server:4c7b08e"}
-      - equal: {path: "spec.template.spec.initContainers[0].args", value: [--cluster-name=check, --agent-addr=, --enable-analysis, --help]}
+      - equal: {path: "spec.template.spec.initContainers[0].args", value: [--cluster-name=check, --agent-addr=, --enable-analysis, --enable-git-writeback, --help]}
       - equal: {path: "spec.template.spec.containers[0].args", value: [agent-ca, create, --secret, sartor-system/sartor-agent-ca]}
   - it: only tries the image with an own authority
     set: {server.agents.caSecret: mine}
@@ -444,7 +451,7 @@ tests:
     set: {agent.extraArgs: [--enable-oom-patching]}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "Remove --enable-oom-patching from agent.extraArgs"}
+      - failedTemplate: {errorPattern: "use agent.oomPatching.enabled instead"}
   - it: "analyses on the server"
     set: {server.analysisInterval: 90m}
     template: server/deployment.yaml
@@ -476,21 +483,21 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "use server.agents instead"}
-  - it: "refuses write-back"
+  - it: "refuses write-back by the controller"
     set: {controller.gitWriteback.enabled: true}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "is a preview that only recommends"}
-  - it: "refuses changes to workloads"
+      - failedTemplate: {errorPattern: "Set controller.gitWriteback.enabled to false. The server opens pull requests with server.gitWriteback.enabled=true"}
+  - it: "refuses changes to workloads by the controller"
     set: {controller.oomPatching.enabled: true}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "is a preview that only recommends"}
-  - it: "refuses changes through MCP"
+      - failedTemplate: {errorPattern: "with agent.oomPatching.enabled=true"}
+  - it: "refuses changes through MCP without write-back"
     set: {server.extraArgs: [--mcp-allow-writes]}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "Remove --mcp-allow-writes from server.extraArgs"}
+      - failedTemplate: {errorPattern: "needs server.gitWriteback.enabled=true"}
   - it: "refuses the name of the cluster in extraArgs"
     set: {server.extraArgs: [--cluster-name=x]}
     template: controller/deployment.yaml
@@ -531,3 +538,173 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "cluster.name has no effect without mode=all-in-one"}
+
+  - it: "only recommends by default"
+    templates: [server/deployment.yaml, agent/deployment.yaml]
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --enable-git-writeback=true}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --enable-oom-patching=true}
+  - it: "lets the server write to Git"
+    set:
+      server.gitWriteback: {enabled: true, prCheckInterval: 10m}
+      server.agents.addresses: ["grpcs://sartor.example.com:8443", "wss://sartor.example.com"]
+      server.extraArgs: [--mcp-allow-writes]
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --enable-git-writeback=true}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --pr-check-interval=10m}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--agent-server-addresses=grpcs://sartor.example.com:8443,wss://sartor.example.com"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --mcp-allow-writes}
+  - it: "refuses the flag for write-back in extraArgs"
+    set: {server.extraArgs: [--enable-git-writeback]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.gitWriteback instead"}
+  - it: "refuses a GitLab address without https when the server writes"
+    set:
+      server.gitWriteback.enabled: true
+      atelier.create: true
+      atelier.spec: {gitProvider: {type: gitlab, baseURL: "http://gitlab.example.com", secretRef: {name: git}}, prometheus: {url: "http://prometheus:9090"}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "baseURL must be the https address"}
+  - it: "accepts GitLab for the server without a newer controller"
+    set:
+      server.gitWriteback.enabled: true
+      atelier.create: true
+      atelier.spec: {gitProvider: {type: gitlab, baseURL: "https://gitlab.example.com", secretRef: {name: git}}, prometheus: {url: "http://prometheus:9090"}}
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --enable-git-writeback=true}
+
+  - it: "lets the agent read namespaces, but change no workloads"
+    template: agent/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [""], resources: [namespaces], verbs: [get, list, watch]}}
+      - notContains: {path: rules, content: {resources: [pods]}, any: true}
+      - notContains: {path: rules, content: {verbs: [get, update, patch]}, any: true}
+  - it: "lets the agent raise memory limits"
+    set: {agent.oomPatching.enabled: true}
+    template: agent/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}}
+      - contains: {path: rules, content: {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets], verbs: [get, update, patch]}}
+  - it: "turns OOM patching of the agent on"
+    set: {agent.oomPatching.enabled: true}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --enable-oom-patching=true}
+
+  - it: "queries ClickHouse through the agent"
+    set: &clickhouse
+      agent.clickhouse.config: {url: "http://clickhouse.monitoring:8123", preset: otel, clusterAttribute: k8s.cluster.name, cluster: staging}
+      agent.clickhouse.credentialsSecret: clickhouse-auth
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --clickhouse-config=/etc/sartor/clickhouse/config.yaml}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --clickhouse-credentials-dir=/etc/sartor/clickhouse-credentials}
+      - contains: {path: spec.template.spec.volumes, content: {name: clickhouse, configMap: {name: sartor-agent-clickhouse}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: clickhouse-credentials, secret: {secretName: clickhouse-auth}}}
+      - exists: {path: 'spec.template.metadata.annotations["checksum/clickhouse"]'}
+  - it: "writes the settings of ClickHouse to a ConfigMap"
+    set: *clickhouse
+    template: agent/clickhouse.yaml
+    asserts:
+      - equal: {path: metadata.name, value: sartor-agent-clickhouse}
+      - equal:
+          path: 'data["config.yaml"]'
+          value: |
+            cluster: staging
+            clusterAttribute: k8s.cluster.name
+            preset: otel
+            url: http://clickhouse.monitoring:8123
+  - it: "refuses two sources of metrics for one agent"
+    set: {<<: *clickhouse, agent.prometheus.url: "http://prometheus:9090"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "set only one of agent.prometheus.url and agent.clickhouse.config"}
+  - it: "refuses a Secret in the settings of ClickHouse"
+    set: {agent.clickhouse.config: {url: "http://clickhouse:8123", secretRef: {name: x}}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "set agent.clickhouse.credentialsSecret"}
+  - it: "refuses a cluster attribute without the cluster"
+    set: {agent.clickhouse.config: {url: "http://clickhouse:8123", clusterAttribute: k8s.cluster.name}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs both clusterAttribute and cluster"}
+  - it: "refuses credentials without ClickHouse"
+    set: {agent.clickhouse.credentialsSecret: x}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs agent.clickhouse.config"}
+
+  - it: "has no backup by default"
+    template: postgresql/backup.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: "backs up every night, and once right away"
+    set: {postgresql.backup.enabled: true, postgresql.backup.keep: 3, postgresql.backup.storage.storageClassName: slow}
+    template: postgresql/backup.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+        documentSelector: {path: kind, value: PersistentVolumeClaim}
+      - equal: {path: spec.storageClassName, value: slow}
+        documentSelector: {path: kind, value: PersistentVolumeClaim}
+      - equal: {path: spec.schedule, value: "17 2 * * *"}
+        documentSelector: {path: kind, value: CronJob}
+      - contains: {path: "spec.jobTemplate.spec.template.spec.containers[0].env", content: {name: KEEP, value: "3"}}
+        documentSelector: {path: kind, value: CronJob}
+      - matchRegex: {path: metadata.name, pattern: "^sartor-postgresql-backup-[0-9a-f]{8}$"}
+        documentSelector: {path: kind, value: Job}
+      - contains: {path: spec.template.spec.volumes, content: {name: backup, persistentVolumeClaim: {claimName: sartor-postgresql-backup}}}
+        documentSelector: {path: kind, value: Job}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+        documentSelector: {path: kind, value: Job}
+  - it: "backs up to your own volume"
+    set: {postgresql.backup.enabled: true, postgresql.backup.storage.existingClaim: elsewhere}
+    template: postgresql/backup.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - contains: {path: spec.jobTemplate.spec.template.spec.volumes, content: {name: backup, persistentVolumeClaim: {claimName: elsewhere}}}
+        documentSelector: {path: kind, value: CronJob}
+  - it: "lets the backup connect to the database"
+    set: {postgresql.backup.enabled: true}
+    template: postgresql/networkpolicy.yaml
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content: {podSelector: {matchLabels: {app.kubernetes.io/name: sartor-postgresql-backup, app.kubernetes.io/instance: sartor}}}
+  - it: "refuses to back up an external database"
+    set: {postgresql.enabled: false, externalDatabase.existingSecret: db, postgresql.backup.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "only saves the bundled database"}
+  - it: "refuses write-back of the server without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.gitWriteback.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "server.gitWriteback has no effect without mode"}
+  - it: "refuses addresses for agents without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.agents.addresses: ["wss://sartor.example.com"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "server.agents.addresses has no effect without mode"}
+  - it: "refuses a backup without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", postgresql.backup.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "postgresql.backup.enabled has no effect without mode"}
+  - it: "refuses OOM patching of the agent without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", agent.oomPatching.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.oomPatching.enabled has no effect without mode"}
+  - it: "works with the values of 0.3.7, as with --reuse-values"
+    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null}
+    templates: [server/deployment.yaml, agent/deployment.yaml, postgresql/statefulset.yaml]
+    asserts:
+      - hasDocuments: {count: 1}

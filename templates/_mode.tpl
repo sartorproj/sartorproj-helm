@@ -68,6 +68,10 @@ The components of sartor that run and read targetKinds, as a JSON list.
 {{- if .Values.postgresql.auth.existingSecret }}{{ .Values.postgresql.auth.existingSecretKey }}{{ else }}password{{ end }}
 {{- end }}
 
+{{- define "sartor.postgresql.backupName" -}}
+{{- printf "%s-backup" (include "sartor.postgresql.fullname" . | trunc 45 | trimSuffix "-") }}
+{{- end }}
+
 {{/*
 Password for the Secret of the chart, in base64: the one the cluster has, or a
 new one for a new database. It fails when a new one could lock Sartor out of its
@@ -137,6 +141,19 @@ the URL, where special characters would have to be encoded.
 
 {{- define "sartor.agent.tokenSecretName" -}}
 {{- .Values.agent.tokenSecret | default (printf "%s-token" (include "sartor.agent.fullname" .)) }}
+{{- end }}
+
+{{- define "sartor.agent.clickhouseConfigMapName" -}}
+{{- printf "%s-clickhouse" (include "sartor.agent.fullname" . | trunc 52 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
+Contents of the file for --clickhouse-config, or empty.
+*/}}
+{{- define "sartor.agent.clickhouseConfig" -}}
+{{- with (.Values.agent.clickhouse).config }}
+{{- toYaml . }}
+{{- end }}
 {{- end }}
 
 {{/*
@@ -320,6 +337,17 @@ securityContext:
 - --prometheus-insecure-skip-verify=true
 {{- end }}
 {{- end }}
+{{- with $a.clickhouse }}
+{{- if .config }}
+- --clickhouse-config=/etc/sartor/clickhouse/config.yaml
+{{- if .credentialsSecret }}
+- --clickhouse-credentials-dir=/etc/sartor/clickhouse-credentials
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if ($a.oomPatching).enabled }}
+- --enable-oom-patching=true
+{{- end }}
 {{- include "sartor.targetKinds.args" . }}
 {{- with $a.extraArgs }}
 {{ toYaml . }}
@@ -335,8 +363,11 @@ the other modes, so that going back only needs that one value.
 {{- $kind := include "sartor.mode" . }}
 {{- $mode := printf "mode=%s" $kind }}
 {{- if ne $kind "controller" }}
-{{- if or .Values.controller.gitWriteback.enabled .Values.controller.oomPatching.enabled }}
-{{- fail (printf "%s is a preview that only recommends. Set controller.gitWriteback.enabled and controller.oomPatching.enabled to false, or stay with mode=controller" $mode) }}
+{{- if .Values.controller.gitWriteback.enabled }}
+{{- fail (printf "%s runs without the controller. Set controller.gitWriteback.enabled to false. The server opens pull requests with server.gitWriteback.enabled=true; look at its recommendations before you turn that on, see \"From the controller to the server\" in the README" $mode) }}
+{{- end }}
+{{- if .Values.controller.oomPatching.enabled }}
+{{- fail (printf "%s runs without the controller. Set controller.oomPatching.enabled to false. The agent raises memory limits after OOM kills with agent.oomPatching.enabled=true" $mode) }}
 {{- end }}
 {{- if .Values.controller.metrics.serviceMonitor.enabled }}
 {{- fail (printf "%s runs without the controller. Set controller.metrics.serviceMonitor.enabled to false" $mode) }}
@@ -349,10 +380,26 @@ the other modes, so that going back only needs that one value.
 {{- range .Values.agent.extraArgs }}
 {{- $flagName := include "sartor.flagName" . }}
 {{- if eq $flagName "enable-oom-patching" }}
-{{- fail (printf "%s is a preview that only recommends. Remove --enable-oom-patching from agent.extraArgs" $mode) }}
+{{- fail "agent.extraArgs must not set --enable-oom-patching; use agent.oomPatching.enabled instead, which also grants the permissions" }}
 {{- end }}
-{{- if has $flagName (list "server" "server-ca-hash" "server-ca-hash-file" "server-ca-file" "token-file" "identity-secret" "prometheus-url" "prometheus-credentials-dir" "prometheus-insecure-skip-verify" "target-kinds-config" "health-probe-bind-address") }}
+{{- if has $flagName (list "server" "server-ca-hash" "server-ca-hash-file" "server-ca-file" "token-file" "identity-secret" "prometheus-url" "prometheus-credentials-dir" "prometheus-insecure-skip-verify" "clickhouse-config" "clickhouse-credentials-dir" "target-kinds-config" "health-probe-bind-address") }}
 {{- fail (printf "agent.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
+{{- end }}
+{{- end }}
+{{- $clickhouse := .Values.agent.clickhouse | default dict }}
+{{- with $clickhouse.config }}
+{{- if $.Values.agent.prometheus.url }}
+{{- fail "set only one of agent.prometheus.url and agent.clickhouse.config: the metrics of a cluster come from one place" }}
+{{- end }}
+{{- if .secretRef }}
+{{- fail "agent.clickhouse.config must not have secretRef, because the agent reads no Secrets: set agent.clickhouse.credentialsSecret" }}
+{{- end }}
+{{- if ne (empty .clusterAttribute) (empty .cluster) }}
+{{- fail "agent.clickhouse.config needs both clusterAttribute and cluster, the value of that attribute for this cluster, or neither" }}
+{{- end }}
+{{- else }}
+{{- if $clickhouse.credentialsSecret }}
+{{- fail "agent.clickhouse.credentialsSecret needs agent.clickhouse.config, which says where ClickHouse is" }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -394,14 +441,17 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- range .Values.server.extraArgs }}
 {{- $flagName := include "sartor.flagName" . }}
-{{- if eq $flagName "mcp-allow-writes" }}
-{{- fail (printf "%s is a preview that only recommends. Remove --mcp-allow-writes from server.extraArgs, or stay with mode=controller" $mode) }}
+{{- if and (eq $flagName "mcp-allow-writes") (not ($.Values.server.gitWriteback).enabled) }}
+{{- fail (printf "with %s, --mcp-allow-writes in server.extraArgs needs server.gitWriteback.enabled=true" $mode) }}
 {{- end }}
 {{- if eq $flagName "cluster-name" }}
 {{- fail (printf "server.extraArgs must not set --cluster-name with %s; use cluster.name instead" $mode) }}
 {{- end }}
 {{- if eq $flagName "enable-analysis" }}
 {{- fail (printf "server.extraArgs must not set --enable-analysis with %s, which always sets it" $mode) }}
+{{- end }}
+{{- if has $flagName (list "enable-git-writeback" "pr-check-interval") }}
+{{- fail (printf "server.extraArgs must not set --%s with %s; use server.gitWriteback instead" $flagName $mode) }}
 {{- end }}
 {{- if eq $flagName "analysis-interval" }}
 {{- fail (printf "server.extraArgs must not set --analysis-interval with %s; use server.analysisInterval instead" $mode) }}
@@ -431,6 +481,9 @@ the other modes, so that going back only needs that one value.
 {{- if and $postgresql.enabled $major (ne $major "18") }}
 {{- fail (printf "postgresql.image.tag is %s, but this chart works with PostgreSQL 18. Another major version can't read its files" (toString $postgresql.image.tag)) }}
 {{- end }}
+{{- if and ($postgresql.backup).enabled (not $postgresql.enabled) }}
+{{- fail "postgresql.backup only saves the bundled database. Set postgresql.backup.enabled to false, and back your own database up with its own tools" }}
+{{- end }}
 {{- else if not .Values.mode }}
 {{- if $external.existingSecret }}
 {{- fail "externalDatabase.existingSecret has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
@@ -443,6 +496,18 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ne ((.Values.server).analysisInterval | default "6h") "6h" }}
 {{- fail "server.analysisInterval has no effect without mode=all-in-one or mode=server. Without a mode, the controller analyses: use controller.analysisInterval. Or set mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if or ((.Values.server).gitWriteback).enabled ((.Values.server).gitWriteback).prCheckInterval }}
+{{- fail "server.gitWriteback has no effect without mode=all-in-one or mode=server. Without a mode, the controller opens pull requests: use controller.gitWriteback. Or set mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ((.Values.server).agents).addresses }}
+{{- fail "server.agents.addresses has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ((.Values.postgresql).backup).enabled }}
+{{- fail "postgresql.backup.enabled has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ((.Values.agent).oomPatching).enabled }}
+{{- fail "agent.oomPatching.enabled has no effect without mode=all-in-one or mode=agent. Without a mode, the controller raises memory limits: use controller.oomPatching.enabled. Or set mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- $wh := (.Values.server).webhooks | default dict }}
 {{- if or (($wh.encryptionKey).existingSecret) $wh.allowedNetworks $wh.deniedNetworks }}
