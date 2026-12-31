@@ -34,7 +34,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.8 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -42,6 +42,14 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.8 to 0.3.9
+
+**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works. The default image tag stays 0.2.0.
+
+- New: `agent.collectNodes.enabled`, off by default, for a report on [what keeps nodes running](#what-keeps-nodes-running). It needs `mode=all-in-one` or `agent`, and newer images of the server and the agent. An agent that doesn't know it exits with `flag provided but not defined`.
+
+**To go back to chart 0.3.8**, use `helm rollback`, or `helm upgrade` with your values without `agent.collectNodes`.
 
 ### From 0.3.7 to 0.3.8
 
@@ -472,6 +480,56 @@ The server then opens pull requests, or merge requests on [GitLab](#gitlab), for
 - **The state** of each pull request is in the API under `/api/v2/changes`, up to whether the workload behaves well afterwards.
 - `server.extraArgs: ["--mcp-allow-writes"]` also lets MCP clients with the role `operator` open them. The chart refuses it while `server.gitWriteback.enabled` is off.
 
+### What keeps nodes running
+
+Lower requests only save money when nodes go away. Often a single pod or setting keeps a node running. To see which ones, let the agent send what decides whether a node can be emptied:
+
+```yaml
+agent:
+  collectNodes:
+    enabled: true
+```
+
+Set it in the release that runs the agent of that cluster, so in each cluster separately. The results are in the API under `/api/v2/consolidation`.
+
+**It only reads, and changes nothing:** no pod, node, disruption budget or autoscaler. It is off by default because of what the agent can read then. Every 10 minutes, it reads this in the whole cluster:
+
+| Read | Sent to the server |
+|------|--------------------|
+| Pods that haven't finished | Name, owner, node, requests, priority, times, and what decides where they can run: node selectors, affinity, tolerations, spread constraints, host ports and the kinds of their volumes |
+| Nodes | Name, allocatable resources, taints, state, and the labels that name the zone, the machine type and the node group, or that a pod selects by |
+| PodDisruptionBudgets | Name, how many pods they need and have, and which pods they apply to |
+| PersistentVolumeClaims, PersistentVolumes, CSINodes | Which volumes pods use, where those can be attached, and how many a node can have |
+| NodePools of Karpenter | Name and disruption settings |
+| The status of the Cluster Autoscaler, one ConfigMap | Names and sizes of its node groups |
+
+From the Deployments of the two autoscalers, which the agent can read anyway, it also sends their version, and the flags that decide which nodes the Cluster Autoscaler removes.
+
+**What never leaves the cluster:**
+
+- Environment variables, commands, arguments and images of your pods.
+- The names of the Secrets and ConfigMaps that pods use. The agent can't read their contents, except for that one ConfigMap.
+- Labels of pods, and where volumes are stored.
+- Annotations, except those that tell Karpenter or the Cluster Autoscaler whether they may remove a pod or node.
+
+**The permission is wider than what is sent,** because Kubernetes can't limit it to some fields: whoever has the token of the agent's service account can list whole pods, with their environment variables.
+
+- **If the Cluster Autoscaler has another namespace or `--status-config-map-name`**, set them, so that the agent may read that ConfigMap. The namespace has to exist:
+
+```yaml
+agent:
+  collectNodes:
+    enabled: true
+    clusterAutoscalerStatus:
+      namespace: cluster-autoscaler
+      name: my-status
+```
+
+- **Without some of the permissions**, the agent sends the rest, and the server lists what is missing in `missingCollectors` of the cluster in the API. Without pods or nodes, it sends nothing. New permissions count within 10 minutes, without a restart.
+- **When you turn it off**, the permissions are removed and the server deletes what the agent sent.
+
+[docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md#nodes-and-pods) in sartor has the details.
+
 ### From the controller to the server
 
 The server takes over what the controller knows from the status of each Tailoring: the last recommendation, the daily history, open pull requests, `sartor-ignore` and cooldowns. **Open pull requests don't have to be merged or closed before.** The CRDs, the Tailorings and the Atelier stay.
@@ -497,7 +555,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.8 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
@@ -785,7 +843,7 @@ kubectl delete -n sartor-system --ignore-not-found pvc/sartor-postgresql pvc/sar
 
 ### Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare` and `<fullname>-setup`.
@@ -964,6 +1022,8 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `agent.prometheus.url` / `credentialsSecret` / `insecureSkipVerify` | Metrics that the server asks for through the agent | `""` / `""` / `false` |
 | `agent.clickhouse.config` / `credentialsSecret` | The same with [ClickHouse](#where-the-metrics-come-from) | `{}` / `""` |
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
+| `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](#what-keeps-nodes-running) | `false` |
+| `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
 | `agent.replicaCount` | Replicas; only one connects | `1` |
 | `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit |
 | `namespaceOverride` | Namespace to deploy into | release namespace |

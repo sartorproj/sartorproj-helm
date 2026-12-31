@@ -38,6 +38,7 @@ tests:
       server.agents.addresses: ["wss://sartor.example.com"]
       postgresql.backup.enabled: true
       agent.oomPatching.enabled: true
+      agent.collectNodes.enabled: true
       agent.clickhouse.config: {url: "http://clickhouse:8123", preset: otel}
     templates: *new
     asserts:
@@ -452,6 +453,11 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "use agent.oomPatching.enabled instead"}
+  - it: "refuses to collect nodes without the permissions"
+    set: {agent.extraArgs: [--collect-nodes]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use agent.collectNodes.enabled instead"}
   - it: "analyses on the server"
     set: {server.analysisInterval: 90m}
     template: server/deployment.yaml
@@ -597,6 +603,51 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].args", content: --enable-oom-patching=true}
 
+  - it: "collects no nodes by default"
+    templates: [agent/deployment.yaml, agent/rbac.yaml]
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --collect-nodes=true}
+        template: agent/deployment.yaml
+      - hasDocuments: {count: 5}
+        template: agent/rbac.yaml
+  - it: "collects nodes"
+    set: {agent.collectNodes.enabled: true}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --collect-nodes=true}
+  - it: "only lets the agent list for it"
+    set: {agent.collectNodes.enabled: true}
+    template: agent/rbac.yaml
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [pods, nodes, persistentvolumeclaims, persistentvolumes], verbs: [list]}
+            - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [list]}
+            - {apiGroups: [storage.k8s.io], resources: [csinodes], verbs: [list]}
+            - {apiGroups: [karpenter.sh], resources: [nodepools], verbs: [list]}
+        documentIndex: 5
+      - equal: {path: metadata.namespace, value: kube-system}
+        documentIndex: 7
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], resourceNames: [cluster-autoscaler-status], verbs: [get]}]}
+        documentIndex: 7
+      - equal: {path: metadata.namespace, value: kube-system}
+        documentIndex: 8
+  - it: "reads the status of a Cluster Autoscaler elsewhere"
+    set: {agent.collectNodes: {enabled: true, clusterAutoscalerStatus: {namespace: autoscaling, name: ca-status}}}
+    template: agent/rbac.yaml
+    asserts:
+      - equal: {path: "rules[0].resourceNames", value: [ca-status]}
+        documentIndex: 7
+      - equal: {path: roleRef.name, value: sartor-agent-nodes}
+        documentIndex: 8
+  - it: "grants nothing for nodes with rbac.create=false"
+    set: {agent.collectNodes.enabled: true, rbac.create: false}
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ServiceAccount}
+
   - it: "queries ClickHouse through the agent"
     set: &clickhouse
       agent.clickhouse.config: {url: "http://clickhouse.monitoring:8123", preset: otel, clusterAttribute: k8s.cluster.name, cluster: staging}
@@ -703,8 +754,13 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "agent.oomPatching.enabled has no effect without mode"}
+  - it: "refuses to collect nodes without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", agent.collectNodes.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.collectNodes.enabled has no effect without mode"}
   - it: "works with the values of 0.3.7, as with --reuse-values"
-    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null}
+    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null}
     templates: [server/deployment.yaml, agent/deployment.yaml, postgresql/statefulset.yaml]
     asserts:
       - hasDocuments: {count: 1}
