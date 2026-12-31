@@ -1,0 +1,7 @@
+suite: Values of older charts, as with --reuse-values
+tests:
+  - it: works without the settings that came later
+    set: {agent: null, integrations: null, metrics: null}
+    template: controller/deployment.yaml
+    asserts:
+      - hasDocuments: {count: 1}

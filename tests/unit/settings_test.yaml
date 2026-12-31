@@ -179,10 +179,6 @@ tests:
     set: {<<: *agent, metrics.url: "", metrics.credentialsSecret: "", agent.clickhouse.config: {preset: otel}}
     template: controller/deployment.yaml
     asserts: [{failedTemplate: {errorPattern: "agent.clickhouse.config needs a url, or metrics.url with metrics.type=clickhouse"}}]
-  - it: works with values from before there was an agent, as with --reuse-values
-    set: {mode: "", agent: null, integrations: null, metrics: null}
-    template: controller/deployment.yaml
-    asserts: [{hasDocuments: {count: 1}}]
   - it: refuses ClickHouse in the agent without an address when metrics.url is only for the server
     set: {mode: all-in-one, agent.clickhouse.config: {preset: otel}}
     template: controller/deployment.yaml
