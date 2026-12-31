@@ -696,6 +696,13 @@ modes "${external[@]}"
 expect "StatefulSets" "$(kubectl get statefulset -n "$ns" -o name)" ""
 expect "tables" "$(kubectl exec -n "$ns" external -- psql -U sartor -d sartor -Atc 'SELECT count(*) > 0 FROM goose_db_version')" t
 cluster_is connected
+if [[ $(helm version --template '{{.Version}}') == v3.* ]]; then # Helm 4 has no --force that replaces.
+  forced=("${external[@]}" --set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE")
+  modes "${forced[@]}"
+  modes "${forced[@]}" --force
+  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=120s
+  expect "the key of the UI after --force" "$([ -z "$(secret sartor-ui-api-key api-key)" ] || echo there)" there
+fi
 
 step "server and agent: two releases, directly and over WebSocket"
 modes "${external[@]}" --set mode=server
@@ -771,25 +778,48 @@ usable() { sql "SELECT count(*) FROM api_keys WHERE name = 'ui' AND revoked_at I
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
 ui_answers() {
   quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
-  kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -O- http://127.0.0.1:5173/api/v2/clusters | jq -r '[.. | .name? | strings] | index("local") != null'
+  kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -O- http://127.0.0.1:5173/api/v2/clusters | jq -r '[.. | .name? | strings] | index("local") != null'
 }
 expect "the API answers the UI" "$(ui_answers)" true
 expect "the key can only read" "$(sql "SELECT role FROM api_keys WHERE name = 'ui'")" viewer
 first=$(secret sartor-ui-api-key api-key)
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
 expect "the key after an upgrade" "$(secret sartor-ui-api-key api-key)" "$first"
-sql "UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE name = 'ui'" >/dev/null
+sql "DELETE FROM api_keys WHERE name = 'ui'" >/dev/null # as after a restore of an older backup
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+replaced() { # <key before>
+  for _ in $(seq 60); do
+    now=$(secret sartor-ui-api-key api-key)
+    if [ -n "$now" ] && [ "$now" != "$1" ]; then echo new; return; fi
+    sleep 2
+  done
+}
+expect "an upgrade replaces a key that the database doesn't know" "$(replaced "$first")" new
+first=$(secret sartor-ui-api-key api-key)
+quiet kubectl delete secret sartor-ui-api-key -n "$ns"
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+expect "an upgrade replaces a lost key" "$(replaced "$first")" new
+if error=$(helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --set ui.apiKey.existingSecret=sartor-ui-api-key 2>&1); then expect "the Secret of the chart as your own" accepted refused; fi
+grep -q "belongs to this release" <<<"$error" || expect "the Secret of the chart as your own" "$error" refused
+first=$(secret sartor-ui-api-key api-key)
+expect "the refused upgrade keeps the key" "$([ -z "$first" ] || echo kept)" kept
+sql "UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE name = 'ui' AND expires_at > now()" >/dev/null
 quiet kubectl create job renew -n "$ns" --from=cronjob/sartor-ui-key
 quiet kubectl wait job/renew -n "$ns" --for=condition=Complete --timeout=120s
 expect "a new key before the old one expires" "$([ "$(secret sartor-ui-api-key api-key)" = "$first" ] || echo new)" new
-expect "both keys work until the UI has the new one" "$(usable)" 2
+expect "both keys work until the UI has the new one" "$([ "$(usable)" -ge 2 ] && echo both)" both
 for _ in $(seq 60); do
-  [ "$(kubectl exec -n "$ns" deploy/sartor-ui -- printenv SARTOR_API_KEY 2>/dev/null)" != "$(secret sartor-ui-api-key api-key | base64 -d)" ] || break
+  [ "$(kubectl exec -n "$ns" deploy/sartor-ui -c ui -- printenv SARTOR_API_KEY 2>/dev/null)" != "$(secret sartor-ui-api-key api-key | base64 -d)" ] || break
   sleep 5
 done
 expect "the UI with the new key" "$(ui_answers)" true
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" --set ui.apiKey.generate=false --wait --timeout 3m
 expect "keys after it is turned off" "$(usable)" 0
+quiet kubectl create secret generic sartor-ui-api-key -n "$ns" --from-literal=api-key=mine
+if error=$(helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" 2>&1); then expect "a key of your own" replaced refused; fi
+grep -q "there is already one that isn't from this release" <<<"$error" || expect "a key of your own" "$error" refused
+expect "a key of your own stays" "$(secret sartor-ui-api-key api-key | base64 -d)" mine
+quiet kubectl delete secret sartor-ui-api-key -n "$ns"
 expect "what is left of the key" "$(kubectl get secret,job,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
 expect "keys after it is turned on again" "$(usable)" 1
@@ -823,7 +853,7 @@ expect "the key of the UI after them" "$(usable)/$(ui_answers)" 1/true
 
 step "sign-in: on, off, and back with a rollback"
 browser() { # <path> [wget arguments], through the UI as a browser on its page does
-  kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -S -O- --header 'Sec-Fetch-Site: same-origin' --header 'Sec-Fetch-Mode: cors' \
+  kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -S -O- --header 'Sec-Fetch-Site: same-origin' --header 'Sec-Fetch-Mode: cors' \
     --header 'Origin: https://sartor.example.com' "${@:2}" "http://127.0.0.1:5173/api/v2$1" 2>&1 || true
 }
 signed_out() {
@@ -835,7 +865,7 @@ signed_out() {
 }
 no_rights_left() { expect "$1: rights for the key" "$(kubectl get role,rolebinding,serviceaccount -n "$ns" -o name | grep sartor-ui-key || true)" ""; }
 # As a client without a session, a key, and the headers of a browser.
-without_credentials() { kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -S -O- http://127.0.0.1:5173/api/v2/clusters 2>&1 | grep -c '^ .* 401 ' || true; }
+without_credentials() { kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -S -O- http://127.0.0.1:5173/api/v2/clusters 2>&1 | grep -c '^ .* 401 ' || true; }
 fails() { # <what> <helm arguments>: the new server doesn't start
   if helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${@:2}" --set 'server.extraArgs={--no-such-flag}' --wait --timeout 60s >/dev/null 2>&1; then
     expect "$1" worked failed

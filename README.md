@@ -113,6 +113,26 @@ Add the image tags, discovery and the UI as above. The checks that need the clus
 - The two Secrets, `sartor-postgresql` and `sartor-encryption-key`, aren't part of the application, so it never prunes them. **Back them up.** If one is lost, the Job fails and says so in `kubectl logs -n sartor-system job/sartor-prepare -c secrets`.
 - If you set `postgresql.auth.existingSecret` or `server.webhooks.encryptionKey.existingSecret` for Argo CD before, keep them.
 - To install with Helm in place of Argo CD later, set these two values to the names above, because Helm doesn't take over Secrets that it didn't create.
+- **Don't set `ui.apiKey.existingSecret` to `sartor-ui-api-key`** while the chart creates that Secret. Argo CD would prune it with your key. Helm refuses this, but can't notice it here.
+
+#### Without Helm hooks
+
+`helm template | kubectl apply` and other tools that don't run Helm hooks start the Job and the database at the same time. The Job then takes the new volume for one of an earlier install and refuses to create the Secrets, so nothing starts. The chart can't notice this, because it renders the same for Argo CD. **Create both Secrets yourself before the first install:**
+
+```bash
+kubectl create secret generic my-database -n sartor-system --from-literal=password="$(openssl rand -hex 24)"
+kubectl create secret generic my-webhook-key -n sartor-system --from-literal=key="$(openssl rand -base64 32)"
+```
+
+```yaml
+postgresql:
+  auth: {existingSecret: my-database}
+server:
+  webhooks:
+    encryptionKey: {existingSecret: my-webhook-key}
+```
+
+With an [external database](#external-database), you only need the second one.
 
 ## Install
 
@@ -125,6 +145,8 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n s
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
 
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
+
+**With a ResourceQuota in the namespace:** every container has CPU and memory requests and a memory limit. Only the agent has no CPU limit, so if the quota has `limits.cpu`, set `agent.resources.limits.cpu`, for example to `500m`, or have a LimitRange with a default. Otherwise the agent never starts. Leave room for the Jobs and for a second pod of each Deployment during an upgrade.
 
 ## Upgrading
 
@@ -144,6 +166,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - New: `metrics.url`, which creates the Atelier, or tells an agent where the metrics are. See [Metrics](#metrics). If you have `atelier.create` or `agent.prometheus.url`, keep it; there is no need to change.
 - New: `integrations.existingSecret`, see [Integrations](#integrations), and `agent.token`, which connects [another cluster](#another-cluster) with one command.
 - New with `mode=all-in-one` and `server`: the UI [creates its own key](#the-key-of-the-ui), and Argo CD needs [no Secrets made by hand](#argo-cd). A key in `ui.apiKey.existingSecret` and your own Secrets stay in use.
+- Without `ui.apiKey.existingSecret`, Helm refuses to replace a Secret `sartor-ui-api-key` that you created. The error says what to do.
 
 **To go back to chart 0.3.9 or older**, use `helm rollback`, or `helm upgrade` with your values without these. If the Atelier came from `metrics.url`, set `atelier.create` and `atelier.spec` first, or the older chart deletes it.
 
@@ -775,7 +798,7 @@ It is one pod with the official image, pinned by digest, and a volume of 8 GiB (
 
 - **It isn't highly available**, and has no backup unless you [turn it on](#backup-and-restore). While it is down, the API answers with errors and agents can't connect.
 - **Password.** The chart generates one and keeps it across upgrades, in the Secret `<fullname>-postgresql`. For your own, create a Secret with the key `password` and set `postgresql.auth.existingSecret`.
-- **With Argo CD, `helm template` and other tools that render without access to the cluster**, [a Job](#argo-cd) creates that Secret instead.
+- **With Argo CD**, [a Job](#argo-cd) creates that Secret instead. Tools that don't run Helm hooks [need your own](#without-helm-hooks).
 - **The size** can be raised if the StorageClass allows it. The major version of PostgreSQL stays 18, because another one can't read the files.
 
 ### Backup and restore
@@ -858,12 +881,13 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
    ```
 
    `clusters list` shows it as `connected` within two minutes.
-4. Merge or close the pull requests of Sartor that were opened after the backup, and then turn `server.gitWriteback.enabled` on again.
+4. If the UI is on without [sign-in](#sign-in), give it a [new key](#the-key-of-the-ui) at once with `kubectl create job ui-key-now -n sartor-system --from=cronjob/sartor-ui-key`, or wait up to an hour.
+5. Merge or close the pull requests of Sartor that were opened after the backup, and then turn `server.gitWriteback.enabled` on again.
 
 **What happens after a restore in the same cluster:**
 
 - The clusters with an agent show the problem `databaseRestored`. Sartor compares every Tailoring with Git before it writes anything for it, so pull requests from after the backup are found and none is opened twice. The problem goes away by itself. That needs the Secret `<fullname>-agent-identity` of the agent, so keep it.
-- **Check the API keys and clusters:** what was revoked after the backup is valid again. Keys that were created after it are gone, and an agent that registered after it needs a new token.
+- **Check the API keys and clusters:** what was revoked after the backup is valid again. Keys that were created after it are gone. That can include the one of the UI, which is [replaced within an hour](#the-key-of-the-ui). An agent that registered after it needs a new token.
 - Policies and overrides are those of the backup.
 
 ### A lost or changed password
@@ -901,7 +925,7 @@ The server encrypts the URLs and secrets of webhooks in the database with `SARTO
     webhooks:
       encryptionKey: {existingSecret: sartor-webhook-key}
   ```
-- **With Argo CD and other tools that render without access to the cluster**, [a Job](#argo-cd) creates the Secret of the chart instead.
+- **With Argo CD**, [a Job](#argo-cd) creates the Secret of the chart instead. Tools that don't run Helm hooks [need your own](#without-helm-hooks).
 - **A lost key.** The chart and the Job refuse to make a new one when they find the database volume, the certificate authority or a server from before. They can't notice this after an uninstall with both an external database and your own `server.agents.caSecret`. Create a Secret as above with the old key. If you have no copy, use a new key, and send the URL and the secret of each webhook to the API again.
 
 `server.webhooks.allowedNetworks` lets webhooks and [integrations](#integrations) that Sartor calls reach private networks, and `deniedNetworks` refuses more. Both need an image with webhooks; with an older one, the [Job before the upgrade](#images) fails.
@@ -949,7 +973,18 @@ Without a database (`mode=controller`), keys from `server.apiKeySecretName` are 
 
 #### The key of the UI
 
-With `ui.enabled=true` and no key of your own, a Job creates a key with the role `viewer` in the Secret `<fullname>-ui-api-key`. It is valid for 90 days. A CronJob looks at it every day, and creates a new one 30 days before it expires. The UI then restarts by itself within about two minutes, and the old key is revoked the day after. This needs a [newer server image](#images).
+With `ui.enabled=true` and no key of your own, a Job creates a key with the role `viewer` in the Secret `<fullname>-ui-api-key`. It is valid for 90 days. A CronJob looks at it every hour, and creates a new one 30 days before it expires. The UI then restarts by itself within about two minutes, and the old key is revoked within a few hours. This needs a [newer server image](#images).
+
+**If the UI shows errors because its key is lost or not valid any more**, for example after you deleted the Secret or restored a backup, the CronJob replaces the key within an hour. `helm upgrade` does it at once, and so does this:
+
+```bash
+kubectl create job ui-key-now -n sartor-system --from=cronjob/sartor-ui-key
+kubectl wait job/ui-key-now -n sartor-system --for=condition=Complete --timeout=5m && kubectl delete job/ui-key-now -n sartor-system
+```
+
+`helm upgrade --force` of Helm 3 empties the Secret too, and then creates a new key. After a lost or emptied Secret, the key before it stays valid until it expires; [`/server keys revoke`](#api-keys) ends it earlier.
+
+**If you created `sartor-ui-api-key` yourself**, as the README of chart 0.3.9 said, keep `ui.apiKey.existingSecret`. To let the chart create the key instead, delete that Secret and then upgrade without the value. As long as the Secret exists, Helm refuses that. Afterwards, find the old key with `/server keys list` and revoke it.
 
 **To turn it off**, set `ui.apiKey.generate=false`, together with a key of your own or with `ui.enabled=false`:
 
