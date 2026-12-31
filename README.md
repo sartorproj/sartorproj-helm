@@ -1053,7 +1053,7 @@ To go back, remove `scim`. The old rules count again then, and those for a `scim
 
 - **The token is as powerful as an admin,** because it can put people in the admin group. To replace it, add a second one, name both in `scim: {enabled: true, tokenKeys: [main-scim-token, main-scim-token-2]}`, change it at the identity provider, and remove the first.
 - **These paths have to reach the server unchanged, with the `Authorization` header:** everything below `/scim/`. The UI passes them on, so an Ingress that sends the whole host to the UI, as above, needs nothing else. It must not ask for a sign-in of its own there. Groups with many members need requests of up to 4 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 4m` for ingress-nginx.
-- **After a restored backup,** these groups give at most the role `viewer`, because somebody can be in one again that they have left since. Let the identity provider send everything again, sign in with the recovery key and confirm it with `POST /api/v2/scim-providers/main/confirm-sync`.
+- **After a restored backup,** run `/server sessions end-all --restored` instead of the command in [step 4](#backup-and-restore). Then these groups give at most the role `viewer`, because somebody can be in one again that they have left since. Let the identity provider send everything again, sign in with the recovery key and confirm it with `POST /api/v2/scim-providers/main/confirm-sync`.
 
 #### When nobody can sign in as admin
 
