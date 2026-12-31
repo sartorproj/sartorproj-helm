@@ -148,8 +148,12 @@ so the default upstream is the fully qualified server Service.
 {{- if .Values.ui.apiKey.existingSecret }}
 {{- .Values.ui.apiKey.existingSecret }}
 {{- else if or .Values.ui.apiKey.value (include "sartor.ui.generatesKey" .) }}
-{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
+{{- include "sartor.ui.generatedKeySecretName" . }}
 {{- end }}
+{{- end }}
+
+{{- define "sartor.ui.generatedKeySecretName" -}}
+{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
 {{- end }}
 
 {{- define "sartor.ui.apiKeySecretKey" -}}

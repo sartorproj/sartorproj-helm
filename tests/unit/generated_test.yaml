@@ -90,6 +90,49 @@ tests:
         equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --secret, sartor-system/sartor-ui-api-key]}
       - documentIndex: 5
         equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].args", value: [keys, setup, --secret, sartor-system/sartor-ui-api-key]}
+  - it: looks for a lost key every hour
+    set: {<<: *own, ui.enabled: true}
+    template: ui/api-key.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: "41 * * * *"}
+  - it: keeps the Secret of the chart when it is named as your own
+    set: {<<: *own, ui.enabled: true, ui.apiKey.existingSecret: sartor-ui-api-key}
+    kubernetesProvider: &generated
+      scheme: &secrets
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: sartor-ui-api-key
+            namespace: sartor-system
+            labels: {app.kubernetes.io/managed-by: Helm}
+            annotations: {meta.helm.sh/release-name: sartor}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "the Secret sartor-ui-api-key belongs to this release, and Helm would delete it"}
+  - it: upgrades with the Secret of the chart
+    set: {<<: *own, ui.enabled: true}
+    kubernetesProvider: *generated
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+  - it: doesn't take over a key of your own
+    set: {<<: *own, ui.enabled: true}
+    kubernetesProvider: &handmade
+      scheme: *secrets
+      objects:
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-ui-api-key, namespace: sartor-system}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "there is already one that isn't from this release. To keep using it, set ui.apiKey.existingSecret=sartor-ui-api-key"}
+  - it: uses a key of your own with the name from the README of 0.3.9
+    set: {<<: *own, ui.enabled: true, ui.apiKey.existingSecret: sartor-ui-api-key}
+    kubernetesProvider: *handmade
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 0}
   - it: lets the UI restart with a new key
     set: {<<: *own, ui.enabled: true}
     template: ui/deployment.yaml

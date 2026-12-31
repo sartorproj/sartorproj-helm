@@ -677,6 +677,13 @@ modes "${external[@]}"
 expect "StatefulSets" "$(kubectl get statefulset -n "$ns" -o name)" ""
 expect "tables" "$(kubectl exec -n "$ns" external -- psql -U sartor -d sartor -Atc 'SELECT count(*) > 0 FROM goose_db_version')" t
 cluster_is connected
+if [[ $(helm version --template '{{.Version}}') == v3.* ]]; then # Helm 4 has no --force that replaces.
+  forced=("${external[@]}" --set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE")
+  modes "${forced[@]}"
+  modes "${forced[@]}" --force
+  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=120s
+  expect "the key of the UI after --force" "$([ -z "$(secret sartor-ui-api-key api-key)" ] || echo there)" there
+fi
 
 step "server and agent: two releases, directly and over WebSocket"
 modes "${external[@]}" --set mode=server
@@ -759,11 +766,29 @@ expect "the key can only read" "$(sql "SELECT role FROM api_keys WHERE name = 'u
 first=$(secret sartor-ui-api-key api-key)
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
 expect "the key after an upgrade" "$(secret sartor-ui-api-key api-key)" "$first"
-sql "UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE name = 'ui'" >/dev/null
+sql "DELETE FROM api_keys WHERE name = 'ui'" >/dev/null # as after a restore of an older backup
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+replaced() { # <key before>
+  for _ in $(seq 60); do
+    now=$(secret sartor-ui-api-key api-key)
+    if [ -n "$now" ] && [ "$now" != "$1" ]; then echo new; return; fi
+    sleep 2
+  done
+}
+expect "an upgrade replaces a key that the database doesn't know" "$(replaced "$first")" new
+first=$(secret sartor-ui-api-key api-key)
+quiet kubectl delete secret sartor-ui-api-key -n "$ns"
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+expect "an upgrade replaces a lost key" "$(replaced "$first")" new
+if error=$(helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --set ui.apiKey.existingSecret=sartor-ui-api-key 2>&1); then expect "the Secret of the chart as your own" accepted refused; fi
+grep -q "belongs to this release" <<<"$error" || expect "the Secret of the chart as your own" "$error" refused
+first=$(secret sartor-ui-api-key api-key)
+expect "the refused upgrade keeps the key" "$([ -z "$first" ] || echo kept)" kept
+sql "UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE name = 'ui' AND expires_at > now()" >/dev/null
 quiet kubectl create job renew -n "$ns" --from=cronjob/sartor-ui-key
 quiet kubectl wait job/renew -n "$ns" --for=condition=Complete --timeout=120s
 expect "a new key before the old one expires" "$([ "$(secret sartor-ui-api-key api-key)" = "$first" ] || echo new)" new
-expect "both keys work until the UI has the new one" "$(usable)" 2
+expect "both keys work until the UI has the new one" "$([ "$(usable)" -ge 2 ] && echo both)" both
 for _ in $(seq 60); do
   [ "$(kubectl exec -n "$ns" deploy/sartor-ui -- printenv SARTOR_API_KEY 2>/dev/null)" != "$(secret sartor-ui-api-key api-key | base64 -d)" ] || break
   sleep 5
@@ -771,6 +796,11 @@ done
 expect "the UI with the new key" "$(ui_answers)" true
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" --set ui.apiKey.generate=false --wait --timeout 3m
 expect "keys after it is turned off" "$(usable)" 0
+quiet kubectl create secret generic sartor-ui-api-key -n "$ns" --from-literal=api-key=mine
+if error=$(helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" 2>&1); then expect "a key of your own" replaced refused; fi
+grep -q "there is already one that isn't from this release" <<<"$error" || expect "a key of your own" "$error" refused
+expect "a key of your own stays" "$(secret sartor-ui-api-key api-key | base64 -d)" mine
+quiet kubectl delete secret sartor-ui-api-key -n "$ns"
 expect "what is left of the key" "$(kubectl get secret,job,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
 
 step "without access to the cluster, as with Argo CD: a Job creates the Secrets"

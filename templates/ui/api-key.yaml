@@ -53,12 +53,13 @@ subjects:
 {{- end }}
 {{- $pod := include "sartor.ui.keyPod" . }}
 ---
-# Creates the first key. It isn't a hook, because Helm would run it only after the UI is ready, which needs the key. A
-# Job can't be changed, so its name changes with it.
+# Creates the first key, and with each upgrade a new one if the UI can't use the one it has. It isn't a hook, because Helm
+# would run it only after the UI is ready, which needs the key. A Job can't be changed or, with --force, replaced, so
+# each revision has its own. Argo CD always renders revision 1, so there the name only changes with the pod.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $name }}-{{ $pod | sha256sum | trunc 8 }}
+  name: {{ $name }}-{{ printf "%s-%d" $pod .Release.Revision | sha256sum | trunc 8 }}
   namespace: {{ $ns }}
   labels:
     {{- $labels | nindent 4 }}
@@ -67,7 +68,8 @@ spec:
   template:
     {{- $pod | nindent 4 }}
 ---
-# Renews the key before it expires, and revokes the old one when the UI has the new one.
+# Renews the key before it expires, and revokes the old one when the UI has the new one. It runs every hour because it also
+# replaces a key that was lost or that the database doesn't know, for example after a restore.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -76,7 +78,7 @@ metadata:
   labels:
     {{- $labels | nindent 4 }}
 spec:
-  schedule: "41 3 * * *"
+  schedule: "41 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
