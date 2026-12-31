@@ -36,10 +36,8 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.agent.forecast.kedaNamespace | default "keda" }}
           podSelector:
-            matchExpressions:
-              - key: app
-                operator: In
-                values: [keda-operator, keda-metrics-apiserver]
+            matchLabels:
+              app: keda-operator
       ports:
         - port: 8082
           protocol: TCP
