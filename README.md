@@ -744,7 +744,9 @@ agent:
 
 - **Memory:** with `agent.record.changes`, the memory limit of the agent is 512Mi in place of 256Mi, unless you changed `agent.resources`. The database gets about 160 MB for a cluster with many changes.
 - **Logs can have secrets and personal data in them.** The agent removes what looks like it before anything leaves the cluster, but nothing finds everything. Name only namespaces whose programs don't log such data. They have to exist.
+- **Which pod?** The alert has to name it in the label `pod`. For alerts that only name a workload, also turn on [`agent.collectNodes`](#what-keeps-nodes-running), so that the server knows its pods.
 - **`namespaces: ["*"]` means every namespace**, also `kube-system` and those you create later. The agent can then read the logs of every pod in the cluster. Without `namespaces`, Helm refuses `agent.logs.enabled`, so that this never happens by accident.
+- **If you install Kargo later**, the agent finds it within about 5 minutes.
 - **With `rbac.create=false`**, grant the permissions above yourself.
 - **When you turn one off**, its permissions are removed.
 
