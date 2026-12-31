@@ -136,7 +136,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 **To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`.
 
-### From 0.3.8 to 0.3.9
+### From 0.3.9 to 0.3.10
 
 **Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works.
 
@@ -144,15 +144,18 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - New: `integrations.existingSecret`, see [Integrations](#integrations), and `agent.token`, which connects [another cluster](#another-cluster) with one command.
 - New with `mode=all-in-one` and `server`: the UI [creates its own key](#the-key-of-the-ui), and Argo CD needs [no Secrets made by hand](#argo-cd). A key in `ui.apiKey.existingSecret` and your own Secrets stay in use.
 
-**To go back to chart 0.3.8 or older**, use `helm rollback`, or `helm upgrade` with your values without these. If the Atelier came from `metrics.url`, set `atelier.create` and `atelier.spec` first, or the older chart deletes it.
+**To go back to chart 0.3.9 or older**, use `helm rollback`, or `helm upgrade` with your values without these. If the Atelier came from `metrics.url`, set `atelier.create` and `atelier.spec` first, or the older chart deletes it.
 
-### From 0.3.7 to 0.3.8
+### From 0.3.7 to 0.3.9
+
+Version 0.3.8 was never published.
 
 **Without `mode`, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and new optional fields in the CRDs. The Tailoring gets `spec.autoscaling`, `spec.writeBack.autoscaler`, `status.scaling.conversion`, `status.policies`, and `id` and `autoscaling` in `status.changes[]`, and the Atelier `spec.prSettings.maxChangePercent`. `--reuse-values` works, and the default image tag stays 0.2.0.
 
 **The modes `all-in-one`, `server` and `agent` are no longer a preview.** The default is still the controller. To change to the server, follow [From the controller to the server](#from-the-controller-to-the-server). New in these modes:
 
 - [Pull requests](#pull-requests), off by default: `server.gitWriteback`.
+- A report on [what keeps nodes running](#what-keeps-nodes-running), off by default: `agent.collectNodes.enabled`, with `mode=all-in-one` or `agent`. It needs [newer images](#images) of the server and the agent. An older agent exits with `flag provided but not defined`.
 - Workloads that a [policy](#recommendations) selects are analysed without a Tailoring.
 - [Metrics from ClickHouse](#where-the-metrics-come-from) through the agent: `agent.clickhouse`.
 - [A daily backup](#backup-and-restore) of the bundled database: `postgresql.backup`.
@@ -172,7 +175,7 @@ If you already use one of the modes with a server or an agent:
 - **Upgrade the release with the server first**, then those with `mode=agent`.
 - **The agent can `list` and `watch` all namespaces now**, because an annotation on a namespace can stop pull requests. Before, it could only read `kube-system`. With `rbac.create=false`, grant it yourself.
 
-**To go back to chart 0.3.7 or older**, first set `server.gitWriteback.enabled=false`, if you had turned it on. Then use `helm rollback`, or `helm upgrade` with your values without the new ones above. The volume with the backups stays.
+**To go back to chart 0.3.7 or older**, first set `server.gitWriteback.enabled=false`, if you had turned it on. Then use `helm rollback`, or `helm upgrade` with your values without `server.gitWriteback`, `server.agents.addresses`, `agent.clickhouse`, `agent.oomPatching`, `agent.collectNodes`, `postgresql.backup` and `atelier.spec.prSettings.maxChangePercent`. The volume with the backups stays.
 
 ### From 0.3.6 to 0.3.7
 
@@ -482,7 +485,13 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor, from commit `51b994d` on. **The [key of the UI](#the-key-of-the-ui) and [Argo CD](#argo-cd) without Secrets of your own need a newer server image**, one that has the command `keys setup`. With an older one, use your own Secrets.
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. How new it has to be depends on what you use:
+
+| You use | Server and agent from commit |
+|---|---|
+| The modes, without what is below | `51b994d` |
+| [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
+| The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | One whose server has the command `keys setup`. With an older one, use your own Secrets |
 
 ```yaml
 mode: all-in-one
@@ -589,6 +598,56 @@ The server then opens pull requests, or merge requests on [GitLab](#gitlab), for
 - **To leave out some workloads or clusters**, use a policy with `"mode": "recommend"`, `spec.paused`, or the annotation `sartor.sartorproj.io/write-back: disabled` on the workload or its namespace. [Who may write to Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#who-may-write-to-git) in sartor has the rules.
 - **The state** of each pull request is in the API under `/api/v2/changes`, up to whether the workload behaves well afterwards.
 - `server.extraArgs: ["--mcp-allow-writes"]` also lets MCP clients with the role `operator` open them. The chart refuses it while `server.gitWriteback.enabled` is off.
+
+### What keeps nodes running
+
+Lower requests only save money when nodes go away. Often a single pod or setting keeps a node running. To see which ones, let the agent send what decides whether a node can be emptied:
+
+```yaml
+agent:
+  collectNodes:
+    enabled: true
+```
+
+Set it in the release that runs the agent of that cluster, so in each cluster separately. The report is in the API under `/api/v2/consolidation`, for MCP clients in the tool `get_consolidation_blockers`, and explained in [Nodes that can't be removed](https://github.com/sartorproj/sartor/blob/main/docs/consolidation.md). It needs images of the server and the agent from commit `8c71bf4` on. Those from `6b8134e` on only collect the data.
+
+**It only reads, and changes nothing:** no pod, node, disruption budget or autoscaler. It is off by default because of what the agent can read then. Every 10 minutes, it reads this in the whole cluster:
+
+| Read | Sent to the server |
+|------|--------------------|
+| Pods that haven't finished | Name, owner, node, requests, priority, times, and what decides where they can run: node selectors, affinity, tolerations, spread constraints, host ports and the kinds of their volumes |
+| Nodes | Name, allocatable resources, taints, state, and the labels that name the zone, the machine type and the node group, or that a pod selects by |
+| PodDisruptionBudgets | Name, how many pods they need and have, and which pods they apply to |
+| PersistentVolumeClaims, PersistentVolumes, CSINodes | Which volumes pods use, where those can be attached, and how many a node can have |
+| NodePools of Karpenter | Name and disruption settings |
+| The status of the Cluster Autoscaler, one ConfigMap | Names and sizes of its node groups |
+
+From the Deployments of the two autoscalers, which the agent can read anyway, it also sends their version, and the flags that decide which nodes the Cluster Autoscaler removes.
+
+**What never leaves the cluster:**
+
+- Environment variables, commands, arguments and images of your pods.
+- The names of the Secrets and ConfigMaps that pods use. The agent can't read their contents, except for that one ConfigMap.
+- Labels of pods, and where volumes are stored.
+- Annotations, except those that tell Karpenter or the Cluster Autoscaler whether they may remove a pod or node.
+
+**The permission is wider than what is sent,** because Kubernetes can't limit it to some fields: whoever has the token of the agent's service account can list whole pods, with their environment variables.
+
+- **If the Cluster Autoscaler has another namespace or `--status-config-map-name`**, set them, so that the agent may read that ConfigMap. The namespace has to exist:
+
+```yaml
+agent:
+  collectNodes:
+    enabled: true
+    clusterAutoscalerStatus:
+      namespace: cluster-autoscaler
+      name: my-status
+```
+
+- **Without some of the permissions**, the agent sends the rest, and the server lists what is missing in `missingCollectors` of the cluster in the API. Without pods or nodes, it sends nothing. New permissions count within 10 minutes, without a restart.
+- **When you turn it off**, the permissions are removed and the server deletes what the agent sent.
+
+[docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md#nodes-and-pods) in sartor has the details.
 
 ### From the controller to the server
 
@@ -768,7 +827,7 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
    ```bash
    kubectl scale -n sartor-system deploy/sartor-server --replicas=1
    ```
-4. With [sign-in](#sign-in), end all sessions and personal tokens, because the backup can have some that were ended since:
+4. **With [sign-in](#sign-in), always end all sessions and personal tokens,** because the backup can have some that were ended since. Don't rely on the server for that: it only notices a restore if Sartor wrote to Git after the backup.
 
    ```bash
    kubectl exec -n sartor-system deploy/sartor-server -- /server sessions end-all
@@ -1028,7 +1087,7 @@ kubectl delete -n sartor-system --ignore-not-found pvc/sartor-postgresql pvc/sar
 
 ### Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.
@@ -1210,6 +1269,8 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `agent.prometheus.url` / `credentialsSecret` / `insecureSkipVerify` | Metrics that the server asks for through the agent | `""` / `""` / `false` |
 | `agent.clickhouse.config` / `credentialsSecret` | The same with [ClickHouse](#where-the-metrics-come-from) | `{}` / `""` |
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
+| `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](#what-keeps-nodes-running) | `false` |
+| `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
 | `agent.replicaCount` | Replicas; only one connects | `1` |
 | `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit |
 | `namespaceOverride` | Namespace to deploy into | release namespace |

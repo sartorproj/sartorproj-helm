@@ -134,5 +134,76 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "sartor.agent.serviceAccountName" . }}
     namespace: {{ include "sartor.namespace" . }}
+{{- if ($a.collectNodes).enabled }}
+{{- $status := $a.collectNodes.clusterAutoscalerStatus | default dict }}
+{{- $statusNamespace := $status.namespace | default "kube-system" }}
+---
+# What agent.collectNodes reads, only while it is on. It changes nothing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-nodes
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "nodes", "persistentvolumeclaims", "persistentvolumes"]
+    verbs: ["list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"]
+    verbs: ["list"]
+  # Without Karpenter, this rule has no effect.
+  - apiGroups: ["karpenter.sh"]
+    resources: ["nodepools"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-nodes
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sartor.agent.fullname" . }}-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+---
+# The status of the Cluster Autoscaler, with the sizes of its node groups.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-nodes
+  namespace: {{ $statusNamespace }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $status.name | default "cluster-autoscaler-status" | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-nodes
+  namespace: {{ $statusNamespace }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "sartor.agent.fullname" . }}-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+{{- end }}
 {{- end }}
 {{- end }}

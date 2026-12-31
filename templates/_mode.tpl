@@ -334,6 +334,9 @@ securityContext:
 {{- if ($a.oomPatching).enabled }}
 - --enable-oom-patching=true
 {{- end }}
+{{- if ($a.collectNodes).enabled }}
+- --collect-nodes=true
+{{- end }}
 {{- include "sartor.targetKinds.args" . }}
 {{- with $a.extraArgs }}
 {{ toYaml . }}
@@ -367,6 +370,9 @@ the other modes, so that going back only needs that one value.
 {{- $flagName := include "sartor.flagName" . }}
 {{- if eq $flagName "enable-oom-patching" }}
 {{- fail "agent.extraArgs must not set --enable-oom-patching; use agent.oomPatching.enabled instead, which also grants the permissions" }}
+{{- end }}
+{{- if eq $flagName "collect-nodes" }}
+{{- fail "agent.extraArgs must not set --collect-nodes; use agent.collectNodes.enabled instead, which also grants the permissions" }}
 {{- end }}
 {{- if has $flagName (list "server" "server-ca-hash" "server-ca-hash-file" "server-ca-file" "token-file" "identity-secret" "prometheus-url" "prometheus-credentials-dir" "prometheus-insecure-skip-verify" "clickhouse-config" "clickhouse-credentials-dir" "target-kinds-config" "health-probe-bind-address") }}
 {{- fail (printf "agent.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
@@ -497,6 +503,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ((.Values.agent).oomPatching).enabled }}
 {{- fail "agent.oomPatching.enabled has no effect without mode=all-in-one or mode=agent. Without a mode, the controller raises memory limits: use controller.oomPatching.enabled. Or set mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ((.Values.agent).collectNodes).enabled }}
+{{- fail "agent.collectNodes.enabled has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- $wh := (.Values.server).webhooks | default dict }}
 {{- if or (($wh.encryptionKey).existingSecret) $wh.allowedNetworks $wh.deniedNetworks }}

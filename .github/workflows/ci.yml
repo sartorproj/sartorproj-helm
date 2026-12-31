@@ -7,8 +7,9 @@ on:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Each push to main has a group of its own, so that a merge doesn't cancel the publishing of the one before.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -142,6 +143,10 @@ jobs:
           path: .helm-releases/*.tgz
           include-hidden-files: true
           if-no-files-found: error
+
+      # Right after an upload, GitHub sometimes doesn't find the artifact yet.
+      - name: Wait for the artifact
+        run: sleep 15
 
       - name: Download chart artifact
         uses: actions/download-artifact@v6
