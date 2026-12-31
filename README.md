@@ -1101,7 +1101,7 @@ To go back, remove `scim`. The old rules count again then, and those for a `scim
 - **If the admin group is deleted and created again** at the identity provider, the new one isn't the admin group, also with the same `externalId`. Sign in with the recovery key and set `server.auth.adminGroup.id` to its `id` from `/api/v2/groups`, or add an access rule for it.
 - **Everything below `/scim/` has to reach the server,** see [Proxies](#proxies-in-front-of-the-ui). Groups with many members need requests of up to 8 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 8m` for ingress-nginx.
 - **After a restored backup,** the groups are empty, because somebody can be in one again that they have left since. So nobody has rights from them, also not from the admin group. Let the identity provider send **everything** again, not only what has changed. How to do that is in [the documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md#after-a-restore). Until then, the recovery key, API keys and access rules for a single person work.
-- **Before you turn SCIM on again** after it was off, run `/server sessions end-all --restored` too, and let the provider send everything. Sartor doesn't hear who leaves a group in between.
+- **Before you turn SCIM on again** after it was off, run `/server sessions end-all --restored --force`, and let the provider send everything. Sartor doesn't hear who leaves a group in between.
 
 #### MCP clients
 
