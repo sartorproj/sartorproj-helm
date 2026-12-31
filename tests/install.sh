@@ -805,7 +805,7 @@ browser() { # <path> [wget arguments], through the UI as a browser on its page d
 signed_out() {
   quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
   expect "$1: people can sign in" "$(browser /auth/session | grep -c '"enabled": *true')" 1
-  expect "$1: nobody gets in without it" "$(browser /clusters | grep -c ' 401 ')" 1
+  expect "$1: nobody gets in without it" "$(browser /clusters | grep -c '^ .* 401 ')" 1
   expect "$1: usable keys of the UI" "$(usable)" 0
   expect "$1: what is left of the key" "$(kubectl get secret,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
 }
