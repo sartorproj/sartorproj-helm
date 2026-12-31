@@ -428,6 +428,13 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-allowed-networks="}
       - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-denied-networks="}
+      - notContains: {path: "spec.template.spec.initContainers[0].args", content: "--public-url="}
+  - it: "checks in the prepare Job whether the image knows --public-url, without the address"
+    set: {server.publicUrl: "https://sartor.example.com"}
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: "--public-url="}
   - it: "leaves the encryption key to the Job without access to the cluster"
     set: {server.webhooks.encryptionKey.existingSecret: ""}
     template: server/encryption-key.yaml

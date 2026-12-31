@@ -815,6 +815,12 @@ refuses() { # <what> <message> <helm arguments>
   echo "ok   $1 is refused"
 }
 refuses "half a Secret" "SARTOR_SLACK_BOT_TOKEN is missing or empty" --set integrations.existingSecret=half
+older=(--set-string server.image.tag=169b3ff --set server.publicUrl=https://sartor.example.com) # doesn't know --public-url
+running() { kubectl get deploy sartor-server -n "$ns" -o 'jsonpath={.metadata.generation}/{.spec.template.spec.containers[0].image}'; }
+before=$(running)
+refuses "an older server with server.publicUrl" "pre-upgrade hooks failed" "${older[@]}" --timeout 2m
+grep -q "not defined: -public-url" <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-image 2>/dev/null)" || expect "the log of the Job" "" "not defined: -public-url"
+expect "the server after the refused upgrade" "$(running)" "$before"
 refuses "a missing namespace for logs" "there is no namespace shpo" "${collecting[@]}" --set 'agent.logs.namespaces={shpo}'
 agent_reads() { # <logs in apps> <logs in default> <changes> <Kargo>
   local user="system:serviceaccount:$ns:sartor-agent" log=(get pods --subresource=log)

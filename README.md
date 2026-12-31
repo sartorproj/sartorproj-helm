@@ -185,7 +185,10 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.10 to 0.3.12
 
-**Nothing has to be done and nothing changes.** Without the new settings, the rendered resources are the same except for the chart version in their labels, and `--reuse-values` works. One check is stricter: if the Secret in `integrations.existingSecret` has only some of the keys that a tool needs, Helm says which one is missing. The server left out such a tool before, and only logged it.
+**For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels and the CRD of the Atelier, which gets the optional `metricsSource.datadog`. `--reuse-values` works. There are two exceptions:
+
+- **With `crds.install=false`:** apply `files/crds` yourself.
+- **A Secret in `integrations.existingSecret` that has only some of the keys that a tool needs now stops the upgrade.** An example is `SARTOR_SLACK_CHANNEL` without `SARTOR_SLACK_BOT_TOKEN`. It worked before: the server left the tool out and only logged it. Helm says which key is missing. Add it, or remove the other keys of that tool, which was off anyway.
 
 New, and all off by default:
 
@@ -570,7 +573,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes. With an older build, this is what works:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes, except the rows of this table with a newer commit:
 
 | You use | Server and agent from commit |
 |---|---|

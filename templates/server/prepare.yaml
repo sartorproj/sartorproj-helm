@@ -88,6 +88,9 @@ spec:
             {{- if .Values.server.webhooks.deniedNetworks }}
             - --webhook-denied-networks=
             {{- end }}
+            {{- if .Values.server.publicUrl }}
+            - --public-url=
+            {{- end }}
             - --help
           {{- include "sartor.hook.container" . | nindent 10 }}
       {{- if $commands }}
