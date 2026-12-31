@@ -39,7 +39,7 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.10 -n s
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
   --set ui.enabled=true \
-  --set-string server.image.tag=5fe83c4 --set-string agent.image.tag=5fe83c4 --set-string ui.image.tag=367aa13
+  --set-string server.image.tag=169b3ff --set-string agent.image.tag=169b3ff --set-string ui.image.tag=367aa13
 ```
 
 The image tags are only needed until there is a [release of Sartor](#images) with these modes.
@@ -477,22 +477,22 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `5fe83c4` has all that this page describes. With an older build, this is what works:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes. With an older build, this is what works:
 
 | You use | Server and agent from commit |
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
-| The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `5fe83c4`. With an older one, use your own Secrets |
+| The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 
 ```yaml
 mode: all-in-one
 cluster:
   name: production   # how this cluster is called in the database
 server:
-  image: {tag: "5fe83c4"}
+  image: {tag: "169b3ff"}
 agent:
-  image: {tag: "5fe83c4"}
+  image: {tag: "169b3ff"}
 ```
 
 Keep the quotes: without them, a tag of only digits, as some commit ids are, becomes another number. The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
@@ -500,6 +500,13 @@ Keep the quotes: without them, a tag of only digits, as some commit ids are, bec
 ```bash
 kubectl logs -n sartor-system job/sartor-prepare -c check-image
 ```
+
+**Going back to an older image** works with the same database: a newer server only adds to it, and Sartor's log says so if an older one can't use it (`this server is too old for the database`). The server from `8c71bf4` runs on a database of `169b3ff`. What the older server doesn't know stays in the database, unused, until you upgrade again:
+
+- API keys limited to namespaces, or to clusters by a pattern such as `prod-*`, see nothing.
+- Access rules don't count. Everyone has only the role of their key.
+
+Also turn off the settings that the older image doesn't know, by the table above.
 
 If this container succeeded, look at `-c check-commands`: the image is then too old only for the key of the UI or for Secrets made by the Job.
 
@@ -540,7 +547,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
      --set metrics.url=http://prometheus.monitoring.svc:9090 \
-     --set-string agent.image.tag=5fe83c4
+     --set-string agent.image.tag=169b3ff
    ```
 
    `metrics.url` is the Prometheus of that cluster. Leave it out if the server reads the metrics of all clusters in [one place](#where-the-metrics-come-from).
@@ -555,7 +562,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    ```yaml
    mode: agent
    agent:
-     image: {tag: "5fe83c4"}
+     image: {tag: "169b3ff"}
      server:
        addresses: ["grpcs://sartor.example.com:8443"]   # several are tried in this order
    ```
@@ -657,9 +664,9 @@ The server takes over what the controller knows from the status of each Tailorin
      gitWriteback: {enabled: false}
      oomPatching: {enabled: false}
    server:
-     image: {tag: "5fe83c4"}
+     image: {tag: "169b3ff"}
    agent:
-     image: {tag: "5fe83c4"}
+     image: {tag: "169b3ff"}
      oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
    postgresql:
      backup: {enabled: true}
@@ -944,7 +951,7 @@ kubectl create secret generic my-ui-key -n sartor-system \
 ```yaml
 ui:
   enabled: true
-  image: {tag: "5fe83c4"}
+  image: {tag: "169b3ff"}
   apiKey: {existingSecret: my-ui-key, generate: false}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
