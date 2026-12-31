@@ -143,6 +143,10 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+      # Right after an upload, GitHub sometimes doesn't find the artifact yet.
+      - name: Wait for the artifact
+        run: sleep 15
+
       - name: Download chart artifact
         uses: actions/download-artifact@v6
         with:

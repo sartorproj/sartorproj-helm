@@ -584,13 +584,15 @@ expect "a table that is newer than the backup" "$(sql "SELECT to_regclass('later
 cluster_is connected
 webhook_says "$readable"
 
-step "all-in-one: write-back and OOM patching"
-modes --set server.gitWriteback.enabled=true --set agent.oomPatching.enabled=true
+step "all-in-one: write-back, OOM patching and nodes"
+modes --set server.gitWriteback.enabled=true --set agent.oomPatching.enabled=true --set agent.collectNodes.enabled=true
 cluster_is connected
 expect "agent may patch Deployments" "$(allowed agent patch deployments.apps)" true
+expect "agent may list nodes" "$(allowed agent list nodes.)" true
 expect "the backups stay" "$(kubectl get pvc,cronjob -n "$ns" -o name | grep backup)" persistentvolumeclaim/sartor-postgresql-backup
 modes
 expect "agent may not patch Deployments" "$(allowed agent patch deployments.apps)" false
+expect "agent may not list nodes" "$(allowed agent list nodes.)" false
 
 step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
