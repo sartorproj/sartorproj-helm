@@ -40,6 +40,17 @@ uninstall would delete it. */}}
 {{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create")) }}
 {{- include "sartor.hook.access" (dict "ctx" . "name" $name "hook" $hook "rules" $rules) }}
 {{- end }}
+{{- $signIn := include "sartor.signIn" . }}
+{{- if $signIn }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" $name "hook" $hook "weight" "-1") | nindent 2 }}
+data:
+  config.yaml: |
+    {{- include "sartor.signIn.config" . | nindent 4 }}
+{{- end }}
 ---
 # Stops an install or upgrade before it changes anything when the server image is too old for this mode. The tag can't
 # tell, but an older image exits on the flags.
@@ -88,8 +99,31 @@ spec:
             {{- if .Values.server.webhooks.deniedNetworks }}
             - --webhook-denied-networks=
             {{- end }}
+            {{- if $signIn }}
+            - --sign-in-config=
+            - --sign-in-secrets=
+            - --audit-log-stdout
+            {{- end }}
+            {{- if (.Values.server.audit).retention }}
+            - --audit-retention=400d
+            {{- end }}
             - --help
           {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- if $signIn }}
+        # The server doesn't start with wrong settings. An identity provider that doesn't answer is only a warning.
+        - name: check-sign-in
+          args: [sign-in, check, --sign-in-config=/etc/sartor/sign-in/config.yaml, --sign-in-secrets=/etc/sartor/sign-in-secrets]
+          {{- with include "sartor.signIn.env" . | trim }}
+          env:
+            {{- . | nindent 12 }}
+          {{- end }}
+          {{- include "sartor.hook.container" . | nindent 10 }}
+          volumeMounts:
+            {{- include "sartor.signIn.volumeMounts" . | trim | nindent 12 }}
+        {{- if .Values.ui.enabled }}
+        {{- include "sartor.signIn.checkUI" . | nindent 8 }}
+        {{- end }}
+      {{- end }}
       {{- if $commands }}
       {{- if eq $last "check-commands" }}
       containers:
@@ -116,5 +150,9 @@ spec:
         - name: agent-ca
           args: [agent-ca, create, --secret, {{ include "sartor.namespace" . }}/{{ include "sartor.agents.caSecretName" . }}]
           {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- end }}
+      {{- if $signIn }}
+      volumes:
+        {{- include "sartor.signIn.volumes" (dict "ctx" . "configMap" $name "check" true) | trim | nindent 8 }}
       {{- end }}
 {{- end }}

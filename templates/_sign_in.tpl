@@ -1,0 +1,276 @@
+{{/*
+Signing in with an identity provider, from server.auth.
+*/}}
+{{- define "sartor.signIn" -}}
+{{- if ((.Values.server).auth).enabled }}true{{ end }}
+{{- end }}
+
+{{- define "sartor.signIn.configMapName" -}}
+{{- printf "%s-sign-in" (include "sartor.fullname" . | trunc 55 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "sartor.signIn.clientSecretKey" -}}
+{{- .clientSecretKey | default (printf "%s-client-secret" .id) }}
+{{- end }}
+
+{{/*
+The file for --sign-in-config.
+*/}}
+{{- define "sartor.signIn.config" -}}
+{{- $a := .Values.server.auth }}
+{{- $config := dict "publicURL" $a.publicURL "adminGroup" $a.adminGroup }}
+{{- with ($a.session).maxAge }}
+{{- $_ := set $config "session" (dict "maxAge" .) }}
+{{- end }}
+{{- with ($a.personalTokens).maxAbsence }}
+{{- $_ := set $config "personalTokens" (dict "maxAbsence" .) }}
+{{- end }}
+{{- $providers := list }}
+{{- range $a.providers }}
+{{- $providers = append $providers (merge (dict "type" (.type | default "oidc") "clientSecretFile" (include "sartor.signIn.clientSecretKey" .)) (omit . "clientSecretKey")) }}
+{{- end }}
+{{- $_ := set $config "providers" $providers }}
+{{- toYaml $config }}
+{{- end }}
+
+{{/*
+Flags of the server for signing in and for the audit log.
+*/}}
+{{- define "sartor.signIn.args" -}}
+{{- if include "sartor.signIn" . }}
+- --sign-in-config=/etc/sartor/sign-in/config.yaml
+- --sign-in-secrets=/etc/sartor/sign-in-secrets
+- --audit-log-stdout=true
+{{- end }}
+{{- with ((.Values.server).audit).retention }}
+- --audit-retention={{ . }}
+{{- end }}
+{{- end }}
+
+{{/*
+Go reads this directory besides the authorities in the image.
+*/}}
+{{- define "sartor.signIn.env" -}}
+{{- if and (include "sartor.signIn" .) .Values.server.auth.caSecret }}
+- name: SSL_CERT_DIR
+  value: /etc/sartor/sign-in-ca
+{{- end }}
+{{- end }}
+
+{{- define "sartor.signIn.volumeMounts" -}}
+{{- if include "sartor.signIn" . }}
+- name: sign-in
+  mountPath: /etc/sartor/sign-in
+  readOnly: true
+- name: sign-in-secrets
+  mountPath: /etc/sartor/sign-in-secrets
+  readOnly: true
+{{- if .Values.server.auth.caSecret }}
+- name: sign-in-ca
+  mountPath: /etc/sartor/sign-in-ca
+  readOnly: true
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+include with (dict "ctx" $ "configMap" "x"). With "check", a missing Secret is left to the check, which says so. Without it,
+the pod would only wait.
+*/}}
+{{- define "sartor.signIn.volumes" -}}
+{{- if include "sartor.signIn" .ctx }}
+- name: sign-in
+  configMap:
+    name: {{ .configMap }}
+- name: sign-in-secrets
+  secret:
+    secretName: {{ .ctx.Values.server.auth.existingSecret }}
+    {{- if .check }}
+    optional: true
+    {{- end }}
+{{- with .ctx.Values.server.auth.caSecret }}
+- name: sign-in-ca
+  secret:
+    secretName: {{ . }}
+    items:
+      - {key: ca.crt, path: ca.crt}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Container with the image of the UI that ends when every server lets people sign in. A server refuses the UI
+from before, which sends a key, and one from before refuses the UI that sends none. So the UI only changes after the
+server did. While servers are replaced, both can answer, so it asks several times.
+*/}}
+{{- define "sartor.signIn.wait" -}}
+- name: wait-for-sign-in
+  command:
+    - sh
+    - -c
+    - |
+      echo "waiting until every server lets people sign in"
+      n=0
+      while [ $n -lt 10 ]; do
+        n=$((n + 1))
+        wget -q -T 3 -O - "$SARTOR_API_URL/api/v2/auth/session" 2>/dev/null | grep -q '"enabled": *true' || n=0
+        sleep 1
+      done
+  env:
+    - name: SARTOR_API_URL
+      value: {{ include "sartor.ui.apiUrl" . | quote }}
+  {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
+{{- end }}
+
+{{/*
+An older image of the UI has no page for signing in, and hides that it needs one.
+*/}}
+{{- define "sartor.signIn.checkUI" -}}
+- name: check-ui-image
+  command:
+    - sh
+    - -c
+    - |
+      grep -rqs SARTOR_SIGN_IN /docker-entrypoint.d /etc/nginx && exit
+      echo "this image of the UI is too old for signing in: set ui.image.tag to a newer version"
+      exit 1
+  {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
+{{- end }}
+
+{{- define "sartor.signIn.uiContainer" -}}
+{{- $u := .Values.ui -}}
+image: {{ include "sartor.image" (dict "image" $u.image "ctx" $) | quote }}
+imagePullPolicy: {{ $u.image.pullPolicy }}
+terminationMessagePolicy: FallbackToLogsOnError
+{{- with $u.resources }}
+resources:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $u.securityContext }}
+securityContext:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Refuse what would stop the server, or keep everybody out.
+*/}}
+{{- define "sartor.validateSignIn" -}}
+{{- range (.Values.ui).extraEnv }}
+{{- if eq .name "SARTOR_SIGN_IN" }}
+{{- fail "ui.extraEnv must not set SARTOR_SIGN_IN; use server.auth.enabled instead, which changes the server too" }}
+{{- end }}
+{{- end }}
+{{- $retention := ((.Values.server).audit).retention }}
+{{- if and $retention (not .Values.mode) }}
+{{- fail "server.audit.retention has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- range (.Values.server).extraArgs }}
+{{- $flagName := include "sartor.flagName" . }}
+{{- if has $flagName (list "sign-in-config" "sign-in-secrets") }}
+{{- fail (printf "server.extraArgs must not set --%s; use server.auth instead, which changes the UI too" $flagName) }}
+{{- end }}
+{{- if and (eq $flagName "audit-log-stdout") (include "sartor.signIn" $) }}
+{{- fail "server.extraArgs must not set --audit-log-stdout with server.auth.enabled, which always sets it" }}
+{{- end }}
+{{- if and (eq $flagName "audit-retention") $retention }}
+{{- fail "set the time that audit events are kept only once: remove server.audit.retention, or --audit-retention in server.extraArgs" }}
+{{- end }}
+{{- end }}
+{{- if include "sartor.signIn" . }}
+{{- $a := .Values.server.auth }}
+{{- if not (include "sartor.withDatabase" .) }}
+{{- fail "server.auth.enabled needs mode=all-in-one or mode=server, where the server has a database for who signed in. Without it, the API would be open" }}
+{{- end }}
+{{- $url := $a.publicURL | default "" }}
+{{- if not (or (regexMatch "^https://[^/?#@\\s]+$" $url) (regexMatch "^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?$" $url)) }}
+{{- fail (printf "server.auth.publicURL is %q, but it has to be the address where people open Sartor, with https and without a path or a slash at the end, such as https://sartor.example.com. Only localhost works with http" $url) }}
+{{- end }}
+{{- if not $a.existingSecret }}
+{{- fail "server.auth.existingSecret is missing: the name of a Secret with the client secret of each provider and cookie-key. See \"Sign-in\" in the README" }}
+{{- end }}
+{{- if not $a.providers }}
+{{- fail "server.auth.providers needs at least one identity provider. See \"Sign-in\" in the README" }}
+{{- end }}
+{{- $ids := list }}
+{{- $keys := list }}
+{{- range $a.providers }}
+{{- if has .id $ids }}
+{{- fail (printf "server.auth.providers has two with the id %q" .id) }}
+{{- end }}
+{{- $ids = append $ids .id }}
+{{- if has .clientSecretKey (list "cookie-key" "recovery-key") }}
+{{- fail (printf "server.auth.providers: clientSecretKey can't be %s, which has another purpose" .clientSecretKey) }}
+{{- end }}
+{{- $keys = append $keys (include "sartor.signIn.clientSecretKey" .) }}
+{{- end }}
+{{- $admin := $a.adminGroup | default dict }}
+{{- if not $admin.id }}
+{{- fail "server.auth.adminGroup.id is missing: the group whose members are admins. Without it, nobody could give others rights" }}
+{{- end }}
+{{- if not (has ($admin.provider | default "") $ids) }}
+{{- fail (printf "server.auth.adminGroup.provider is %q, but it has to be the id of one in server.auth.providers: %s" ($admin.provider | default "") (join ", " $ids)) }}
+{{- end }}
+{{- if .Values.ui.enabled }}
+{{- $u := .Values.ui }}
+{{- if or $u.apiKey.existingSecret $u.apiKey.value }}
+{{- fail "with server.auth.enabled the UI must not send an API key, because everybody would be the same person: remove ui.apiKey.existingSecret and ui.apiKey.value" }}
+{{- end }}
+{{- if $u.apiUrl }}
+{{- fail "with server.auth.enabled the UI needs the server of this release: remove ui.apiUrl" }}
+{{- end }}
+{{- range $u.extraEnv }}
+{{- if has .name (list "SARTOR_API_KEY" "SARTOR_MAX_ROLE") }}
+{{- fail (printf "ui.extraEnv must not set %s with server.auth.enabled, because everybody has their own rights" .name) }}
+{{- end }}
+{{- end }}
+{{- if $u.ingress.enabled }}
+{{- $host := regexReplaceAll "^https?://|:[0-9]+$" $url "" | lower }}
+{{- $hosts := list }}
+{{- $found := false }}
+{{- range $u.ingress.hosts }}
+{{- $hosts = append $hosts .host }}
+{{- if or (not .host) (eq .host $host) (and (hasPrefix "*." .host) (eq (trimPrefix "*" .host) (regexReplaceAll "^[^.]+" $host ""))) }}
+{{- $found = true }}
+{{- end }}
+{{- end }}
+{{- if not $found }}
+{{- fail (printf "server.auth.publicURL is %s, but ui.ingress.hosts has only %s. People would come back to an address without the UI" $url (join ", " $hosts)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $a.caSecret }}
+{{- range .Values.server.extraEnv }}
+{{- if eq .name "SSL_CERT_DIR" }}
+{{- fail "server.extraEnv must not set SSL_CERT_DIR with server.auth.caSecret, which sets it" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if include "sartor.hasCluster" . }}
+{{- $ns := include "sartor.namespace" . }}
+{{- $secret := lookup "v1" "Secret" $ns $a.existingSecret }}
+{{- if not $secret }}
+{{- fail (printf "server.auth.existingSecret: there is no Secret %s in the namespace %s. Create it with the keys cookie-key and %s" $a.existingSecret $ns (join ", " $keys)) }}
+{{- end }}
+{{- $data := $secret.data | default dict }}
+{{- range $keys }}
+{{- if not (get $data . | b64dec | trim) }}
+{{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the client secret of the identity provider" $a.existingSecret .) }}
+{{- end }}
+{{- end }}
+{{- if lt (get $data "cookie-key" | b64dec | trim | len) 32 }}
+{{- fail (printf "server.auth.existingSecret: the Secret %s needs the key cookie-key with at least 32 random characters, such as the output of \"openssl rand -hex 32\"" $a.existingSecret) }}
+{{- end }}
+{{- if hasKey $data "recovery-key" }}
+{{- if lt (get $data "recovery-key" | b64dec | trim | len) 32 }}
+{{- fail (printf "server.auth.existingSecret: the key recovery-key of the Secret %s needs at least 32 random characters. Remove the key when you don't need it" $a.existingSecret) }}
+{{- end }}
+{{- end }}
+{{- with $a.caSecret }}
+{{- if not (get ((lookup "v1" "Secret" $ns .).data | default dict) "ca.crt") }}
+{{- fail (printf "server.auth.caSecret: there is no Secret %s with the key ca.crt in the namespace %s" . $ns) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

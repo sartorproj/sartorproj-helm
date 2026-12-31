@@ -75,7 +75,7 @@ jobs:
 
       - name: Render the modes with a server and an agent, and validate
         run: |
-          for values in "all-in-one.yaml" "all-in-one.yaml --set mode=server" "agent.yaml" "quick-start.yaml" "generated.yaml" "generated.yaml --set ui.enabled=false --set ui.apiKey.generate=false"; do
+          for values in "all-in-one.yaml" "all-in-one.yaml --set mode=server" "agent.yaml" "quick-start.yaml" "generated.yaml" "generated.yaml --set ui.enabled=false --set ui.apiKey.generate=false" "sign-in.yaml" "sign-in.yaml --set mode=server --set ui.enabled=false"; do
             helm template sartor . -n sartor-system -f tests/values/$values > rendered.yaml
             kubeconform -strict -summary -skip CustomResourceDefinition,Atelier rendered.yaml
           done

@@ -124,10 +124,10 @@ elsewhere.
 {{- end }}
 
 {{/*
-"true" with ui.apiKey.generate=false. The keys from before are revoked then.
+"true" with ui.apiKey.generate=false, and when people sign in. The keys from before are revoked then.
 */}}
 {{- define "sartor.ui.keyOff" -}}
-{{- if and (include "sartor.withDatabase" .) (eq (.Values.ui.apiKey.generate | toString) "false") }}true{{ end }}
+{{- if and (include "sartor.withDatabase" .) (or (include "sartor.signIn" .) (eq (.Values.ui.apiKey.generate | toString) "false")) }}true{{ end }}
 {{- end }}
 
 {{- define "sartor.ui.keyJobName" -}}
@@ -309,6 +309,10 @@ spec:
   automountServiceAccountToken: false
   {{- else }}
   serviceAccountName: {{ include "sartor.ui.keyJobName" . }}
+  {{- end }}
+  {{- if and (include "sartor.signIn" .) .Values.ui.enabled }}
+  initContainers:
+    {{- include "sartor.signIn.wait" . | nindent 4 }}
   {{- end }}
   containers:
     - name: ui-key

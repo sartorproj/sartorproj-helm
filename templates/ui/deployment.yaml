@@ -53,6 +53,11 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- $signIn := include "sartor.signIn" . }}
+      {{- if $signIn }}
+      initContainers:
+        {{- include "sartor.signIn.wait" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: ui
           image: {{ include "sartor.image" (dict "image" $u.image "ctx" $) | quote }}
@@ -67,7 +72,10 @@ spec:
                   name: {{ . }}
                   key: {{ include "sartor.ui.apiKeySecretKey" $ }}
             {{- end }}
-            {{- if include "sartor.withDatabase" . }}
+            {{- if $signIn }}
+            - name: SARTOR_SIGN_IN
+              value: "true"
+            {{- else if include "sartor.withDatabase" . }}
             - name: SARTOR_MAX_ROLE
               value: {{ $u.maxRole | quote }}
             {{- end }}
