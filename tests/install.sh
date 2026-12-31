@@ -17,7 +17,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.7}
+LAST=${LAST:-0.3.9}
 WITHOUT_MODES=${WITHOUT_MODES:-0.3.6}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
