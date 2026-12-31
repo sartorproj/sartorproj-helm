@@ -617,29 +617,6 @@ modes
 expect "agent may not patch Deployments" "$(allowed agent patch deployments.apps)" false
 expect "agent may not list nodes" "$(allowed agent list nodes.)" false
 
-step "all-in-one: changes without Git"
-policies() { kubectl get mutatingadmissionpolicies,mutatingadmissionpolicybindings -l app.kubernetes.io/part-of=sartor -o name; }
-if [ "$(kubectl version -o json | jq '.serverVersion.minor | gsub("[^0-9]"; "") | tonumber')" -ge 36 ]; then
-  apply=(-f "$here/values/apply.yaml" --set metrics=null --set server.auth.enabled=false)
-  invalid "changes without anybody who can approve" "agent.apply.enabled needs server.auth.enabled=true" "${apply[@]}"
-  # The agent alone: a server that people can sign in to needs an identity provider.
-  kubectl create namespace shop --dry-run=client -o yaml | quiet kubectl apply -f -
-  kubectl create namespace checkout --dry-run=client -o yaml | quiet kubectl apply -f -
-  helm template sartor "$CHART" -n "$ns" -f "$here/values/apply.yaml" --kube-version 1.36.0 -s templates/agent/apply.yaml >"$tmp/apply.yaml"
-  expect "agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
-  quiet kubectl apply -f "$tmp/apply.yaml"
-  expect "the admission policy" "$(policies | wc -l | tr -d ' ')" 2
-  for namespace in shop checkout; do expect "agent may resize pods in $namespace" "$(allowed agent patch pods/resize. "$namespace")" true; done
-  expect "agent may not resize pods in apps" "$(allowed agent patch pods/resize. apps)" false
-  expect "agent may not patch pods in shop" "$(allowed agent patch pods. shop)" false
-  expect "agent may not patch Deployments in shop" "$(allowed agent patch deployments.apps shop)" false
-  expect "agent may not change the admission policy" "$(allowed agent update mutatingadmissionpolicies.admissionregistration.k8s.io)" false
-  quiet kubectl delete -f "$tmp/apply.yaml"
-  expect "no admission policy" "$(policies)" ""
-else
-  invalid "changes without Git on this Kubernetes" "agent.apply.enabled needs Kubernetes 1.36 or newer" -f "$here/values/apply.yaml"
-fi
-
 step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
 expect "Deployments" "$(kubectl get deploy,statefulset -n "$ns" -o name)" deployment.apps/sartor-controller
@@ -900,6 +877,44 @@ sign_in_with "${ui[@]}"
 quiet helm uninstall sartor -n "$ns" --wait
 sign_in_with "${sign_in[@]}"
 signed_out "a new install with the old database"
+
+step "changes without Git"
+policies() { kubectl get mutatingadmissionpolicies,mutatingadmissionpolicybindings -l app.kubernetes.io/part-of=sartor -o name | wc -l | tr -d ' '; }
+apply=("${sign_in[@]}" --set server.gitWriteback.enabled=true --set agent.apply.enabled=true --set 'agent.apply.namespaces={shop,checkout}'
+  --set 'agent.extraArgs={--metrics-bind-address=:8080,--metrics-secure=false}')
+if [ "$(kubectl version -o json | jq '.serverVersion.minor | gsub("[^0-9]"; "") | tonumber')" -lt 36 ]; then
+  invalid "an older Kubernetes" "agent.apply.enabled needs Kubernetes 1.36 or newer" "${apply[@]}"
+else
+  invalid "a server where nobody can sign in" "agent.apply.enabled needs server.auth.enabled=true" "${apply[@]}" --set server.auth.enabled=false
+  for namespace in shop checkout; do quiet kubectl create namespace "$namespace"; done
+  expect "off: agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  sign_in_with "${apply[@]}"
+  expect "on: the admission policy and its binding" "$(policies)" 2
+  for namespace in shop checkout; do expect "on: agent may resize pods in $namespace" "$(allowed agent patch pods/resize. "$namespace")" true; done
+  expect "on: agent may not resize pods in apps" "$(allowed agent patch pods/resize. apps)" false
+  expect "on: agent may not patch pods in shop" "$(allowed agent patch pods. shop)" false
+  expect "on: agent may not patch Deployments in shop" "$(allowed agent patch deployments.apps shop)" false
+  expect "on: agent may not list nodes" "$(allowed agent list nodes.)" false
+  expect "on: agent may not change the policy" "$(allowed agent update mutatingadmissionpolicies.admissionregistration.k8s.io)" false
+  accepted() { # <0 or 1>, whether the agent finds the policy as its own version needs it
+    for _ in $(seq 60); do
+      pod=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=sartor-agent --field-selector status.phase=Running -o 'jsonpath={.items[0].metadata.name}')
+      found=$(kubectl get --raw "/api/v1/namespaces/$ns/pods/$pod:8080/proxy/metrics" 2>/dev/null | sed -n 's/^sartor_agent_apply_policy_installed //p' || true)
+      [ "$found" != "$1" ] || break
+      sleep 2
+    done
+    echo "$found"
+  }
+  expect "on: the agent accepts the policy" "$(accepted 1)" 1
+  sign_in_with "${apply[@]}" --set 'agent.apply.namespaces={shop}' --set agent.apply.readNodes=true
+  expect "one namespace: the agent accepts the policy" "$(accepted 1)" 1
+  expect "one namespace: agent may not resize pods in checkout" "$(allowed agent patch pods/resize. checkout)" false
+  expect "one namespace: agent may list nodes" "$(allowed agent list nodes.)" true
+  sign_in_with "${sign_in[@]}"
+  expect "off again: no admission policy" "$(policies)" 0
+  expect "off again: agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  quiet kubectl delete namespace shop checkout
+fi
 
 step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait
