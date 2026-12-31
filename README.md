@@ -45,7 +45,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.7 to 0.3.8
 
-**Without `mode`, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the new optional fields `status.policies` and `status.changes[].id` in the CRD of the Tailoring. `--reuse-values` works, and the default image tag stays 0.2.0.
+**Without `mode`, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and new optional fields in the CRD of the Tailoring: `spec.autoscaling`, `spec.writeBack.autoscaler`, `status.scaling.conversion`, `status.policies`, and `id` and `autoscaling` in `status.changes[]`. `--reuse-values` works, and the default image tag stays 0.2.0.
 
 **The modes `all-in-one`, `server` and `agent` are no longer a preview.** The default is still the controller. To change to the server, follow [From the controller to the server](#from-the-controller-to-the-server). New in these modes:
 
@@ -56,7 +56,14 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - Higher memory limits after OOM kills: `agent.oomPatching.enabled`.
 - `server.agents.addresses`, which the API shows to those who add a cluster.
 
-If you already use one of these modes:
+**With an image that has [fixed scaling targets](#hpas-and-keda)**, in every mode with it, also the controller:
+
+- **Some limits rise.** When an HPA or ScaledObject already has a fixed cpu or memory target (`AverageValue`), a recommended limit stays at least 20% above it, but not above the current limit. A memory request that follows the limit rises too. With write-back on, this can open pull requests.
+- **The condition `ScalingPointShifted` is `True` more often**, so an alert on it can fire more.
+- **`spec.autoscaling` takes effect at once.** `utilizationTargets: convert` lets pull requests change scaling targets, and `cpuRequestFloor: scalingPoint` can raise the recommended cpu request. Nothing sets them by default.
+- **A pull request changes each value by at most 50%** when neither the FitProfile nor a policy sets `maxChangePercent`. Larger changes take several pull requests.
+
+If you already use one of the modes with a server or an agent:
 
 - **Set newer image tags in the same upgrade.** The chart needs a server that can open pull requests, also when that is off. With an older one, [the Job before the upgrade](#images) fails and nothing changes.
 - **Upgrade the release with the server first**, then those with `mode=agent`.
@@ -306,6 +313,43 @@ flux:
 - **Atelier:** the value also sets `spec.flux.enabled` in the Atelier that the chart creates. With `atelier.create=false`, set that field in your own Atelier; the value then only grants the permission.
 - **Flux doesn't have to be installed.** Without its CRDs, a Tailoring whose workload has the labels of Flux gets a note, and everything else works.
 - It applies from the next analysis of each Tailoring.
+
+## HPAs and KEDA
+
+A target such as 70% cpu is a percentage of the request, so with a lower request pods are added earlier. Sartor sizes requests with that in mind. It can also replace the percentage with the amount it stands for, in the same commit as the new requests: 70% of `500m` becomes a fixed `350m`. **This is off by default, and needs no value of the chart and no other permission.** The default image, 0.2.0, can't do it and ignores the settings.
+
+For one workload, set it in the Tailoring:
+
+```yaml
+spec:
+  autoscaling:
+    utilizationTargets: convert
+  writeBack:
+    type: raw
+    repository: org/repo
+    path: apps/my-app/deployment.yaml
+    autoscaler:
+      path: apps/my-app/hpa.yaml # only when it is in another file
+```
+
+With a [server](#server-and-agents), a policy sets it for many workloads:
+
+```bash
+curl -X PUT -H "Authorization: Bearer $SARTOR_API_KEY" -H "If-None-Match: *" \
+  http://localhost:8080/api/v2/policies/fixed-scaling-targets -d '{
+    "priority": 200,
+    "scope": {"include": [{"clusters": ["production"], "namespaces": ["shop"]}]},
+    "settings": {"autoscaling": {"utilizationTargets": "convert"}},
+    "mode": "write"
+  }'
+```
+
+- **Look first at what it would change.** By default it is only shown: with the controller in `status.scaling.conversion` of the Tailoring, with a server and agents in `autoscaling` of the workload in the API. `GET /api/v2/workloads?convertible=true` lists these workloads. For nearly idle workloads, [`convert` can recommend more](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#converting-can-recommend-more) than the default.
+- **It changes pull requests only with [write-back](#safe-defaults) on.** Otherwise the recommendation stays as it is.
+- **The file of the autoscaler** is in `writeBack.autoscaler`, for a workload without a Tailoring in the `writeBack` of its override. Helm charts have to take the whole list of metrics, not only a percentage. When Sartor can't change a target, it says why in the same places.
+- **To turn it off**, set `keep` before you revert a merged pull request. Otherwise Sartor proposes the same change again.
+
+All rules are in [the documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#autoscalingpolicy).
 
 ## Server and agents
 
