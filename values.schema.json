@@ -645,7 +645,8 @@
           "properties": {
             "existingSecret": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
             "existingSecretKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$" },
-            "value": { "type": "string" }
+            "value": { "type": "string" },
+            "generate": { "type": "boolean" }
           }
         },
         "maxRole": {

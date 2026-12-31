@@ -85,6 +85,9 @@ UI
   kubectl port-forward -n {{ $ns }} svc/{{ include "sartor.ui.fullname" . }} {{ .Values.ui.service.port }}
   Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy
   gives the API to anyone who can reach the UI. Never expose it publicly.
+{{- if include "sartor.ui.generatesKey" . }}
+  Its API key is in Secret {{ include "sartor.ui.apiKeySecretName" . }}, can only read, and is renewed by the CronJob {{ include "sartor.ui.keyJobName" . }}.
+{{- end }}
 {{- end }}
 {{- if ne $mode "agent" }}
 
@@ -109,7 +112,8 @@ Next steps
 {{- end }}
 {{- end }}
 {{- if and (include "sartor.serverEnabled" .) (.Values.server.autoDiscover | default dict).enabled }}
-  3. Discovery shows what every workload could save, in the UI and the API. The first scan can take 6 minutes to start.
+  3. Discovery shows what every workload could save, in the UI and the API. The first scan starts when Sartor
+     knows your metrics.
      For pull requests, create a Tailoring for a workload, or a policy for many.
 {{- else }}
   3. Create a FitProfile and a Tailoring per workload. Start with spec.paused: true to review recommendations first.

@@ -101,6 +101,40 @@ template and helm lint have none, and then checks of what exists are left out.
 {{- end }}
 
 {{/*
+"true" when a Job creates the Secrets with the password of the database and the
+encryption key. The chart can only keep those it generates itself when it can
+read them again.
+*/}}
+{{- define "sartor.postgresql.passwordFromJob" -}}
+{{- if and (include "sartor.postgresql.enabled" .) (not .Values.postgresql.auth.existingSecret) (not (include "sartor.hasCluster" .)) }}true{{ end }}
+{{- end }}
+
+{{- define "sartor.encryptionKey.fromJob" -}}
+{{- if and (include "sartor.withDatabase" .) (not .Values.server.webhooks.encryptionKey.existingSecret) (not (include "sartor.hasCluster" .)) }}true{{ end }}
+{{- end }}
+
+{{/*
+"true" when a Job creates and renews the key of the UI: with a database, unless
+it is turned off, there is a key of your own or the UI belongs to a server
+elsewhere.
+*/}}
+{{- define "sartor.ui.generatesKey" -}}
+{{- $u := .Values.ui }}
+{{- if and $u.enabled (include "sartor.withDatabase" .) (not (include "sartor.ui.keyOff" .)) (not (or $u.apiKey.existingSecret $u.apiKey.value $u.apiUrl)) }}true{{ end }}
+{{- end }}
+
+{{/*
+"true" with ui.apiKey.generate=false. The keys from before are revoked then.
+*/}}
+{{- define "sartor.ui.keyOff" -}}
+{{- if and (include "sartor.withDatabase" .) (eq (.Values.ui.apiKey.generate | toString) "false") }}true{{ end }}
+{{- end }}
+
+{{- define "sartor.ui.keyJobName" -}}
+{{- printf "%s-ui-key" (include "sartor.fullname" . | trunc 45 | trimSuffix "-") }}
+{{- end }}
+
+{{/*
 Validate metrics, agent.token and integrations. Messages about metrics.url leave
 the value out when it can hold a password.
 */}}
@@ -259,4 +293,45 @@ are checked, and a name such as prometheus.example only if that namespace exists
 {{- fail (printf "metrics.url: the Service %s in the namespace %s has no port %s. It has %s" $name $ns $port (join ", " $ports)) }}
 {{- end }}
 {{- end }}
+{{- end }}
+
+{{/*
+Pod that creates or renews the key of the UI, or revokes it when it is off.
+*/}}
+{{- define "sartor.ui.keyPod" -}}
+{{- $off := include "sartor.ui.keyOff" . }}
+metadata:
+  labels:
+    {{- include "sartor.selectorLabels" (dict "ctx" . "component" "ui-key") | nindent 4 }}
+spec:
+  {{- include "sartor.hook.podSpec" . | nindent 2 }}
+  {{- if $off }}
+  automountServiceAccountToken: false
+  {{- else }}
+  serviceAccountName: {{ include "sartor.ui.keyJobName" . }}
+  {{- end }}
+  containers:
+    - name: ui-key
+      {{- if $off }}
+      args: [keys, setup, --revoke, --timeout=4m]
+      {{- else }}
+      args: [keys, setup, --secret, {{ include "sartor.namespace" . }}/{{ include "sartor.ui.apiKeySecretName" . }}]
+      {{- end }}
+      env:
+        {{- include "sartor.database.env" . | trim | nindent 8 }}
+      {{- include "sartor.hook.container" . | nindent 6 }}
+      {{- if include "sartor.databaseCASecret" . }}
+      volumeMounts:
+        - name: database-ca
+          mountPath: /etc/sartor/database
+          readOnly: true
+      {{- end }}
+  {{- with include "sartor.databaseCASecret" . }}
+  volumes:
+    - name: database-ca
+      secret:
+        secretName: {{ . }}
+        items:
+          - {key: ca.crt, path: ca.crt}
+  {{- end }}
 {{- end }}

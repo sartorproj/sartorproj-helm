@@ -11,6 +11,7 @@
 # the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
 # a network plugin with network policies. AGENT_IMAGE is the tag of server and agent
 # images that support mode=all-in-one, server and agent (defaults to SARTOR_COMMIT).
+# UI_IMAGE is the tag of a UI image for them.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,6 +25,7 @@ image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
 NETWORK_POLICIES=${NETWORK_POLICIES:-true}
 AGENT_IMAGE=${AGENT_IMAGE:-$image}
+UI_IMAGE=${UI_IMAGE:-367aa13}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings)
@@ -741,9 +743,57 @@ quiet helm install sartor "$CHART" -n "$ns" "${start[@]}" --wait --timeout 3m
 expect "Atelier" "$(atelier '{.spec.prometheus.url} {.spec.gitProvider.type}/{.spec.gitProvider.secretRef.name}')" "http://metrics.apps.svc:9090 github/sartor-git"
 expect "integrations" "$(kubectl get deploy sartor-server -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].envFrom[*].secretRef.name}')" integrations
 cluster_is connected
+
+step "quick start: the UI gets a key, which is renewed and revoked"
+ui=(--set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE")
+usable() { sql "SELECT count(*) FROM api_keys WHERE name = 'ui' AND revoked_at IS NULL AND expires_at > now()"; }
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+ui_answers() {
+  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
+  kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -O- http://127.0.0.1:5173/api/v2/clusters | jq -r '[.. | .name? | strings] | index("local") != null'
+}
+expect "the API answers the UI" "$(ui_answers)" true
+expect "the key can only read" "$(sql "SELECT role FROM api_keys WHERE name = 'ui'")" viewer
+first=$(secret sartor-ui-api-key api-key)
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
+expect "the key after an upgrade" "$(secret sartor-ui-api-key api-key)" "$first"
+sql "UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE name = 'ui'" >/dev/null
+quiet kubectl create job renew -n "$ns" --from=cronjob/sartor-ui-key
+quiet kubectl wait job/renew -n "$ns" --for=condition=Complete --timeout=120s
+expect "a new key before the old one expires" "$([ "$(secret sartor-ui-api-key api-key)" = "$first" ] || echo new)" new
+expect "both keys work until the UI has the new one" "$(usable)" 2
+for _ in $(seq 60); do
+  [ "$(kubectl exec -n "$ns" deploy/sartor-ui -- printenv SARTOR_API_KEY 2>/dev/null)" != "$(secret sartor-ui-api-key api-key | base64 -d)" ] || break
+  sleep 5
+done
+expect "the UI with the new key" "$(ui_answers)" true
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" --set ui.apiKey.generate=false --wait --timeout 3m
+expect "keys after it is turned off" "$(usable)" 0
+expect "what is left of the key" "$(kubectl get secret,job,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
+
+step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait
+secrets=(sartor-postgresql sartor-encryption-key sartor-agent-ca)
+prepare() { # <state of the Job>
+  quiet kubectl delete job/sartor-prepare -n "$ns" --ignore-not-found
+  KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s templates/server/prepare.yaml 2>/dev/null | quiet kubectl apply -n "$ns" -f -
+  quiet kubectl wait job/sartor-prepare -n "$ns" --for="condition=$1" --timeout=120s
+}
+values() { kubectl get secret "${secrets[@]}" -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .data}]' | sha256sum; }
+quiet kubectl delete pvc/sartor-postgresql "${secrets[@]/#/secret/}" -n "$ns"
+prepare Complete
+before=$(values)
+prepare Complete
+expect "the Secrets after another run" "$(values)" "$before"
+quiet kubectl delete secret/sartor-encryption-key -n "$ns"
+prepare Failed
+grep -q "with the encryption key is gone" <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c secrets 2>/dev/null)"
+expect "no new key for a lost one" "$(kubectl get secret sartor-encryption-key -n "$ns" --ignore-not-found -o name)" ""
+KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s templates/server/prepare.yaml 2>/dev/null | quiet kubectl delete -n "$ns" --ignore-not-found -f -
+quiet kubectl create secret generic sartor-encryption-key -n "$ns" --from-literal=key=x
+
 quiet kubectl delete service/metrics -n apps
-quiet kubectl delete pvc/sartor-postgresql secret/integrations secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
+quiet kubectl delete secret/integrations secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 reset
 echo
 echo "All checks passed."

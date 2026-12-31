@@ -22,6 +22,11 @@ spec:
             matchLabels:
               {{- include "sartor.selectorLabels" (dict "ctx" . "component" "setup") | nindent 14 }}
         {{- end }}
+        {{- if or (include "sartor.ui.generatesKey" .) (include "sartor.ui.keyOff" .) }}
+        - podSelector:
+            matchLabels:
+              {{- include "sartor.selectorLabels" (dict "ctx" . "component" "ui-key") | nindent 14 }}
+        {{- end }}
         {{- if (.Values.postgresql.backup).enabled }}
         - podSelector:
             matchLabels:
