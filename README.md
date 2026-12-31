@@ -94,7 +94,7 @@ integrations:
 |---|---|---|
 | Slack | `SARTOR_SLACK_BOT_TOKEN` | `SARTOR_SLACK_CHANNEL` |
 | Microsoft Teams | `SARTOR_TEAMS_WEBHOOK_URL` | |
-| Datadog, for logs | `SARTOR_DATADOG_SITE`, `SARTOR_DATADOG_API_KEY`, `SARTOR_DATADOG_APP_KEY` | `SARTOR_DATADOG_CLUSTER_TAG` |
+| Datadog, for logs. The application key needs the scope `logs_read_data` | `SARTOR_DATADOG_SITE`, `SARTOR_DATADOG_API_KEY`, `SARTOR_DATADOG_APP_KEY` | `SARTOR_DATADOG_CLUSTER_TAG` |
 | Alertmanager | `SARTOR_ALERTMANAGER_TOKEN`, 32 random characters or more | `SARTOR_ALERTMANAGER_TOKEN_PREVIOUS`, `SARTOR_ALERTMANAGER_CLUSTER_LABEL`, `SARTOR_ALERTMANAGER_CLUSTER` |
 | incident.io | `SARTOR_INCIDENTIO_SIGNING_SECRET` | `SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS`, `SARTOR_INCIDENTIO_API_KEY`, `SARTOR_INCIDENTIO_CLUSTER_LABEL`, `SARTOR_INCIDENTIO_CLUSTER` |
 | PagerDuty | `SARTOR_PAGERDUTY_SIGNING_SECRET` | `SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS`, `SARTOR_PAGERDUTY_API_KEY`, `SARTOR_PAGERDUTY_REGION` (`us` or `eu`) |
@@ -129,7 +129,7 @@ The chart only has a NetworkPolicy for its PostgreSQL, and limits nothing else. 
 | Out | PagerDuty, with an API key | `api.pagerduty.com`, or `api.eu.pagerduty.com` with the region `eu`, port 443 |
 | Out | Services in your network or cluster that Sartor calls, such as a webhook receiver or Prometheus | Their pods or addresses, and the port of the pod, not of the Service |
 
-A NetworkPolicy can't name hosts, and the addresses of these services change. Allow port 443 to all public addresses, or use a proxy or a network plugin that knows host names. The agent needs none of this: it only connects to the server, the Kubernetes API and the metrics in its cluster.
+A NetworkPolicy can't name hosts, and the addresses of these services change. Allow port 443 to all public addresses, or use a network plugin that knows host names. Sartor doesn't use a proxy for them. The agent needs none of this: it only connects to the server, the Kubernetes API and the metrics in its cluster.
 
 ### Argo CD
 
@@ -452,13 +452,13 @@ atelier:
       datadog:
         site: datadoghq.eu
         secretRef: {name: datadog}
-        clusterTag: kube_cluster_name   # If the organization has several clusters
+        clusterTag: kube_cluster_name   # Recommended, and required for several clusters
     gitProvider:
       type: github
       secretRef: {name: sartor-git}
 ```
 
-The application key needs the scope `timeseries_query`. Leave `metrics.url` out, because the site is the address, and `server.autoDiscover.enabled` too: Datadog can't list workloads. With `clusterTag`, every Tailoring needs `spec.target.cluster`. These keys are only for metrics; for the logs in Datadog, see [Integrations](#integrations). [docs/datadog.md](https://github.com/sartorproj/sartor/blob/main/docs/datadog.md) in sartor says what Datadog can't tell.
+The application key needs the scope `timeseries_query`. Leave `metrics.url` out, because the site is the address, and `server.autoDiscover.enabled` too: Datadog can't list workloads. Set `clusterTag` also with one cluster: without it, Sartor reads nothing as soon as metrics of a second cluster, or some without the name of a cluster, arrive. Every Tailoring then needs `spec.target.cluster`. All metrics need the tag `kube_cluster_name`, which `DD_CLUSTER_NAME` sets in the agents of Datadog. These keys are only for metrics; for the logs in Datadog, see [Integrations](#integrations). [docs/datadog.md](https://github.com/sartorproj/sartor/blob/main/docs/datadog.md) in sartor says what Datadog can't tell.
 
 ### What to know
 
