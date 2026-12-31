@@ -1,0 +1,97 @@
+{{- if and (include "sartor.agentEnabled" .) (.Values.agent.forecast).enabled }}
+# Pull requests write this name and port into ScaledObjects, so they are the same for every release and must stay.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sartor-forecast
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sartor.agent.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: forecast
+      port: 8082
+      targetPort: forecast
+      protocol: TCP
+---
+# The forecasts need no login, so only KEDA may read them. All other ports stay open to everyone, as without this policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sartor-forecast
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sartor.agent.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.agent.forecast.kedaNamespace | default "keda" }}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [keda-operator, keda-metrics-apiserver]
+      ports:
+        - port: 8082
+          protocol: TCP
+    - ports:
+        # The probes by themselves too, because some network plugins ignore endPort.
+        - port: 8081
+          protocol: TCP
+        - port: 1
+          endPort: 8081
+          protocol: TCP
+        - port: 8083
+          endPort: 65535
+          protocol: TCP
+        - port: 1
+          endPort: 65535
+          protocol: UDP
+{{- if .Values.rbac.create }}
+---
+# The stored forecasts, which a restarted agent answers from. A permission to create can't be limited to a name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sartor-agent-forecasts
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames:
+      {{- range until 8 }}
+      - sartor-agent-forecasts-{{ . }}
+      {{- end }}
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sartor-agent-forecasts
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sartor-agent-forecasts
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+{{- end }}
+{{- end }}
