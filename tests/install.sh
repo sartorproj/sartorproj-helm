@@ -762,7 +762,7 @@ if [ "$NETWORK_POLICIES" = true ]; then
   }
   forecast_of=("sartor-forecast.$ns.svc" 8082 /v1/shop/web)
   kubectl create namespace keda --dry-run=client -o yaml | quiet kubectl apply -f -
-  expect "KEDA's answer" "$(answer keda keda-operator "${forecast_of[@]}" | jq -c '[.pods, .reason]')" '[0,"NotReceived"]'
+  expect "KEDA's answer" "$(answer keda keda-operator "${forecast_of[@]}" | jq -c '[.pods, .reason]')" '[1,"NotReceived"]'
   expect "another pod in the namespace of KEDA" "$(answer keda other "${forecast_of[@]}")" nothing
   expect "a pod with the label of KEDA elsewhere" "$(answer default keda-operator "${forecast_of[@]}")" nothing
   agent=$(kubectl get pod -n "$ns" -l app.kubernetes.io/name=sartor-agent -o 'jsonpath={.items[0].status.podIP}')

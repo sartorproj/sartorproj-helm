@@ -713,6 +713,10 @@ Set it in the release that runs the agent of that cluster. It scales nothing by 
 
 Before 2.17, KEDA scales to the `fallback` after a single failed read, however high the load is. If Sartor can't tell the version, it treats it as old. After an update of KEDA, Sartor adds the `fallback` with a pull request. The oldest version that Sartor is tested with is 2.14.
 
+**Update in this order:** KEDA, the server, the agents, and only then set `forecast: write`, for a few workloads first.
+
+**Workloads that scale to zero** get no trigger. If you set `minReplicaCount: 0` or `idleReplicaCount` while the trigger is there, the workload no longer scales to zero, because the agent always answers at least 1 pod. Take the trigger out first.
+
 `enabled` needs KEDA in the same cluster, and images of the server and the agent that know `--forecast-bind-address`. For `forecast: show` and `measurePodStarts`, the images from commit `3183539` on are enough.
 
 **If Sartor shows `notRead` for the trigger**, KEDA hasn't asked for the forecast. Check in this order:
@@ -738,13 +742,14 @@ Before 2.17, KEDA scales to the `fallback` after a single failed read, however h
 - A namespace can have only one agent. The chart refuses a second one. Argo CD can't look into the cluster while it renders, and shows a `SharedResourceWarning` instead.
 - Before you move the agent to another namespace, [turn it off](#turning-it-off).
 - If KEDA has to use another address, set `agent.forecast.address`.
+- If several clusters share the file of a ScaledObject, their agents need the same address, so install them in the same namespace. Otherwise Sartor doesn't add the trigger, and shows `SharedFile`.
 
 #### Turning it off
 
 **First take the trigger out of every ScaledObject, then set `enabled: false`.** The same goes for an uninstall and for going [back to the controller](#back-to-the-controller).
 
-1. Set `forecast` to `show` or `off` in the policies and Tailorings. From then on, the agent answers 0 pods, so the forecast adds none.
-2. Merge the pull requests that take the triggers out. If you do it by hand and only cpu and memory triggers are left, take the `fallback` out in the same change, if there is one. Otherwise KEDA refuses it with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
+1. Set `forecast` to `show` or `off` in the policies and Tailorings. From then on, the agent answers 1 pod, so the forecast adds none.
+2. Merge the pull requests that take the triggers out. If you changed the `fallback` that Sartor added, it stays, and the pull request says so. With only cpu and memory triggers left, take it out in the same change, also when you do all of it by hand. Otherwise KEDA 2.17 and newer refuse the ScaledObject with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
 3. Check that this shows nothing:
 
    ```bash
