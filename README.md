@@ -45,7 +45,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.9 to 0.3.10
 
-**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works.
+**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the new optional field `spec.autoscaling.forecast` in the CRD of the Tailoring, and `--reuse-values` works.
 
 - New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, and newer images of the server and the agent. An agent that doesn't know it exits with `flag provided but not defined`.
 
