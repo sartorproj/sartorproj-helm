@@ -971,6 +971,31 @@ kubectl logs -n sartor-system job/sartor-prepare -c check-sign-in
 
 If a proxy is in front of the UI, set its number for the addresses in audit events: `server.extraArgs: ["--trusted-proxies=2"]`, which is the nginx of the UI and one Ingress controller.
 
+#### People and groups over SCIM
+
+An identity provider can also send its people and groups to Sartor. Then somebody who is disabled there loses access at once, instead of at their next sign-in. **When you turn this on, only who and what it sends counts:** nobody else can sign in with this provider, their sessions stop, and access rules for a `group` of it have no effect any more. Sartor only knows the groups after the provider has sent them, so you can't add the new rules before. API keys keep working. So plan some time without access, and keep this order:
+
+1. **At the identity provider,** prepare what it sends:
+   - The `externalId` of a person has to be what `subjectClaim` has at the sign-in, by default `sub`.
+   - The `externalId` of the admin group has to be the `id` in `server.auth.adminGroup`. Assign this group and its members to Sartor first.
+2. **Add a token and a recovery key to the Secret.** The recovery key is your way in until the groups are there:
+
+   ```bash
+   token=$(openssl rand -hex 32) key=$(openssl rand -hex 32)
+   kubectl patch secret sartor-auth -n sartor-system -p "{\"stringData\":{\"main-scim-token\":\"$token\",\"recovery-key\":\"$key\"}}"
+   echo "SCIM token: $token  Recovery key: $key"
+   ```
+3. **Turn it on** with `scim: {enabled: true}` at the provider in `server.auth.providers`, and upgrade.
+4. **Enter at the identity provider** the address `https://sartor.example.com/scim/v2/main`, where `main` is the `id` of the provider, and the token. Let it send everything.
+5. **Sign in with the recovery key.** Look at the warnings about the provider, or at `/api/v2/scim-providers`: `adminGroupProblem` says why the admin group doesn't count. Add an access rule for a `scimGroup` for each one for a `group`. `/api/v2/groups` has their ids.
+6. **Sign in as a member of the admin group.** Only when that works, remove the recovery key, as [below](#when-nobody-can-sign-in-as-admin). Delete the old rules when you are sure that you keep SCIM.
+
+To go back, remove `scim`. The old rules count again then, and those for a `scimGroup` don't.
+
+- **The token is as powerful as an admin,** because it can put people in the admin group. To replace it, add a second one, name both in `scim: {enabled: true, tokenKeys: [main-scim-token, main-scim-token-2]}`, change it at the identity provider, and remove the first.
+- **These paths have to reach the server unchanged, with the `Authorization` header:** everything below `/scim/`. The UI passes them on, so an Ingress that sends the whole host to the UI, as above, needs nothing else. It must not ask for a sign-in of its own there. Groups with many members need requests of up to 4 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 4m` for ingress-nginx.
+- **After a restored backup,** these groups give at most the role `viewer`, because somebody can be in one again that they have left since. Let the identity provider send everything again, sign in with the recovery key and confirm it with `POST /api/v2/scim-providers/main/confirm-sync`.
+
 #### When nobody can sign in as admin
 
 Add a recovery key to the Secret. You need no access to Sartor for that, only to its namespace:

@@ -538,7 +538,19 @@
                   "clientSecretKey": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$" },
                   "scopes": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
                   "subjectClaim": { "type": "string" },
-                  "groupsClaim": { "type": "string" }
+                  "groupsClaim": { "type": "string" },
+                  "scim": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": { "type": "boolean" },
+                      "tokenKeys": {
+                        "type": "array",
+                        "maxItems": 2,
+                        "items": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$" }
+                      }
+                    }
+                  }
                 }
               }
             }

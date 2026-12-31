@@ -301,3 +301,36 @@ tests:
     template: server/deployment.yaml
     asserts:
       - contains: {path: "spec.template.spec.containers[0].args", content: --audit-log-stdout=true}
+
+  - it: lets a provider send people and groups
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers:
+        - {id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true}}
+        - {id: two, issuer: "https://two.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [old, new]}}
+        - {id: off, issuer: "https://off.example.com", clientID: sartor, scim: {enabled: false, tokenKeys: [unused]}}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "scim:\n +enabled: true\n +tokenFiles:\n +- main-scim-token\n"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "tokenFiles:\n +- old\n +- new\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "unused|tokenKeys|enabled: false"}
+  - it: checks that the UI passes SCIM on
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true}}]}
+    asserts:
+      - matchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: "grep -rqs scim /etc/nginx"}
+  - it: doesn't check that without SCIM
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - notMatchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: /scim/}
+  - it: refuses a SCIM token that is something else too
+    template: controller/deployment.yaml
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [main-client-secret]}}]}
+    asserts:
+      - failedTemplate: {errorPattern: "main-client-secret has another purpose too"}
+  - it: refuses more than two SCIM tokens
+    template: controller/deployment.yaml
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [a, b, c]}}]}
+    asserts:
+      - failedTemplate: {errorPattern: "tokenKeys"}

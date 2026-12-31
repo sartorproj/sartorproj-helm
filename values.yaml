@@ -470,6 +470,8 @@ server:
       id: ""
     # -- Identity providers: id, name, type (oidc), issuer, clientID, clientSecretKey (key in existingSecret, by default
     # <id>-client-secret), scopes, subjectClaim and groupsClaim. The redirect URI is <publicURL>/api/v2/auth/callback/<id>.
+    # With scim: {enabled: true}, the provider sends people and groups, with the token in the key <id>-scim-token of
+    # existingSecret, or in up to two scim.tokenKeys. Read "People and groups over SCIM" in the README before.
     providers: []
 
   # Only used with mode=all-in-one and mode=server.

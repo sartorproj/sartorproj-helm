@@ -46,6 +46,12 @@ Mode {{ $mode }}
   {{- range .Values.server.auth.providers }}
     {{ $.Values.server.auth.publicURL }}/api/v2/auth/callback/{{ .id }}
   {{- end }}
+  {{- range .Values.server.auth.providers }}
+  {{- if (.scim).enabled }}
+  {{ .id }} sends people and groups to {{ $.Values.server.auth.publicURL }}/scim/v2/{{ .id }}. Only those count now, and access rules for a
+  "group" of it have no effect. See "People and groups over SCIM" in the README for what to do next.
+  {{- end }}
+  {{- end }}
   The chart can't check the client ID and the client secret, so sign in as a member of {{ .Values.server.auth.adminGroup.id }} now. If nobody can,
   see "When nobody can sign in as admin" in the README. For scripts, API keys still work:
 {{- else }}

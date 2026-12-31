@@ -14,6 +14,24 @@ Signing in with an identity provider, from server.auth.
 {{- end }}
 
 {{/*
+As JSON, the keys of the Secret with the SCIM tokens of a provider.
+*/}}
+{{- define "sartor.signIn.scimTokenKeys" -}}
+{{- (.scim).tokenKeys | default (list (printf "%s-scim-token" .id)) | toJson }}
+{{- end }}
+
+{{/*
+"true" when an identity provider sends people and groups.
+*/}}
+{{- define "sartor.signIn.scim" -}}
+{{- if include "sartor.signIn" . }}
+{{- range .Values.server.auth.providers }}
+{{- if (.scim).enabled }}true{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The file for --sign-in-config.
 */}}
 {{- define "sartor.signIn.config" -}}
@@ -27,7 +45,11 @@ The file for --sign-in-config.
 {{- end }}
 {{- $providers := list }}
 {{- range $a.providers }}
-{{- $providers = append $providers (merge (dict "type" (.type | default "oidc") "clientSecretFile" (include "sartor.signIn.clientSecretKey" .)) (omit . "clientSecretKey")) }}
+{{- $provider := merge (dict "type" (.type | default "oidc") "clientSecretFile" (include "sartor.signIn.clientSecretKey" .)) (omit . "clientSecretKey" "scim") }}
+{{- if (.scim).enabled }}
+{{- $_ := set $provider "scim" (dict "enabled" true "tokenFiles" (include "sartor.signIn.scimTokenKeys" . | fromJsonArray)) }}
+{{- end }}
+{{- $providers = append $providers $provider }}
 {{- end }}
 {{- $_ := set $config "providers" $providers }}
 {{- toYaml $config }}
@@ -132,9 +154,16 @@ An older image of the UI has no page for signing in, and hides that it needs one
     - sh
     - -c
     - |
-      grep -rqs SARTOR_SIGN_IN /docker-entrypoint.d /etc/nginx && exit
-      echo "this image of the UI is too old for signing in: set ui.image.tag to a newer version"
-      exit 1
+      if ! grep -rqs SARTOR_SIGN_IN /docker-entrypoint.d /etc/nginx; then
+        echo "this image of the UI is too old for signing in: set ui.image.tag to a newer version"
+        exit 1
+      fi
+      {{- if include "sartor.signIn.scim" . }}
+      if ! grep -rqs scim /etc/nginx; then
+        echo "this image of the UI doesn't pass /scim/ on to the server: set ui.image.tag to a newer version"
+        exit 1
+      fi
+      {{- end }}
   {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
 {{- end }}
 
@@ -195,6 +224,7 @@ Refuse what would stop the server, or keep everybody out.
 {{- end }}
 {{- $ids := list }}
 {{- $keys := list }}
+{{- $tokens := list }}
 {{- range $a.providers }}
 {{- if has .id $ids }}
 {{- fail (printf "server.auth.providers has two with the id %q" .id) }}
@@ -204,6 +234,14 @@ Refuse what would stop the server, or keep everybody out.
 {{- fail (printf "server.auth.providers: clientSecretKey can't be %s, which has another purpose" .clientSecretKey) }}
 {{- end }}
 {{- $keys = append $keys (include "sartor.signIn.clientSecretKey" .) }}
+{{- if (.scim).enabled }}
+{{- $tokens = concat $tokens (include "sartor.signIn.scimTokenKeys" . | fromJsonArray) }}
+{{- end }}
+{{- end }}
+{{- range $i, $token := $tokens }}
+{{- if or (has $token (list "cookie-key" "recovery-key")) (has $token $keys) (has $token (slice $tokens 0 $i)) }}
+{{- fail (printf "server.auth.providers: each SCIM token needs a key of its own in the Secret, but %s has another purpose too" $token) }}
+{{- end }}
 {{- end }}
 {{- $admin := $a.adminGroup | default dict }}
 {{- if not $admin.id }}
@@ -257,6 +295,11 @@ Refuse what would stop the server, or keep everybody out.
 {{- range $keys }}
 {{- if not (get $data . | b64dec | trim) }}
 {{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the client secret of the identity provider" $a.existingSecret .) }}
+{{- end }}
+{{- end }}
+{{- range $tokens }}
+{{- if lt (get $data . | b64dec | trim | len) 32 }}
+{{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the SCIM token, at least 32 random characters" $a.existingSecret .) }}
 {{- end }}
 {{- end }}
 {{- if lt (get $data "cookie-key" | b64dec | trim | len) 32 }}
