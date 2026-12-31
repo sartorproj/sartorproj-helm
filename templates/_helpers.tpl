@@ -208,6 +208,15 @@ because an older server exits on an unknown flag.
 - --agent-addr=:8443
 - --enable-analysis=true
 - --analysis-interval={{ $s.analysisInterval }}
+{{- if ($s.gitWriteback).enabled }}
+- --enable-git-writeback=true
+{{- end }}
+{{- with ($s.gitWriteback).prCheckInterval }}
+- --pr-check-interval={{ . }}
+{{- end }}
+{{- with ($s.agents).addresses }}
+- --agent-server-addresses={{ join "," . }}
+{{- end }}
 {{- with ($s.webhooks).allowedNetworks }}
 - --webhook-allowed-networks={{ join "," . }}
 {{- end }}
@@ -500,8 +509,12 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- $git := $atelier.spec.gitProvider | default dict }}
 {{- $writeback := .Values.controller.gitWriteback }}
-{{- if and (include "sartor.controllerEnabled" .) (eq ($git.type | default "") "gitlab") (or $writeback.enabled (eq (toString $writeback.trackPullRequests) "true")) }}
+{{- $controllerWrites := and (include "sartor.controllerEnabled" .) (or $writeback.enabled (eq (toString $writeback.trackPullRequests) "true")) }}
+{{- $serverWrites := and (include "sartor.withDatabase" .) (.Values.server.gitWriteback).enabled }}
+{{- if and (eq ($git.type | default "") "gitlab") (or $controllerWrites $serverWrites) }}
+{{- if $controllerWrites }}
 {{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "doesn't support GitLab, so every write-back fails" "feature" "atelier.spec.gitProvider.type=gitlab") }}
+{{- end }}
 {{- /* What sartor accepts. The message leaves out the value, which can hold credentials. */}}
 {{- if and $git.baseURL (not (regexMatch "(?i)^((https://)?([^\\s/?#@:\\[\\]]+|\\[[0-9a-f:.]+\\])|http://(localhost|127\\.[0-9.]+|\\[::1\\]))(:[0-9]+)?(/[^\\s?#]*)?$" (trim $git.baseURL))) }}
 {{- fail "atelier.spec.gitProvider.baseURL must be the https address of GitLab's web interface, such as https://gitlab.example.com, without credentials and query" }}

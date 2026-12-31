@@ -1,0 +1,146 @@
+{{- define "sartor.postgresql.backupJob" -}}
+{{- $p := .Values.postgresql }}
+{{- $b := $p.backup }}
+{{- $name := include "sartor.postgresql.backupName" . -}}
+backoffLimit: 3
+# A backup that hangs would block all later ones.
+activeDeadlineSeconds: 21600
+template:
+  metadata:
+    labels:
+      {{- include "sartor.selectorLabels" (dict "ctx" . "component" "postgresql-backup") | nindent 6 }}
+  spec:
+    {{- with .Values.global.imagePullSecrets }}
+    imagePullSecrets:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    restartPolicy: Never
+    automountServiceAccountToken: false
+    enableServiceLinks: false
+    {{- with $p.podSecurityContext }}
+    securityContext:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    containers:
+      - name: backup
+        image: {{ include "sartor.image" (dict "image" $p.image "ctx" $) | quote }}
+        imagePullPolicy: {{ $p.image.pullPolicy }}
+        command: [bash, /scripts/backup.sh]
+        env:
+          - name: KEEP
+            value: {{ $b.keep | quote }}
+          - name: PGHOST
+            value: {{ include "sartor.postgresql.fullname" . }}.{{ include "sartor.namespace" . }}.svc
+          - name: PGUSER
+            value: sartor
+          - name: PGDATABASE
+            value: sartor
+          - name: PGPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: {{ include "sartor.postgresql.secretName" . }}
+                key: {{ include "sartor.postgresql.secretKey" . }}
+        terminationMessagePolicy: FallbackToLogsOnError
+        {{- with $p.resources }}
+        resources:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with $p.securityContext }}
+        securityContext:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        volumeMounts:
+          - name: backup
+            mountPath: /backup
+          - name: scripts
+            mountPath: /scripts
+            readOnly: true
+          - name: tmp
+            mountPath: /tmp
+    volumes:
+      - name: backup
+        persistentVolumeClaim:
+          claimName: {{ $b.storage.existingClaim | default $name }}
+      - name: scripts
+        configMap:
+          name: {{ $name }}
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+    {{- with $p.nodeSelector }}
+    nodeSelector:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $p.affinity }}
+    affinity:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+    {{- with $p.tolerations }}
+    tolerations:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- if and (include "sartor.postgresql.enabled" .) (.Values.postgresql.backup).enabled }}
+{{- $b := .Values.postgresql.backup }}
+{{- $name := include "sartor.postgresql.backupName" . }}
+{{- $labels := include "sartor.componentLabels" (dict "ctx" . "component" "postgresql-backup") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- $labels | nindent 4 }}
+data:
+  {{- (.Files.Glob "files/postgresql/backup.sh").AsConfig | nindent 2 }}
+{{- if not $b.storage.existingClaim }}
+---
+# Kept on uninstall, also when backups are turned off.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $b.storage.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $b.storage.size }}
+{{- end }}
+{{- $job := include "sartor.postgresql.backupJob" . }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  schedule: {{ $b.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      {{- $job | nindent 6 }}
+---
+# The first backup, right away: it shows whether backups work. Many StorageClasses also create the volume only for a pod,
+# and helm --wait would wait for it until the first night. The name changes with the spec, which a Job can't change.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-{{ sha256sum $job | trunc 8 }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  {{- $job | nindent 2 }}
+{{- end }}

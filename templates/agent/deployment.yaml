@@ -1,6 +1,8 @@
 {{- if include "sartor.agentEnabled" . }}
 {{- $a := .Values.agent }}
 {{- $targetKinds := include "sartor.targetKinds.config" . }}
+{{- $clickhouse := include "sartor.agent.clickhouseConfig" . }}
+{{- $clickhouseCredentials := and $clickhouse $a.clickhouse.credentialsSecret }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,10 +17,13 @@ spec:
       {{- include "sartor.agent.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- if or $a.podAnnotations $targetKinds }}
+      {{- if or $a.podAnnotations $targetKinds $clickhouse }}
       annotations:
         {{- with $targetKinds }}
         checksum/target-kinds: {{ sha256sum . }}
+        {{- end }}
+        {{- with $clickhouse }}
+        checksum/clickhouse: {{ sha256sum . }}
         {{- end }}
         {{- with $a.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -88,6 +93,16 @@ spec:
               mountPath: /etc/sartor/prometheus
               readOnly: true
             {{- end }}
+            {{- if $clickhouse }}
+            - name: clickhouse
+              mountPath: /etc/sartor/clickhouse
+              readOnly: true
+            {{- end }}
+            {{- if $clickhouseCredentials }}
+            - name: clickhouse-credentials
+              mountPath: /etc/sartor/clickhouse-credentials
+              readOnly: true
+            {{- end }}
             {{- if $targetKinds }}
             - name: target-kinds
               mountPath: /etc/sartor/target-kinds
@@ -108,6 +123,16 @@ spec:
         - name: prometheus
           secret:
             secretName: {{ $a.prometheus.credentialsSecret }}
+        {{- end }}
+        {{- if $clickhouse }}
+        - name: clickhouse
+          configMap:
+            name: {{ include "sartor.agent.clickhouseConfigMapName" . }}
+        {{- end }}
+        {{- with $clickhouseCredentials }}
+        - name: clickhouse-credentials
+          secret:
+            secretName: {{ . }}
         {{- end }}
         {{- if $targetKinds }}
         - name: target-kinds

@@ -3,13 +3,21 @@ mode: all-in-one
 cluster: {name: production}
 server:
   image: {tag: main}
+  gitWriteback: {enabled: true, prCheckInterval: 10m}
+  agents:
+    addresses: ["grpcs://sartor.example.com:8443"]
   webhooks:
     encryptionKey: {existingSecret: sartor-encryption-key}
 agent:
   image: {tag: main}
+  oomPatching: {enabled: true}
+  clickhouse:
+    config: {url: "http://clickhouse.monitoring:8123", preset: otel, clusterAttribute: k8s.cluster.name, cluster: production}
+    credentialsSecret: clickhouse-auth
 ui:
   enabled: true
   image: {tag: main}
   apiKey: {existingSecret: sartor-ui-api-key}
 postgresql:
   auth: {existingSecret: sartor-database}
+  backup: {enabled: true}

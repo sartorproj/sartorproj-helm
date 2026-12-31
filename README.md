@@ -10,7 +10,7 @@ The chart installs:
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
 - **UI** (`ghcr.io/sartorproj/sartor-ui`): optional, off by default, requires the server.
 - **Atelier**, Sartor's configuration: optional, off by default. See [Atelier](#atelier).
-- **PostgreSQL and the agent** (`ghcr.io/sartorproj/sartor-agent`): only with `mode=all-in-one`, `server` or `agent`, a preview. See [Server and agents](#server-and-agents-preview).
+- **PostgreSQL and the agent** (`ghcr.io/sartorproj/sartor-agent`): only with `mode=all-in-one`, `server` or `agent`. See [Server and agents](#server-and-agents).
 
 ## Safe defaults
 
@@ -23,6 +23,8 @@ A default install is **recommend-only**: the controller analyses workloads and r
 | `controller.gitWriteback.trackPullRequests` | `--track-pull-requests` | same as `gitWriteback.enabled` | Read from the git provider whether Sartor's pull requests were merged or closed | none |
 | `controller.analysisInterval` | `--analysis-interval` | `6h` | How often a Tailoring is re-analysed | - |
 
+The modes with a [server and agents](#server-and-agents) only recommend by default too, and have their own values: `server.gitWriteback.enabled` and `agent.oomPatching.enabled`.
+
 The flags are always rendered explicitly, except `--track-pull-requests`, which is only passed when its value is set. `controller.extraArgs` cannot override them; the chart fails to render instead.
 
 > These three flags need a controller build that includes them (sartorproj/sartor PRs for the OOM opt-in, analysis interval and git write-back). Older controller images exit with `flag provided but not defined`.
@@ -32,7 +34,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.7 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.8 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -41,13 +43,34 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ## Upgrading
 
+### From 0.3.7 to 0.3.8
+
+**Without `mode`, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the new optional fields `status.policies` and `status.changes[].id` in the CRD of the Tailoring. `--reuse-values` works, and the default image tag stays 0.2.0.
+
+**The modes `all-in-one`, `server` and `agent` are no longer a preview.** The default is still the controller. To change to the server, follow [From the controller to the server](#from-the-controller-to-the-server). New in these modes:
+
+- [Pull requests](#pull-requests), off by default: `server.gitWriteback`.
+- Workloads that a [policy](#recommendations) selects are analysed without a Tailoring.
+- [Metrics from ClickHouse](#where-the-metrics-come-from) through the agent: `agent.clickhouse`.
+- [A daily backup](#backup-and-restore) of the bundled database: `postgresql.backup`.
+- Higher memory limits after OOM kills: `agent.oomPatching.enabled`.
+- `server.agents.addresses`, which the API shows to those who add a cluster.
+
+If you already use one of these modes:
+
+- **Set newer image tags in the same upgrade.** The chart needs a server that can open pull requests, also when that is off. With an older one, [the Job before the upgrade](#images) fails and nothing changes.
+- **Upgrade the release with the server first**, then those with `mode=agent`.
+- **The agent can `list` and `watch` all namespaces now**, because an annotation on a namespace can stop pull requests. Before, it could only read `kube-system`. With `rbac.create=false`, grant it yourself.
+
+**To go back to chart 0.3.7 or older**, first set `server.gitWriteback.enabled=false`, if you had turned it on. Then use `helm rollback`, or `helm upgrade` with your values without the new ones above. The volume with the backups stays.
+
 ### From 0.3.6 to 0.3.7
 
 **Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels and the new optional field `status.summary` in the CRD of the Tailoring, and `--reuse-values` works. The default image tag stays 0.2.0.
 
-- New: `mode=all-in-one`, `server` and `agent`, a preview with a database and for several clusters. See [Server and agents](#server-and-agents-preview). To turn it on in an existing release, use `--reset-then-reuse-values` (Helm 3.14 or later) or your values file, because `--reuse-values` leaves out the new default values.
+- New: `mode=all-in-one`, `server` and `agent`, with a database and for several clusters. In 0.3.7 they were a preview that only recommends. See [Server and agents](#server-and-agents). To turn it on in an existing release, use `--reset-then-reuse-values` (Helm 3.14 or later) or your values file, because `--reuse-values` leaves out the new default values.
 
-**To go back to chart 0.3.6 or older**, use `helm rollback`, or `helm upgrade` with your values without `mode`, `cluster`, `postgresql`, `externalDatabase`, `agent` and `server.agents`. The volume and the Secrets listed [there](#uninstall-and-going-back) stay.
+**To go back to chart 0.3.6 or older**, use `helm rollback`, or `helm upgrade` with your values without `mode`, `cluster`, `postgresql`, `externalDatabase`, `agent` and `server.agents`. The volume and the Secrets listed [there](#uninstall) stay.
 
 ### From 0.3.5 to 0.3.6
 
@@ -284,7 +307,7 @@ flux:
 - **Flux doesn't have to be installed.** Without its CRDs, a Tailoring whose workload has the labels of Flux gets a note, and everything else works.
 - It applies from the next analysis of each Tailoring.
 
-## Server and agents (preview)
+## Server and agents
 
 | `mode` | Installs | For |
 |--------|----------|-----|
@@ -295,7 +318,9 @@ flux:
 
 An agent sends the server what it needs to know about the workloads of its cluster, over a connection that it opens itself. The database keeps the history of recommendations and changes for 400 days, and API keys with roles. **The server analyses the Tailorings of all clusters with an agent**, every `server.analysisInterval` (`6h`), and the agent writes a short form of the result into `status.summary` of each. The controller doesn't run in these modes.
 
-**It is a preview: it only recommends, and its values can still change.** The chart refuses write-back, OOM patching and `--mcp-allow-writes` together with it.
+**By default it only recommends.** Turn on [pull requests](#pull-requests) and `agent.oomPatching.enabled` separately. The values of the controller for this, `controller.gitWriteback.enabled` and `controller.oomPatching.enabled`, have to be off.
+
+If the controller runs in your cluster now, see [From the controller to the server](#from-the-controller-to-the-server).
 
 ### Images
 
@@ -311,7 +336,7 @@ agent:
   image: {tag: TAG}
 ```
 
-The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't analyse yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
+The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
 
 ```bash
 kubectl logs -n sartor-system job/sartor-prepare -c check-image
@@ -364,25 +389,89 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 The Secret is only needed until the cluster is registered. The agent then has a certificate of its own in the Secret `<fullname>-agent-identity`, and renews it.
 
 - For a `wss://` address with a private certificate authority, set `agent.server.tlsCASecret` to a Secret with `ca.crt`.
-- `agent.prometheus.url` lets the server read the metrics of that cluster [through the agent](#where-the-metrics-come-from).
+- `agent.prometheus.url` or `agent.clickhouse` lets the server read the metrics of that cluster [through the agent](#where-the-metrics-come-from).
+- You can also add clusters with the API (`POST /api/v2/clusters`). It returns the commands for step 3, with the addresses in `server.agents.addresses`.
 - A cluster has one agent. More replicas are standbys.
 
 ### Recommendations
 
 The server needs an [Atelier](#atelier) in its own cluster. Its settings apply to all clusters.
 
-- **Results** are in the UI and the API, and in short form in `status.summary` of the Tailoring. `applicable` in the API is `false` with the reason `recommendOnly`, because the server doesn't write to Git yet.
+- **Results** are in the UI and the API, and in short form in `status.summary` of the Tailoring. Without [pull requests](#pull-requests), `applicable` in the API is `false` with the reason `recommendOnly`.
 - **A new Tailoring** is analysed within 10 minutes, so that many new ones don't query the metrics at once. An edited one keeps its result until its next analysis, at most `server.analysisInterval` later. Only another target counts at once.
-- **Workloads without a Tailoring** are missing in the UI and the API unless you turn on [discovery](#discovery) with `server.autoDiscover.enabled=true`. It is off by default.
+- **[Policies and overrides](https://github.com/sartorproj/sartor/blob/main/docs/policies.md)** set how many workloads are sized, and are managed with the API. The server also analyses the workloads that a policy selects and that have no Tailoring.
+- **Other workloads without a Tailoring** are missing in the UI and the API unless you turn on [discovery](#discovery) with `server.autoDiscover.enabled=true`. It is off by default.
 - **If an analysis fails**, for example because the metrics can't be read, the last result stays. The reason is in the condition `Analyzed` of the workload in the API, not in `clusters list`.
 
-**When you switch from the controller:**
+### Pull requests
 
-- There are no recommendations for a few minutes, until the agent is registered and the server has analysed.
-- `kubectl get tailoring -o yaml` still shows the last result of the controller in `status.lastAnalysis`. The current one is in `status.summary`.
-- Pull requests that the controller opened stay listed with their last state. The server doesn't follow them.
+```yaml
+server:
+  gitWriteback:
+    enabled: true
+```
 
-**When you go back to the controller,** the history keeps the server's value of that day until the controller's next analysis.
+The server then opens pull requests, or merge requests on [GitLab](#gitlab), for **all** clusters with an agent. The provider and its token come from the Atelier in the cluster of the server. The repository and the file come from each Tailoring, or for a workload without one from `writeBack` in its override. The agents know nothing about Git.
+
+- **To leave out some workloads or clusters**, use a policy with `"mode": "recommend"`, `spec.paused`, or the annotation `sartor.sartorproj.io/write-back: disabled` on the workload or its namespace. [Who may write to Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#who-may-write-to-git) in sartor has the rules.
+- **The state** of each pull request is in the API under `/api/v2/changes`, up to whether the workload behaves well afterwards.
+- `server.extraArgs: ["--mcp-allow-writes"]` also lets MCP clients with the role `operator` open them. The chart refuses it while `server.gitWriteback.enabled` is off.
+
+### From the controller to the server
+
+The server takes over what the controller knows from the status of each Tailoring: the last recommendation, the daily history, open pull requests, `sartor-ignore` and cooldowns. **Open pull requests don't have to be merged or closed before.** The CRDs, the Tailorings and the Atelier stay.
+
+1. **Before.** Check that the controller of this release has `controller.leaderElection.enabled=true`, the default, and that [no other controller](#never-a-controller-and-an-agent-in-the-same-cluster) runs. If Argo CD deploys the chart, create the [password](#the-bundled-postgresql) and the [encryption key](#the-encryption-key-of-webhooks) first. If the UI is on, turn it off until step 4.
+
+2. **Change the mode, still without pull requests:**
+
+   ```yaml
+   mode: all-in-one
+   cluster:
+     name: production              # can't be changed later without losing the history
+   controller:
+     gitWriteback: {enabled: false}
+     oomPatching: {enabled: false}
+   server:
+     image: {tag: TAG}
+   agent:
+     image: {tag: TAG}
+     oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
+   postgresql:
+     backup: {enabled: true}
+   ```
+
+   ```bash
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.8 -n sartor-system -f values.yaml --wait
+   ```
+
+   Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
+
+3. **Wait until the server has taken over**, about three minutes after the controller is gone. Every Tailoring that the controller had analysed then has the condition `HistoryImported`:
+
+   ```bash
+   kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list   # connected, without a problem
+   kubectl get tailorings -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,IMPORTED:.status.conditions[?(@.type=="HistoryImported")].status'
+   ```
+
+   `status.lastAnalysis` is gone then. The current result is in `status.summary`. The next analysis is when that of the controller would have been.
+
+4. **Create an [API key](#api-keys)**, turn the UI on with it, and look at the recommendations. The API doesn't answer without a key any more, so give your other clients one too.
+
+5. **Turn pull requests on** with `server.gitWriteback.enabled=true`, if the controller opened them before. Before the first one for a Tailoring, the server compares what it knows with Git. In this cluster, the branches keep the names that the controller gave them.
+
+**Further clusters** that have a controller: [connect](#another-cluster) them with `mode: agent` in the release that has the controller now, and otherwise in the same way. With `server.gitWriteback.enabled=true`, the server opens pull requests for a new cluster as soon as it has taken over. To look first, create a policy with `"mode": "recommend"` for that cluster and delete it later.
+
+### Back to the controller
+
+1. **Stop the writes of the server:** upgrade with `server.gitWriteback.enabled=false`, and wait until the new pod is ready. Otherwise, the server and the controller could both write for a moment.
+2. **Look at the open pull requests:**
+   - The controller finds those on branches such as `sartor/<namespace>/<name>`. It doesn't know those whose branch names the cluster, which the server uses in clusters that never had a controller. Merge or close them, or the controller opens others next to them.
+   - What you closed with `sartor-ignore` while the server was in charge isn't ignored any more. Set `spec.paused: true` in these Tailorings.
+   - Workloads that only have a policy or an override are not analysed any more. The controller needs a Tailoring.
+3. **Set `mode: controller`**, and `controller.gitWriteback.enabled` and `controller.oomPatching.enabled` as they were before. Your other settings can stay. In a cluster with `mode: agent`, remove the release with the agent if the controller has its own.
+
+The controller goes on with the history and the pull requests in the status, and analyses everything within about 10 minutes. What the server did in between is only in its database, which [stays](#uninstall). You can change to the server again at any time in the same way; it then adds what the controller did.
 
 ### Never a controller and an agent in the same cluster
 
@@ -398,9 +487,9 @@ kubectl get deploy -A -l app.kubernetes.io/name=sartor-controller
 
 What to do with that controller:
 
-- **Change that release** to `mode=all-in-one` or `mode=agent` instead of installing a second one. The CRDs and Tailorings stay.
+- **Change that release** to `mode=all-in-one` or `mode=agent` instead of installing a second one, [step by step](#from-the-controller-to-the-server). The CRDs and Tailorings stay.
 - **Or uninstall it** first. With the default `crds.keep=true`, the CRDs and Tailorings stay. An Atelier of that release is deleted with it, so set `atelier` in the release with the server.
-- If you need the controller, for example because it opens pull requests, keep it. The server then shows that cluster without analysing it.
+- **Or keep it.** The server then shows that cluster without analysing it.
 
 ### Where the metrics come from
 
@@ -408,9 +497,9 @@ The usage of each cluster comes from one of two places:
 
 | Source | Reads |
 |--------|-------|
-| `agent` | A Prometheus-compatible API that the agent reaches, at `agent.prometheus.url`. The credentials in `agent.prometheus.credentialsSecret` stay in that cluster |
+| `agent` | A Prometheus-compatible API (`agent.prometheus`) or a ClickHouse (`agent.clickhouse`) that the agent reaches. The credentials in `credentialsSecret` stay in that cluster |
 | `central` | The metrics backend of the Atelier |
-| `auto` (default) | `agent` if `agent.prometheus.url` is set, else `central` |
+| `auto` (default) | `agent` if `agent.prometheus.url` or `agent.clickhouse.config` is set, else `central` |
 
 ```bash
 server="kubectl exec -n sartor-system deploy/sartor-server -- /server"
@@ -419,8 +508,22 @@ $server clusters metrics staging --source central --label stage   # change one o
 ```
 
 - With `central` and more than one cluster, the Atelier needs `prometheus.clusterLabel` or `metricsSource.clickhouse.clusterAttribute`. The value of that label is the name of the cluster, or what `--label` says.
-- ClickHouse works only as `central`.
 - There is no fallback to the other source, because results from two of them can't be compared.
+
+**ClickHouse through the agent.** `config` has the fields of `metricsSource.clickhouse` in an [Atelier](#clickhouse-and-prices), except `secretRef`. If several clusters write to the same tables, set `clusterAttribute`, and `cluster` to the value for this one:
+
+```yaml
+agent:
+  clickhouse:
+    config:
+      url: http://clickhouse.monitoring:8123
+      preset: otel
+      clusterAttribute: k8s.cluster.name
+      cluster: staging
+    credentialsSecret: clickhouse-auth   # username and password of a read-only user
+```
+
+The server sends only the name of a query and its parameters, and the agent runs its own SQL. With `clusterAttribute`, the server gets no data of other clusters through this agent. Use the same version of Sartor for both. Set only one of `agent.prometheus.url` and `agent.clickhouse.config`.
 
 ### The certificate authority
 
@@ -430,16 +533,91 @@ It signs the certificates of the server and the agents. A Job creates it before 
 
 It is one pod with the official image, pinned by digest, and a volume of 8 GiB (`postgresql.storage`). It meets the Pod Security Standard `restricted`. Only the server and the Job that registers the agent can connect to it, if your network plugin supports network policies. The connection isn't encrypted; use an [external database](#external-database) if you need that.
 
-- **It isn't highly available and has no backup.** While it is down, the API answers with errors and agents can't connect.
+- **It isn't highly available**, and has no backup unless you [turn it on](#backup-and-restore). While it is down, the API answers with errors and agents can't connect.
 - **Password.** The chart generates one and keeps it across upgrades, in the Secret `<fullname>-postgresql`. For your own, create a Secret with the key `password` and set `postgresql.auth.existingSecret`.
 - **Argo CD, `helm template` and other tools that render without access to the cluster need `postgresql.auth.existingSecret`.** The chart can't read the generated password there, and stops instead of making a new one every time.
-- **Backup**, and restore into an empty database of a new install, while the server is scaled to 0:
+- **The size** can be raised if the StorageClass allows it. The major version of PostgreSQL stays 18, because another one can't read the files.
+
+### Backup and restore
+
+```yaml
+postgresql:
+  backup:
+    enabled: true
+    schedule: "17 2 * * *"   # daily, in the time zone of the cluster
+    keep: 7
+```
+
+A CronJob then saves the bundled database with `pg_dump` to a volume of its own, `<fullname>-postgresql-backup`, and deletes the oldest backups. It makes the first one right after the upgrade. The volume stays when you turn backups off or uninstall. See whether they work:
+
+```bash
+kubectl get jobs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
+kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup   # has the names of the backups
+```
+
+**This doesn't protect you if the whole cluster or its storage is lost.** For that, keep a copy elsewhere:
+
+- **The database:** set `postgresql.backup.storage.existingClaim` to a PersistentVolumeClaim on storage outside the cluster that the user 999 can write to. Or save it yourself:
 
   ```bash
-  kubectl exec -n sartor-system sartor-postgresql-0 -- pg_dump -U sartor --clean --if-exists sartor > sartor.sql
-  kubectl exec -i -n sartor-system sartor-postgresql-0 -- psql -U sartor -v ON_ERROR_STOP=1 --single-transaction sartor < sartor.sql
+  kubectl exec -n sartor-system sartor-postgresql-0 -- pg_dump -U sartor --no-owner sartor > sartor.sql
   ```
-- **The size** can be raised if the StorageClass allows it. The major version of PostgreSQL stays 18, because another one can't read the files.
+- **These Secrets, once, and not in the same place as the database:** `<fullname>-encryption-key` and `<fullname>-agent-ca`. They aren't in any backup. Without the first, stored webhooks can't be read, and without the second, every agent has to register again. If you set `server.webhooks.encryptionKey.existingSecret` or `server.agents.caSecret`, save those instead.
+
+  ```bash
+  kubectl get secret -n sartor-system sartor-encryption-key sartor-agent-ca -o yaml > sartor-secrets.yaml
+  ```
+
+**Restore.** This replaces everything in the database. If it fails, the database stays as it was.
+
+1. Stop the server:
+
+   ```bash
+   kubectl scale -n sartor-system deploy/sartor-server --replicas=0
+   ```
+2. Put a backup from the volume into the database. A wrong name fails and lists the backups:
+
+   ```bash
+   kubectl create job sartor-restore -n sartor-system --from=cronjob/sartor-postgresql-backup --dry-run=client -o yaml |
+     kubectl set env --local -f - RESTORE=sartor-20261231T021700Z.dump -o yaml | kubectl create -f -
+   kubectl logs -n sartor-system job/sartor-restore -f --pod-running-timeout=5m   # ends with "Restored"
+   kubectl delete -n sartor-system job/sartor-restore
+   ```
+
+   Or the file from above:
+
+   ```bash
+   { echo 'BEGIN; DROP SCHEMA public CASCADE; CREATE SCHEMA public;'; cat sartor.sql && echo 'COMMIT;'; } |
+     kubectl exec -i -n sartor-system sartor-postgresql-0 -- psql -U sartor -q -v ON_ERROR_STOP=1 sartor
+   ```
+3. Start the server again, with your number of replicas:
+
+   ```bash
+   kubectl scale -n sartor-system deploy/sartor-server --replicas=1
+   ```
+
+**After a lost cluster:**
+
+1. Create the namespace and the two Secrets from your copy.
+2. Install the chart with the same release name, namespace and values, but with `server.gitWriteback.enabled=false`. Without the old Secret of the agent, Sartor can't notice that the database is older than its last pull requests.
+3. Restore as above. The new agent isn't known in that database, so give it a new token, with your `cluster.name` instead of `production`:
+
+   ```bash
+   server="kubectl exec -n sartor-system deploy/sartor-server -- /server"
+   $server clusters token production --replace > token
+   $server agent-ca hash --dir /etc/sartor/agent-ca > ca-hash
+   kubectl create secret generic sartor-agent-token -n sartor-system --from-file=token --from-file=ca-hash \
+     --dry-run=client -o yaml | kubectl apply -f -
+   ```
+
+   `clusters list` shows it as `connected` within two minutes.
+4. Merge or close the pull requests of Sartor that were opened after the backup, and then turn `server.gitWriteback.enabled` on again.
+
+**What happens after a restore in the same cluster:**
+
+- The clusters with an agent show the problem `databaseRestored`. Sartor compares every Tailoring with Git before it writes anything for it, so pull requests from after the backup are found and none is opened twice. The problem goes away by itself. That needs the Secret `<fullname>-agent-identity` of the agent, so keep it.
+- **Check the API keys and clusters:** what was revoked after the backup is valid again. Keys that were created after it are gone, and an agent that registered after it needs a new token.
+- Policies and overrides are those of the backup.
 
 ### A lost or changed password
 
@@ -458,7 +636,7 @@ If the Secret of the chart is gone, the chart refuses to make a new password for
 
 ### The encryption key of webhooks
 
-The server encrypts the URLs and secrets of webhooks in the database with `SARTOR_ENCRYPTION_KEY`. The chart generates this key once, in the Secret `<fullname>-encryption-key`, and never changes it. Images without webhooks ignore it.
+The server encrypts the URLs and secrets of webhooks in the database with `SARTOR_ENCRYPTION_KEY`. The chart generates this key once, in the Secret `<fullname>-encryption-key`, and never changes it.
 
 - **Back the key up. A backup of the database is not enough**, because stored webhooks can't be read without it. Keep it in another place than the database backups, or who gets one can read them:
 
@@ -505,7 +683,7 @@ externalDatabase:
 - Encode special characters of the password in the URL, for example `@` as `%40`.
 - With PgBouncer, use the session mode or connect to PostgreSQL directly. The transaction mode doesn't work, because the server takes a lock while it prepares the tables.
 - After you change the Secret, restart the server.
-- Moving from the bundled database to an external one doesn't copy the data; use the backup commands above.
+- Moving from the bundled database to an external one doesn't copy the data. Save it with `pg_dump` and load the file with `psql`, as in [Backup and restore](#backup-and-restore).
 
 ### API keys
 
@@ -542,17 +720,18 @@ The key is shown only once and expires after 90 days by default (`--expires-in`)
 
 Without a database (`mode=controller`), keys from `server.apiKeySecretName` are the only kind there is, and they are all `admin` there too.
 
-### Uninstall and going back
+### Uninstall
 
-`mode=controller` brings the controller back, with the Atelier and the Tailorings as they are. Your other settings can stay. An uninstall and going back both keep the database volume, its generated password, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
+An uninstall and [going back to the controller](#back-to-the-controller) both keep the database volume, its generated password, the volume with the backups, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
 
 ```bash
-kubectl delete -n sartor-system pvc/sartor-postgresql secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity
+kubectl delete -n sartor-system --ignore-not-found pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity
 ```
 
 ### Permissions
 
-- **Agent:** `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare` and `<fullname>-setup`.
 
@@ -712,13 +891,15 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `mode` | `controller`, `all-in-one`, `server` or `agent`, see [Server and agents](#server-and-agents-preview). Empty is `controller` | `""` |
+| `mode` | `controller`, `all-in-one`, `server` or `agent`, see [Server and agents](#server-and-agents). Empty is `controller` | `""` |
 | `cluster.name` | `--cluster-name`: name of this cluster in the database. Only with `all-in-one` and `server` | `local` |
 | `postgresql.enabled` | Run PostgreSQL in the cluster, with `all-in-one` and `server` | `true` |
 | `postgresql.image.*` | The official image, pinned by digest | `18.7-trixie` |
 | `postgresql.auth.existingSecret` / `existingSecretKey` | Your own Secret with the password; empty generates one | `""` / `password` |
 | `postgresql.storage.size` / `storageClassName` | Volume | `8Gi` / default class |
-| `postgresql.networkPolicy.enabled` | Let only the server and the setup Job connect | `true` |
+| `postgresql.backup.enabled` / `schedule` / `keep` | [Backup](#backup-and-restore) of the bundled database | `false` / `17 2 * * *` / `7` |
+| `postgresql.backup.storage.existingClaim` / `size` / `storageClassName` | Volume for the backups, your own or a new one | `""` / `8Gi` / default class |
+| `postgresql.networkPolicy.enabled` | Let only the server, the setup Job and the backup connect | `true` |
 | `externalDatabase.existingSecret` / `existingSecretKey` | Secret with the URL of your own PostgreSQL, with `postgresql.enabled=false` | `""` / `url` |
 | `externalDatabase.caSecret` | Secret with `ca.crt`, its certificate authority | `""` |
 | `agent.server.addresses` | Addresses of the server, only with `mode=agent` | `[]` |
@@ -726,6 +907,8 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `agent.server.tlsCASecret` | Secret with `ca.crt` for a `wss://` address | `""` |
 | `agent.tokenSecret` | Secret with `token` and `ca-hash`, only with `mode=agent` | `<fullname>-agent-token` |
 | `agent.prometheus.url` / `credentialsSecret` / `insecureSkipVerify` | Metrics that the server asks for through the agent | `""` / `""` / `false` |
+| `agent.clickhouse.config` / `credentialsSecret` | The same with [ClickHouse](#where-the-metrics-come-from) | `{}` / `""` |
+| `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
 | `agent.replicaCount` | Replicas; only one connects | `1` |
 | `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit |
 | `namespaceOverride` | Namespace to deploy into | release namespace |
@@ -765,6 +948,9 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
 | `server.analysisInterval` | `--analysis-interval` (Go duration), only with `mode=all-in-one` and `server` | `6h` |
+| `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](#pull-requests) for all clusters with an agent, only with `mode=all-in-one` and `server` | `false` |
+| `server.gitWriteback.prCheckInterval` | `--pr-check-interval` (Go duration, at least `1m`); empty uses the server's `5m` | `""` |
+| `server.agents.addresses` | `--agent-server-addresses`: shown to those who add a cluster with the API | `[]` |
 | `server.agents.caSecret` | Your own [certificate authority](#the-certificate-authority) for agents | `""` |
 | `server.agents.service.type` / `port` / `annotations` | Service for agents that connect directly | `ClusterIP` / `8443` / `{}` |
 | `server.webhooks.encryptionKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_ENCRYPTION_KEY`, see [The encryption key of webhooks](#the-encryption-key-of-webhooks). Empty generates one | `""` / `key` |
