@@ -56,7 +56,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - Higher memory limits after OOM kills: `agent.oomPatching.enabled`.
 - `server.agents.addresses`, which the API shows to those who add a cluster.
 
-**With an image that has [fixed scaling targets](#hpas-and-keda)**, in every mode, also with only the controller:
+**With an image from commit `51b994d` of sartor on**, which has [fixed scaling targets](#hpas-and-keda), in every mode, also with only the controller:
 
 - **Some limits rise.** When an HPA or ScaledObject already has a fixed cpu or memory target (`AverageValue`), a recommended limit stays at least 20% above it, but not above the current limit. A memory request that follows the limit rises too. With write-back on, this can open pull requests.
 - **The condition `ScalingPointShifted` is `True` more often**, so an alert on it can fire more.
@@ -379,7 +379,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set the tags to a newer build:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor, from commit `51b994d` on. That commit is the one this chart is tested with, so `TAG` can be `51b994d`:
 
 ```yaml
 mode: all-in-one

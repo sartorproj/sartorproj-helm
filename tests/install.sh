@@ -6,7 +6,8 @@
 #   tests/install.sh
 #
 # CHART is the chart to test. PREVIOUS and LAST are the released versions to
-# upgrade from: the last one with the old CRDs, and the last one. RELEASED is
+# upgrade from: the last one with the old CRDs, and the last one. WITHOUT_MODES
+# is the last one that has only the controller. RELEASED is
 # the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
 # a network plugin with network policies. AGENT_IMAGE is the tag of server and agent
 # images that support mode=all-in-one, server and agent (defaults to SARTOR_COMMIT).
@@ -15,7 +16,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 CHART=${CHART:-$here/..}
 PREVIOUS=${PREVIOUS:-0.2.1}
-LAST=${LAST:-0.3.6}
+LAST=${LAST:-0.3.7}
+WITHOUT_MODES=${WITHOUT_MODES:-0.3.6}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
 # The new settings need images newer than the last release: those of the commit the CRDs come from.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
@@ -437,10 +439,10 @@ quiet kubectl delete atelier default
 quiet kubectl delete crd "${fluxes[@]}"
 quiet kubectl delete deployments,tailorings --all -n apps
 
-step "all-in-one: upgrade from $LAST, in a namespace with strict pod security"
+step "all-in-one: upgrade from $WITHOUT_MODES, in a namespace with strict pod security"
 reset
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite
-install_released "$LAST" --set server.enabled=true
+install_released "$WITHOUT_MODES" --set server.enabled=true
 agent_images=(--set-string "server.image.tag=$AGENT_IMAGE" --set-string "agent.image.tag=$AGENT_IMAGE")
 modes() { quiet helm upgrade --install sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@]}" --wait --timeout 3m "$@"; }
 secret() { kubectl get secret "$1" -n "$ns" -o "jsonpath={.data.$2}"; }
@@ -589,7 +591,7 @@ expect "the backups stay" "$(kubectl get pvc,cronjob -n "$ns" -o name | grep bac
 modes
 expect "agent may not patch Deployments" "$(allowed agent patch deployments.apps)" false
 
-step "all-in-one: back to the controller, to $LAST, and forward again"
+step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
 expect "Deployments" "$(kubectl get deploy,statefulset -n "$ns" -o name)" deployment.apps/sartor-controller
 expect "volume" "$(kubectl get pvc -n "$ns" -o name | tr '\n' ' ')" "persistentvolumeclaim/sartor-postgresql persistentvolumeclaim/sartor-postgresql-backup "
@@ -598,18 +600,21 @@ expect "password" "$(secret sartor-postgresql password)" "$generated"
 expect "data" "$(keys)" first
 cluster_is connected
 quiet helm rollback sartor 1 -n "$ns" --wait
-expect "StatefulSets of $LAST" "$(kubectl get statefulset -n "$ns" -o name)" ""
+expect "StatefulSets of $WITHOUT_MODES" "$(kubectl get statefulset -n "$ns" -o name)" ""
 modes
 expect "password after the rollback" "$(secret sartor-postgresql password)" "$generated"
 expect "encryption key after the rollback" "$(secret sartor-encryption-key key)" "$encryption"
 expect "data after the rollback" "$(keys)" first
 cluster_is connected
 
-step "all-in-one: uninstall and a new install"
+step "all-in-one: uninstall, a new install of $LAST, and an upgrade"
 quiet helm uninstall sartor -n "$ns" --wait
 # The namespace also has Secrets of the steps before.
 expect "what stays" "$(kubectl get pvc,secret -n "$ns" -o name | grep /sartor | tr '\n' ' ')" \
   "persistentvolumeclaim/sartor-postgresql persistentvolumeclaim/sartor-postgresql-backup secret/sartor-agent-ca secret/sartor-agent-identity secret/sartor-encryption-key secret/sartor-postgresql "
+install_released "$LAST" --set mode=all-in-one "${agent_images[@]}" --timeout 3m
+expect "password with $LAST" "$(secret sartor-postgresql password)" "$generated"
+cluster_is connected
 modes
 expect "password" "$(secret sartor-postgresql password)" "$generated"
 expect "data" "$(keys)" first
