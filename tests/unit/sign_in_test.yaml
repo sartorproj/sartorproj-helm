@@ -52,6 +52,7 @@ tests:
     template: ui/deployment.yaml
     asserts:
       - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-sign-in}
+      - equal: {path: "spec.template.spec.initContainers[0].env[0].value", value: "http://sartor-server.sartor-system.svc.cluster.local.:8080"}
       - equal:
           path: spec.template.spec.containers[0].env
           value:

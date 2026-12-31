@@ -117,8 +117,9 @@ server did. While servers are replaced, both can answer, so it asks several time
         sleep 1
       done
   env:
+    # With a dot at the end of the name, because wget tries the search domains first, and one of them can answer everything.
     - name: SARTOR_API_URL
-      value: {{ include "sartor.ui.apiUrl" . | quote }}
+      value: {{ regexReplaceAll "(:[0-9]+)$" (include "sartor.ui.apiUrl" .) ".${1}" | quote }}
   {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
 {{- end }}
 
