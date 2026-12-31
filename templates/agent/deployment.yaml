@@ -1,0 +1,129 @@
+{{- if include "sartor.agentEnabled" . }}
+{{- $a := .Values.agent }}
+{{- $targetKinds := include "sartor.targetKinds.config" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $a.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "sartor.agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- if or $a.podAnnotations $targetKinds }}
+      annotations:
+        {{- with $targetKinds }}
+        checksum/target-kinds: {{ sha256sum . }}
+        {{- end }}
+        {{- with $a.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      labels:
+        {{- include "sartor.agent.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: agent
+        {{- with $a.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "sartor.agent.serviceAccountName" . }}
+      {{- with $a.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "sartor.image" (dict "image" $a.image "ctx" $) | quote }}
+          imagePullPolicy: {{ $a.image.pullPolicy }}
+          args:
+            {{- include "sartor.agent.args" . | trim | nindent 12 }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- with $a.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          {{- with $a.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $a.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $a.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $a.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/secrets/sartor-agent
+              readOnly: true
+            {{- if $a.server.tlsCASecret }}
+            - name: server-tls
+              mountPath: /etc/sartor/server-tls
+              readOnly: true
+            {{- end }}
+            {{- if and $a.prometheus.url $a.prometheus.credentialsSecret }}
+            - name: prometheus
+              mountPath: /etc/sartor/prometheus
+              readOnly: true
+            {{- end }}
+            {{- if $targetKinds }}
+            - name: target-kinds
+              mountPath: /etc/sartor/target-kinds
+              readOnly: true
+            {{- end }}
+      volumes:
+        # Only needed to register. The agent looks for a new one while it runs, and it can be deleted afterwards.
+        - name: token
+          secret:
+            secretName: {{ include "sartor.agent.tokenSecretName" . }}
+            optional: true
+        {{- with $a.server.tlsCASecret }}
+        - name: server-tls
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+        {{- if and $a.prometheus.url $a.prometheus.credentialsSecret }}
+        - name: prometheus
+          secret:
+            secretName: {{ $a.prometheus.credentialsSecret }}
+        {{- end }}
+        {{- if $targetKinds }}
+        - name: target-kinds
+          configMap:
+            name: {{ include "sartor.targetKinds.configMapName" . }}
+        {{- end }}
+      {{- with $a.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -1,0 +1,68 @@
+{{- if eq (include "sartor.mode" .) "all-in-one" }}
+{{- $name := include "sartor.setup.name" . }}
+{{- $secret := include "sartor.agent.tokenSecretName" . }}
+{{- $hook := "post-install,post-upgrade,post-rollback" }}
+# Empty, so that the Job below needs no permission to create Secrets. It adds the token and the hash of the authority.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+type: Opaque
+{{- $rules := list (dict "apiGroups" (list "") "resources" (list "secrets") "resourceNames" (list $secret) "verbs" (list "get" "update")) }}
+{{- include "sartor.hook.access" (dict "ctx" . "name" $name "hook" $hook "rules" $rules) }}
+---
+# Registers the cluster of this release. Changes nothing when it is registered or was revoked.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" $name "hook" $hook) | nindent 2 }}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "sartor.selectorLabels" (dict "ctx" . "component" "setup") | nindent 8 }}
+    spec:
+      {{- include "sartor.hook.podSpec" . | nindent 6 }}
+      serviceAccountName: {{ $name }}
+      containers:
+        - name: setup
+          # Less than the time Helm waits by default, so that the log has the reason.
+          args:
+            - clusters
+            - setup
+            - --ca-dir=/etc/sartor/agent-ca
+            - --token-secret={{ include "sartor.namespace" . }}/{{ $secret }}
+            - --timeout=4m
+            - {{ .Values.cluster.name | quote }}
+          env:
+            {{- include "sartor.database.env" . | trim | nindent 12 }}
+          {{- include "sartor.hook.container" . | nindent 10 }}
+          volumeMounts:
+            - name: agent-ca
+              mountPath: /etc/sartor/agent-ca
+              readOnly: true
+            {{- if include "sartor.databaseCASecret" . }}
+            - name: database-ca
+              mountPath: /etc/sartor/database
+              readOnly: true
+            {{- end }}
+      volumes:
+        # Without the private key.
+        - name: agent-ca
+          secret:
+            secretName: {{ include "sartor.agents.caSecretName" . }}
+            items:
+              - {key: tls.crt, path: tls.crt}
+        {{- with include "sartor.databaseCASecret" . }}
+        - name: database-ca
+          secret:
+            secretName: {{ . }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- end }}
+{{- end }}

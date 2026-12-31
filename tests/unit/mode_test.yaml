@@ -1,0 +1,533 @@
+suite: Modes and the database
+release:
+  name: sartor
+  namespace: sartor-system
+set:
+  mode: all-in-one
+  server.image.tag: main
+  agent.image.tag: main
+  postgresql.auth.existingSecret: own
+  server.webhooks.encryptionKey.existingSecret: enc
+tests:
+  - it: installs nothing new by default
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: ""}
+    templates: &new
+      - postgresql/configmap.yaml
+      - postgresql/networkpolicy.yaml
+      - postgresql/pvc.yaml
+      - postgresql/secret.yaml
+      - postgresql/service.yaml
+      - postgresql/statefulset.yaml
+      - agent/deployment.yaml
+      - agent/rbac.yaml
+      - agent/setup.yaml
+      - server/agents.yaml
+      - server/encryption-key.yaml
+      - server/prepare.yaml
+      - server/deployment.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: installs nothing new with mode=controller, also with the settings of another mode
+    set:
+      mode: controller
+      cluster.name: production
+      externalDatabase.existingSecret: db
+    templates: *new
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: gives the server no database without a mode
+    set: {mode: "", server.enabled: true, server.webhooks.encryptionKey.existingSecret: ""}
+    template: server/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=local}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --agent-addr=:8443}
+      - notExists: {path: "spec.template.spec.containers[0].env"}
+      - notExists: {path: spec.template.spec.volumes}
+      - notExists: {path: spec.template.spec.terminationGracePeriodSeconds}
+  - it: refuses an unknown mode
+    set: {mode: agents}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode"}
+  - it: runs no controller in the other modes
+    templates: &controller
+      - controller/deployment.yaml
+      - controller/rbac.yaml
+      - controller/service.yaml
+      - controller/servicemonitor.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs only the agent with mode=agent
+    set: &agent
+      mode: agent
+      server.image.tag: null
+      postgresql.auth.existingSecret: ""
+      agent.server.addresses: ["grpcs://sartor.example.com:8443", "wss://sartor.example.com"]
+    templates:
+      - controller/deployment.yaml
+      - server/deployment.yaml
+      - server/agents.yaml
+      - server/prepare.yaml
+      - agent/setup.yaml
+      - postgresql/statefulset.yaml
+      - postgresql/secret.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs no agent with mode=server
+    set: {mode: server, agent.image.tag: null}
+    templates:
+      - agent/deployment.yaml
+      - agent/rbac.yaml
+      - agent/setup.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: connects the agent to the server of the release
+    template: agent/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["--server=grpcs://sartor-server-agents.sartor-system.svc:8443", --identity-secret=sartor-agent-identity]
+      - equal: {path: "spec.template.spec.volumes[0].secret", value: {secretName: sartor-agent-token, optional: true}}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+  - it: connects the agent to a server elsewhere
+    set:
+      <<: *agent
+      agent.tokenSecret: registration
+      agent.server.caHash: sha256:0123456789012345678901234567890123456789012345678901234567890123
+      agent.server.tlsCASecret: proxy-ca
+      agent.prometheus.url: http://prometheus.monitoring:9090
+      agent.prometheus.credentialsSecret: prometheus-auth
+    template: agent/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --server=grpcs://sartor.example.com:8443,wss://sartor.example.com
+            - --server-ca-hash=sha256:0123456789012345678901234567890123456789012345678901234567890123
+            - --identity-secret=sartor-agent-identity
+            - --server-ca-file=/etc/sartor/server-tls/ca.crt
+            - --prometheus-url=http://prometheus.monitoring:9090
+            - --prometheus-credentials-dir=/etc/sartor/prometheus
+      - equal: {path: "spec.template.spec.volumes[0].secret.secretName", value: registration}
+  - it: gives the agent no access to a preset that is off, nor to Flux
+    set: {targetKinds.presets.strimzi.enabled: false}
+    template: agent/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - notContains: {path: rules, content: {apiGroups: [kafka.strimzi.io]}, any: true}
+      - notContains: {path: rules, content: {apiGroups: [helm.toolkit.fluxcd.io]}, any: true}
+      - contains: {path: rules, content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list, watch]}}
+      - contains: {path: rules, content: {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [fd3f361c.sartorproj.io], verbs: [list]}}
+  - it: lets the agent read Flux
+    set: {flux.enabled: true}
+    template: agent/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [helm.toolkit.fluxcd.io], resources: [helmreleases], verbs: [list, watch]}}
+  - it: registers the agent with access to one Secret, and without the key of the authority
+    set: {cluster.name: production}
+    template: agent/setup.yaml
+    asserts:
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [sartor-agent-token], verbs: [get, update]}]
+        documentSelector: {path: kind, value: Role}
+      - notExists: {path: data}
+        documentSelector: {path: kind, value: Secret}
+      - equal:
+          path: spec.template.spec.volumes
+          value: [{name: agent-ca, secret: {secretName: sartor-agent-ca, items: [{key: tls.crt, path: tls.crt}]}}]
+        documentSelector: {path: kind, value: Job}
+      - contains: {path: "spec.template.spec.containers[0].args", content: production}
+        documentSelector: {path: kind, value: Job}
+
+  - it: connects the server to the bundled database
+    set: {cluster.name: production, postgresql.auth.existingSecretKey: pw}
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --cluster-name=production}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --agent-ca-dir=/etc/sartor/agent-ca}
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SARTOR_DATABASE_URL
+              value: postgres://sartor@sartor-postgresql.sartor-system.svc:5432/sartor?sslmode=disable
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: own, key: pw}}
+            - name: SARTOR_ENCRYPTION_KEY
+              valueFrom: {secretKeyRef: {name: enc, key: key}}
+  - it: creates no Secret with an existing one
+    template: postgresql/secret.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: pins the image, and runs without privileges
+    template: postgresql/statefulset.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/library/postgres:18\.\d+-trixie@sha256:[0-9a-f]{64}$
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", value: false}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.capabilities.drop", value: [ALL]}
+  - it: keeps the volume on uninstall
+    set: {postgresql.storage.size: 20Gi, postgresql.storage.storageClassName: fast}
+    template: postgresql/pvc.yaml
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+      - equal: {path: spec.resources.requests.storage, value: 20Gi}
+      - equal: {path: spec.storageClassName, value: fast}
+  - it: lets only the server connect to the database
+    template: postgresql/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.egress}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector: {matchLabels: {app.kubernetes.io/name: sartor-server, app.kubernetes.io/instance: sartor}}
+                - podSelector: {matchLabels: {app.kubernetes.io/name: sartor-setup, app.kubernetes.io/instance: sartor}}
+              ports: [{port: postgresql, protocol: TCP}]
+  - it: can leave out the network policy
+    set: {postgresql.networkPolicy.enabled: false}
+    template: postgresql/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: generates a password for a new database
+    set: {postgresql.auth.existingSecret: ""}
+    kubernetesProvider: &cluster
+      scheme: &scheme
+        v1/Namespace: {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        v1/Secret: {gvr: {version: v1, resource: secrets}, namespaced: true}
+        v1/PersistentVolumeClaim: {gvr: {version: v1, resource: persistentvolumeclaims}, namespaced: true}
+      objects:
+        - &kube-system {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+    template: postgresql/secret.yaml
+    asserts:
+      - matchRegex: {path: data.password, pattern: "^[A-Za-z0-9+/=]{44}$"}
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+  - it: keeps the password the cluster has
+    set: {postgresql.auth.existingSecret: ""}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-postgresql, namespace: sartor-system}, data: {password: a2VwdA==}}
+    template: postgresql/secret.yaml
+    asserts:
+      - equal: {path: data.password, value: a2VwdA==}
+  - it: refuses a new password for an old database
+    set: {postgresql.auth.existingSecret: ""}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: PersistentVolumeClaim, metadata: {name: sartor-postgresql, namespace: sartor-system}}
+    template: postgresql/secret.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "the Secret sartor-postgresql with its password is gone"}
+  - it: needs an existing Secret without access to the cluster
+    set: {postgresql.auth.existingSecret: ""}
+    template: postgresql/secret.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs postgresql.auth.existingSecret when the chart is rendered without access to the cluster"}
+
+  - it: uses an external database
+    set: &external {postgresql.enabled: false, externalDatabase.existingSecret: db}
+    template: server/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: SARTOR_DATABASE_URL, valueFrom: {secretKeyRef: {name: db, key: url}}}
+            - {name: SARTOR_ENCRYPTION_KEY, valueFrom: {secretKeyRef: {name: enc, key: key}}}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+  - it: runs no PostgreSQL with an external database
+    set: *external
+    templates:
+      - postgresql/configmap.yaml
+      - postgresql/networkpolicy.yaml
+      - postgresql/pvc.yaml
+      - postgresql/secret.yaml
+      - postgresql/service.yaml
+      - postgresql/statefulset.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: trusts the certificate authority of an external database
+    set: {postgresql.enabled: false, externalDatabase.existingSecret: db, externalDatabase.caSecret: ca}
+    template: server/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: PGSSLROOTCERT, value: /etc/sartor/database/ca.crt}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: database-ca, mountPath: /etc/sartor/database, readOnly: true}
+
+  - it: tries the image of the server and creates the authority before anything is installed
+    set: {server.image.tag: "4c7b08e"}
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
+      - equal: {path: "spec.template.spec.initContainers[0].image", value: "ghcr.io/sartorproj/sartor-server:4c7b08e"}
+      - equal: {path: "spec.template.spec.initContainers[0].args", value: [--cluster-name=check, --agent-addr=, --enable-analysis, --help]}
+      - equal: {path: "spec.template.spec.containers[0].args", value: [agent-ca, create, --secret, sartor-system/sartor-agent-ca]}
+  - it: only tries the image with an own authority
+    set: {server.agents.caSecret: mine}
+    template: server/prepare.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - notExists: {path: spec.template.spec.initContainers}
+  - it: leaves the permissions of the Jobs to you
+    set: {rbac.create: false}
+    templates: [server/prepare.yaml, agent/setup.yaml, agent/rbac.yaml]
+    asserts:
+      - notEqual: {path: kind, value: Role}
+      - notEqual: {path: kind, value: RoleBinding}
+
+  - it: "refuses the default image of the agent"
+    set: {agent.image.tag: null}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-agent:"}
+  - it: "refuses a release of the server without a database"
+    set: {server.image.tag: v0.3.0}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-server:v0.3.0"}
+  - it: "refuses mode=agent without a server"
+    set: {mode: agent}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "requires agent.server.addresses"}
+  - it: "refuses a server elsewhere with a server here"
+    set: {agent.server.addresses: ["wss://sartor.example.com"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "are only for mode=agent"}
+  - it: "refuses a name for the cluster with mode=agent"
+    set: {<<: *agent, cluster.name: production}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "gives the cluster its name"}
+  - it: "refuses an address without TLS or a port"
+    set: {<<: *agent, agent.server.addresses: ["https://sartor.example.com"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.server.addresses.0|agent/server/addresses/0"}
+  - it: "refuses the UI without an API key"
+    set: {ui.enabled: true, ui.image.tag: main}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "the UI needs one: set ui.apiKey.existingSecret"}
+  - it: "refuses the default UI image with a database"
+    set: {ui.enabled: true, ui.apiKey.existingSecret: keys}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-ui:"}
+  - it: "refuses the UI with mode=agent"
+    set: {<<: *agent, ui.enabled: true, ui.image.tag: main}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Remove server.enabled, ui.enabled"}
+  - it: "sets SARTOR_MAX_ROLE on the UI with a database, defaulting to viewer"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys}
+    template: ui/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_MAX_ROLE, value: viewer}}
+  - it: "passes ui.maxRole to SARTOR_MAX_ROLE"
+    set: {mode: server, ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.maxRole: operator}
+    template: ui/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_MAX_ROLE, value: operator}}
+  - it: "does not set SARTOR_MAX_ROLE without a database"
+    set: {mode: controller, server.enabled: true, ui.enabled: true, ui.maxRole: operator}
+    template: ui/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_MAX_ROLE}, any: true}
+  - it: "refuses an invalid ui.maxRole"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.maxRole: root}
+    template: ui/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.maxRole|ui/maxRole"}
+  - it: "refuses a line break in ui.apiKey.value"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.value: "x\n"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.apiKey.value must not have a line break"}
+  - it: "refuses a line break in the Secret with the key of the UI"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.apiKey.existingSecretKey: other}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: Secret, metadata: {name: keys, namespace: sartor-system}, data: {other: eAo=, api-key: eA==}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'the key "other" of the Secret keys must not have a line break'}
+  - it: "accepts a Secret with a correct key of the UI"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys}
+    kubernetesProvider:
+      scheme: *scheme
+      objects:
+        - *kube-system
+        - {apiVersion: v1, kind: Secret, metadata: {name: keys, namespace: sartor-system}, data: {api-key: eA==}}
+    template: ui/deployment.yaml
+    asserts:
+      - isKind: {of: Deployment}
+  - it: "refuses SARTOR_MAX_ROLE in ui.extraEnv with a database"
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.existingSecret: keys, ui.extraEnv: [{name: SARTOR_MAX_ROLE, value: admin}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.extraEnv must not set SARTOR_MAX_ROLE"}
+  - it: "refuses ui.maxRole without mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", ui.maxRole: operator}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.maxRole has no effect without mode=all-in-one or mode=server"}
+  - it: "passes SARTOR_ENCRYPTION_KEY and webhook network flags to the server"
+    set:
+      server.webhooks.encryptionKey.existingSecret: my-enc
+      server.webhooks.encryptionKey.existingSecretKey: secret-key
+      server.webhooks.allowedNetworks: ["10.1.2.0/24", "fd00::/8"]
+      server.webhooks.deniedNetworks: ["10.1.2.5/32"]
+    template: server/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SARTOR_ENCRYPTION_KEY
+            valueFrom:
+              secretKeyRef:
+                name: my-enc
+                key: secret-key
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--webhook-allowed-networks=10.1.2.0/24,fd00::/8"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--webhook-denied-networks=10.1.2.5/32"}
+  - it: "checks webhook network flags in prepare Job when set"
+    set:
+      server.webhooks.allowedNetworks: ["10.1.2.0/24"]
+      server.webhooks.deniedNetworks: ["10.1.2.5/32"]
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-allowed-networks="}
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-denied-networks="}
+  - it: "needs server.webhooks.encryptionKey.existingSecret without a cluster"
+    set: {server.webhooks.encryptionKey.existingSecret: ""}
+    template: server/encryption-key.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "server.webhooks.encryptionKey.existingSecret"}
+  - it: "refuses webhook flags in server.extraArgs and SARTOR_ENCRYPTION_KEY in server.extraEnv"
+    set: {server.extraArgs: [--webhook-allowed-networks=10.0.0.0/8]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.webhooks instead"}
+  - it: "refuses SARTOR_ENCRYPTION_KEY in server.extraEnv"
+    set: {server.extraEnv: [{name: SARTOR_ENCRYPTION_KEY, value: x}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.webhooks.encryptionKey instead"}
+  - it: "refuses server.webhooks without mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.webhooks.allowedNetworks: ["10.0.0.0/8"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "server.webhooks has no effect without mode=all-in-one or mode=server"}
+  - it: "refuses changes by the agent"
+    set: {agent.extraArgs: [--enable-oom-patching]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Remove --enable-oom-patching from agent.extraArgs"}
+  - it: "analyses on the server"
+    set: {server.analysisInterval: 90m}
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --enable-analysis=true}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --analysis-interval=90m}
+  - it: "refuses to turn the analysis off"
+    set: {server.extraArgs: [--enable-analysis=false]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "which always sets it"}
+  - it: "refuses the interval of the analysis in extraArgs"
+    set: {server.extraArgs: [--analysis-interval=1h]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.analysisInterval instead"}
+  - it: "refuses the analysis of the server together with the controller"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.enabled: true, server.extraArgs: [--enable-analysis]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "must never analyse the same cluster"}
+  - it: "refuses server.analysisInterval without mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", server.analysisInterval: 1h}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use controller.analysisInterval"}
+  - it: "refuses the flags for agents in extraArgs of the server"
+    set: {server.extraArgs: [--agent-addr=]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use server.agents instead"}
+  - it: "refuses write-back"
+    set: {controller.gitWriteback.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "is a preview that only recommends"}
+  - it: "refuses changes to workloads"
+    set: {controller.oomPatching.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "is a preview that only recommends"}
+  - it: "refuses changes through MCP"
+    set: {server.extraArgs: [--mcp-allow-writes]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Remove --mcp-allow-writes from server.extraArgs"}
+  - it: "refuses the name of the cluster in extraArgs"
+    set: {server.extraArgs: [--cluster-name=x]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use cluster.name instead"}
+  - it: "refuses the database in extraEnv"
+    set: {server.extraEnv: [{name: SARTOR_DATABASE_URL, value: x}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "must not set SARTOR_DATABASE_URL"}
+  - it: "refuses two databases"
+    set: {externalDatabase.existingSecret: db}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "set only one database"}
+  - it: "refuses no database"
+    set: {postgresql.enabled: false}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "postgresql.enabled=false requires externalDatabase.existingSecret"}
+  - it: "refuses another major version of PostgreSQL"
+    set: {postgresql.image.tag: 19.1-trixie}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "this chart works with PostgreSQL 18"}
+  - it: "refuses missing defaults, as with --reuse-values from an older chart"
+    set: {postgresql: null}
+    template: server/service.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "Use --reset-then-reuse-values instead"}
+  - it: "refuses an external database without a mode"
+    set: {mode: "", externalDatabase.existingSecret: db}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "externalDatabase.existingSecret has no effect without mode=all-in-one"}
+  - it: "refuses the name of the cluster without a mode"
+    set: {mode: "", cluster.name: production}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "cluster.name has no effect without mode=all-in-one"}

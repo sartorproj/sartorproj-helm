@@ -1,5 +1,5 @@
 {{- $m := .Values.controller.metrics }}
-{{- if and .Values.controller.enabled $m.enabled $m.serviceMonitor.enabled }}
+{{- if and (include "sartor.controllerEnabled" .) $m.enabled $m.serviceMonitor.enabled }}
 {{- $sm := $m.serviceMonitor }}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor

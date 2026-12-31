@@ -54,6 +54,10 @@ spec:
                   name: {{ . }}
                   key: {{ include "sartor.ui.apiKeySecretKey" $ }}
             {{- end }}
+            {{- if include "sartor.withDatabase" . }}
+            - name: SARTOR_MAX_ROLE
+              value: {{ $u.maxRole | quote }}
+            {{- end }}
             {{- with $u.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

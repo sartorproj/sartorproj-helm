@@ -1,4 +1,4 @@
-{{- if and .Values.server.enabled .Values.server.ingress.enabled }}
+{{- if and (include "sartor.serverEnabled" .) .Values.server.ingress.enabled }}
 {{- $fullname := include "sartor.server.fullname" . }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress

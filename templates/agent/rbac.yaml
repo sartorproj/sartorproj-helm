@@ -1,0 +1,130 @@
+{{- if include "sartor.agentEnabled" . }}
+{{- $a := .Values.agent }}
+{{- if $a.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "sartor.agent.serviceAccountName" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+  {{- with $a.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+# Reads what an analysis needs, and changes only the status of Tailorings.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  # Its UID tells one cluster from another.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["kube-system"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["resourcequotas", "limitranges"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["autoscaling.k8s.io"]
+    resources: ["verticalpodautoscalers"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["autoscaling.sartorproj.io"]
+    resources: ["tailorings", "fitprofiles"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling.sartorproj.io"]
+    resources: ["tailorings/status"]
+    verbs: ["patch"]
+  # The Lease of a controller, which can be in any namespace. The server doesn't analyse a cluster that has one.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["fd3f361c.sartorproj.io"]
+    verbs: ["list"]
+  {{- with include "sartor.targetKinds.rules" (dict "ctx" $ "image" $a.image "verbs" (list "list" "watch")) }}
+  # Target kinds. A rule for a kind that isn't installed has no effect.
+  {{- . | trim | nindent 2 }}
+  {{- end }}
+  {{- if .Values.flux.enabled }}
+  # A HelmRelease can have secrets in its values. The agent doesn't send them.
+  - apiGroups: ["helm.toolkit.fluxcd.io"]
+    resources: ["helmreleases"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
+    verbs: ["list", "watch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sartor.agent.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  # Its own certificate and key. A permission to create can't be limited to a name.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["{{ include "sartor.agent.fullname" . }}-identity"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  # Only one agent of a cluster connects.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["agent.sartorproj.io"]
+    verbs: ["get", "update"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "sartor.agent.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+{{- end }}
+{{- end }}

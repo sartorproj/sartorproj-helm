@@ -1,0 +1,15 @@
+# Everything in one release with a bundled database. The password comes from a Secret, so it also renders without a cluster.
+mode: all-in-one
+cluster: {name: production}
+server:
+  image: {tag: main}
+  webhooks:
+    encryptionKey: {existingSecret: sartor-encryption-key}
+agent:
+  image: {tag: main}
+ui:
+  enabled: true
+  image: {tag: main}
+  apiKey: {existingSecret: sartor-ui-api-key}
+postgresql:
+  auth: {existingSecret: sartor-database}

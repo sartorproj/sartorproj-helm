@@ -1,4 +1,4 @@
-{{- if .Values.server.enabled }}
+{{- if include "sartor.serverEnabled" . }}
 {{- $s := .Values.server }}
 apiVersion: apps/v1
 kind: Deployment
@@ -36,6 +36,11 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "sartor.server.serviceAccountName" . }}
+      {{- $agents := include "sartor.withDatabase" . }}
+      {{- if $agents }}
+      # The server takes up to 30 seconds to hand its agents and jobs over.
+      terminationGracePeriodSeconds: 45
+      {{- end }}
       {{- with $s.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -46,14 +51,32 @@ spec:
           imagePullPolicy: {{ $s.image.pullPolicy }}
           args:
             {{- include "sartor.server.args" . | nindent 12 }}
-          {{- with $s.extraEnv }}
+          {{- $databaseEnv := include "sartor.database.env" . | trim }}
+          {{- if or $databaseEnv $s.extraEnv }}
           env:
+            {{- with $databaseEnv }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- if $agents }}
+            - name: SARTOR_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sartor.encryptionKey.secretName" . }}
+                  key: {{ include "sartor.encryptionKey.secretKey" . }}
+            {{- end }}
+            {{- with $s.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if $agents }}
+            - name: agents
+              containerPort: 8443
+              protocol: TCP
+            {{- end }}
           {{- with $s.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
@@ -70,15 +93,42 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if $targetKinds }}
+          {{- $databaseCA := and $agents (include "sartor.databaseCASecret" .) }}
+          {{- if or $targetKinds $agents }}
           volumeMounts:
+            {{- if $targetKinds }}
             - name: target-kinds
               mountPath: /etc/sartor/target-kinds
               readOnly: true
+            {{- end }}
+            {{- if $databaseCA }}
+            - name: database-ca
+              mountPath: /etc/sartor/database
+              readOnly: true
+            {{- end }}
+            {{- if $agents }}
+            - name: agent-ca
+              mountPath: /etc/sartor/agent-ca
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- if $targetKinds }}
         - name: target-kinds
           configMap:
             name: {{ include "sartor.targetKinds.configMapName" . }}
+        {{- end }}
+        {{- if $databaseCA }}
+        - name: database-ca
+          secret:
+            secretName: {{ $databaseCA }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- end }}
+        {{- if $agents }}
+        - name: agent-ca
+          secret:
+            secretName: {{ include "sartor.agents.caSecretName" . }}
+        {{- end }}
           {{- end }}
       {{- with $s.nodeSelector }}
       nodeSelector:

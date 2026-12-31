@@ -1,0 +1,26 @@
+# A PostgreSQL that isn't part of the chart, with the oldest major version Sartor supports.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: external
+  labels: {app: external}
+spec:
+  securityContext: {runAsUser: 999, runAsGroup: 999, fsGroup: 999, runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: postgresql
+      image: docker.io/library/postgres:15
+      env:
+        - {name: POSTGRES_USER, value: sartor}
+        - {name: POSTGRES_PASSWORD, value: p@ss/1}
+      readinessProbe:
+        exec: {command: [pg_isready, --host=127.0.0.1, --username=sartor]}
+        periodSeconds: 2
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: external
+spec:
+  selector: {app: external}
+  ports: [{port: 5432}]

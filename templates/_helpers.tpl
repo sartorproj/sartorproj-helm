@@ -202,6 +202,19 @@ because an older server exits on an unknown flag.
 - --enable-cors={{ $s.cors }}
 - --api-key-secret-name={{ $s.apiKeySecretName | default "" }}
 - --api-key-secret-namespace={{ include "sartor.namespace" . }}
+{{- if include "sartor.withDatabase" . }}
+- --cluster-name={{ .Values.cluster.name }}
+- --agent-ca-dir=/etc/sartor/agent-ca
+- --agent-addr=:8443
+- --enable-analysis=true
+- --analysis-interval={{ $s.analysisInterval }}
+{{- with ($s.webhooks).allowedNetworks }}
+- --webhook-allowed-networks={{ join "," . }}
+{{- end }}
+{{- with ($s.webhooks).deniedNetworks }}
+- --webhook-denied-networks={{ join "," . }}
+{{- end }}
+{{- end }}
 {{- if $d.enabled }}
 - --auto-discover=true
 {{- with $d.interval }}
@@ -397,10 +410,11 @@ then the Deployments don't change at all.
 Validate value combinations that the schema cannot express.
 */}}
 {{- define "sartor.validate" -}}
+{{- include "sartor.validateMode" . }}
 {{- if and (gt (int .Values.controller.replicaCount) 1) (not .Values.controller.leaderElection.enabled) }}
 {{- fail "controller.replicaCount > 1 requires controller.leaderElection.enabled=true" }}
 {{- end }}
-{{- if and .Values.ui.enabled (not .Values.server.enabled) (not .Values.ui.apiUrl) }}
+{{- if and .Values.ui.enabled (not (include "sartor.serverEnabled" .)) (not .Values.ui.apiUrl) }}
 {{- fail "ui.enabled=true requires server.enabled=true (or an explicit ui.apiUrl)" }}
 {{- end }}
 {{- if and .Values.ui.apiKey.existingSecret .Values.ui.apiKey.value }}
@@ -424,12 +438,13 @@ Validate value combinations that the schema cannot express.
 {{- if eq (include "sartor.flagName" .) "target-kinds-config" }}
 {{- fail "server.extraArgs must not set --target-kinds-config; use targetKinds instead" }}
 {{- end }}
+{{- if and (eq (include "sartor.flagName" .) "enable-analysis") (not (include "sartor.withDatabase" $)) }}
+{{- fail "server.extraArgs must not set --enable-analysis: the controller and the server must never analyse the same cluster. Use mode=all-in-one or mode=server, where the server analyses and there is no controller" }}
+{{- end }}
 {{- end }}
 {{- if include "sartor.targetKinds.config" . }}
-{{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
-{{- if $config.enabled }}
-{{- include "sartor.requireNewerImage" (dict "image" $config.image "ctx" $ "component" $component "effect" "exits on the unknown flag" "feature" "targetKinds") }}
-{{- end }}
+{{- range $component := include "sartor.running" . | fromJsonArray }}
+{{- include "sartor.requireNewerImage" (dict "image" (index $.Values $component).image "ctx" $ "component" $component "effect" "exits on the unknown flag" "feature" "targetKinds") }}
 {{- end }}
 {{- end }}
 {{- $discover := .Values.server.autoDiscover | default dict }}
@@ -441,7 +456,7 @@ Validate value combinations that the schema cannot express.
 {{- fail "server.autoDiscover.readNodes=true requires server.autoDiscover.enabled=true" }}
 {{- end }}
 {{- if $discover.enabled }}
-{{- if not .Values.server.enabled }}
+{{- if not (include "sartor.serverEnabled" .) }}
 {{- fail "server.autoDiscover.enabled=true requires server.enabled=true" }}
 {{- end }}
 {{- range .Values.server.extraArgs }}
@@ -465,7 +480,7 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if .Values.controller.enabled }}
+{{- if include "sartor.controllerEnabled" . }}
 {{- $require := dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "exits on the unknown flag" }}
 {{- if kindIs "bool" .Values.controller.gitWriteback.trackPullRequests }}
 {{- include "sartor.requireNewerImage" (merge (dict "feature" "controller.gitWriteback.trackPullRequests") $require) }}
@@ -475,7 +490,7 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- end }}
 {{- $flux := (.Values.flux).enabled | default false }}
-{{- if and $flux .Values.controller.enabled }}
+{{- if and $flux (include "sartor.controllerEnabled" .) }}
 {{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "ignores it" "feature" "flux.enabled") }}
 {{- end }}
 {{- if $atelier.create }}
@@ -485,7 +500,7 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- $git := $atelier.spec.gitProvider | default dict }}
 {{- $writeback := .Values.controller.gitWriteback }}
-{{- if and .Values.controller.enabled (eq ($git.type | default "") "gitlab") (or $writeback.enabled (eq (toString $writeback.trackPullRequests) "true")) }}
+{{- if and (include "sartor.controllerEnabled" .) (eq ($git.type | default "") "gitlab") (or $writeback.enabled (eq (toString $writeback.trackPullRequests) "true")) }}
 {{- include "sartor.requireNewerImage" (dict "image" .Values.controller.image "ctx" $ "component" "controller" "effect" "doesn't support GitLab, so every write-back fails" "feature" "atelier.spec.gitProvider.type=gitlab") }}
 {{- /* What sartor accepts. The message leaves out the value, which can hold credentials. */}}
 {{- if and $git.baseURL (not (regexMatch "(?i)^((https://)?([^\\s/?#@:\\[\\]]+|\\[[0-9a-f:.]+\\])|http://(localhost|127\\.[0-9.]+|\\[::1\\]))(:[0-9]+)?(/[^\\s?#]*)?$" (trim $git.baseURL))) }}
@@ -497,15 +512,13 @@ Validate value combinations that the schema cannot express.
 {{- include "sartor.requireNewerImage" (dict "image" .Values.server.image "ctx" $ "component" "server" "effect" "exits on the unknown flag" "feature" "server.autoDiscover") }}
 {{- end }}
 {{- if $atelier.create }}
-{{- range $component, $config := dict "controller" .Values.controller "server" .Values.server }}
-{{- if $config.enabled }}
-{{- $require := dict "image" $config.image "ctx" $ "component" $component "effect" "ignores it" }}
+{{- range $component := include "sartor.running" . | fromJsonArray }}
+{{- $require := dict "image" (index $.Values $component).image "ctx" $ "component" $component "effect" "ignores it" }}
 {{- if eq (($atelier.spec.metricsSource).type | default "prometheus") "clickhouse" }}
 {{- include "sartor.requireNewerImage" (merge (dict "feature" "atelier.spec.metricsSource") $require) }}
 {{- end }}
 {{- if $atelier.spec.pricing }}
 {{- include "sartor.requireNewerImage" (merge (dict "feature" "atelier.spec.pricing") $require) }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

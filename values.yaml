@@ -12,6 +12,16 @@ namespaceOverride: ""
 # -- Cluster DNS domain, used to build fully qualified Service names
 clusterDomain: cluster.local
 
+# -- What the chart installs. Empty or "controller" is the install without a database. PREVIEW, only recommends:
+# "all-in-one" is the API server, a PostgreSQL database and the agent for this cluster, "server" the same without the agent,
+# and "agent" only the agent, which connects this cluster to a server elsewhere. See "Server and agents" in the README.
+mode: ""
+
+cluster:
+  # -- Name of this cluster in the API v2 (--cluster-name). Only used with mode=all-in-one and server. Set it before the
+  # first install, which saves the history under this name. When your metrics have a cluster label, use its value.
+  name: local
+
 global:
   # -- Image pull secrets for all components
   imagePullSecrets: []
@@ -215,6 +225,84 @@ targetKinds:
   # preset's definition of that kind. See the README.
   definitions: []
 
+postgresql:
+  # -- Run PostgreSQL in the cluster, as a single pod. Only used with mode=all-in-one and server. Turn it off to use externalDatabase.
+  enabled: true
+  image:
+    # -- The official PostgreSQL image
+    repository: docker.io/library/postgres
+    # -- Image tag. The major version must stay 18: another one can't read the files.
+    tag: 18.7-trixie
+    # -- Image digest. It decides which image is used, so change or empty it together with the tag.
+    digest: sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  auth:
+    # -- Secret in the release namespace with the password for the database. Empty lets the chart generate a password and
+    # keep it. Required when the chart is rendered without access to the cluster, as Argo CD does.
+    existingSecret: ""
+    # -- Key within existingSecret
+    existingSecretKey: password
+
+  storage:
+    # -- Size of the volume. It can be raised later if the StorageClass allows it, but not lowered.
+    size: 8Gi
+    # -- StorageClass (empty uses the default of the cluster). Can't be changed later.
+    storageClassName: ""
+
+  networkPolicy:
+    # -- Let only the server connect to the database, and the database to nothing. Needs a network plugin that supports it.
+    enabled: true
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+  # -- Pod security context. 999 is the user of the image; fsGroup makes the volume writable for it.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+
+  # -- Container security context
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    capabilities:
+      drop:
+        - ALL
+
+  # -- Node selector
+  nodeSelector: {}
+  # -- Tolerations
+  tolerations: []
+  # -- Affinity rules
+  affinity: {}
+  # -- Pod annotations
+  podAnnotations: {}
+  # -- Pod labels
+  podLabels: {}
+
+# Your own PostgreSQL, 15 or later. Only used with mode=all-in-one or server, and postgresql.enabled=false.
+externalDatabase:
+  # -- Secret in the release namespace with the connection URL, such as
+  # postgres://sartor:PASSWORD@postgres.example.com:5432/sartor?sslmode=verify-full
+  existingSecret: ""
+  # -- Key within existingSecret
+  existingSecretKey: url
+  # -- Secret with the key ca.crt, the certificate authority of the database if it isn't a public one
+  caSecret: ""
+
 argocd:
   # -- Grant read on argoproj.io Applications (and update/patch for refreshes) to the controller and server.
   # Only needed when an Atelier sets spec.argocd.enabled.
@@ -228,7 +316,7 @@ flux:
   enabled: false
 
 server:
-  # -- Deploy the REST API server (used by the UI and integrations)
+  # -- Deploy the REST API server (used by the UI and integrations). Always on with mode=all-in-one and server.
   enabled: false
   # -- Number of replicas
   replicaCount: 1
@@ -245,7 +333,9 @@ server:
 
   # -- Name of the Secret (in the release namespace) holding API keys, in entries named api-key or key-*. Without it the
   # API is unauthenticated. With an image newer than 0.3.0, a Secret with another name than the default must exist, and
-  # "" turns authentication off.
+  # "" turns authentication off. Every key in this Secret has the role admin: it can do everything and never expires, and
+  # there is no narrower role for a Secret key. Only a proxy's X-Sartor-Max-Role header (ui.maxRole) can limit it. With
+  # mode=all-in-one and mode=server, don't give such a key to the UI; use a key from the database there instead (see README).
   apiKeySecretName: sartor-api-keys
   # -- Send CORS headers (--enable-cors). Needed when the UI is served from another origin.
   cors: false
@@ -268,6 +358,39 @@ server:
     # when kube-state-metrics exports the node labels. An image without this flag, up to 0.3.0 or a build of main before
     # commit 77ff2dd, doesn't start.
     readNodes: false
+
+  # -- Interval between analyses of a Tailoring by the server (--analysis-interval). Go duration. Only used with
+  # mode=all-in-one and server, where the server analyses instead of the controller.
+  analysisInterval: 6h
+
+  # Connections of agents. Only used with mode=all-in-one and server.
+  agents:
+    # -- Your own Secret of the type kubernetes.io/tls with the certificate authority for agents. Empty creates one, as
+    # <fullname>-agent-ca, and never replaces it.
+    caSecret: ""
+    # Service for agents that connect directly. A proxy in front of it must pass TLS through.
+    service:
+      # -- Service type. Agents in other clusters need LoadBalancer or NodePort, or the Ingress of the API.
+      type: ClusterIP
+      # -- Service port
+      port: 8443
+      # -- Service annotations
+      annotations: {}
+
+  # Only used with mode=all-in-one and mode=server.
+  webhooks:
+    # -- Key that encrypts webhook URLs and secrets in the database (SARTOR_ENCRYPTION_KEY, 32 random bytes in base64).
+    # Generated once as <fullname>-encryption-key and kept across upgrades and uninstalls. Back it up too, apart from the database.
+    # Required when the chart is rendered without access to the cluster, as Argo CD does.
+    encryptionKey:
+      # -- Existing Secret in the release namespace with the key
+      existingSecret: ""
+      # -- Key within existingSecret
+      existingSecretKey: key
+    # -- Networks that webhooks can be sent to although they aren't on the public internet, e.g. ["10.1.2.0/24"] (--webhook-allowed-networks)
+    allowedNetworks: []
+    # -- Networks that webhooks can't be sent to, also when allowedNetworks has them (--webhook-denied-networks)
+    deniedNetworks: []
 
   # -- Extra server arguments
   extraArgs: []
@@ -355,8 +478,109 @@ server:
   # -- Pod labels
   podLabels: {}
 
+# Connects this cluster to a server. Only used with mode=all-in-one and agent.
+agent:
+  # -- Number of replicas. Only one connects; extra replicas are hot standbys.
+  replicaCount: 1
+
+  image:
+    # -- Agent image repository
+    repository: ghcr.io/sartorproj/sartor-agent
+    # -- Image tag (defaults to the chart appVersion)
+    tag: ""
+    # -- Image digest (sha256:...)
+    digest: ""
+    # -- Image pull policy
+    pullPolicy: IfNotPresent
+
+  server:
+    # -- Addresses of the server, in the order they are tried: grpcs://host:port for its Service for agents, wss://host for
+    # its Ingress. Only for mode=agent.
+    addresses: []
+    # -- Hash of the server's certificate authority, sha256:..., as "server agent-ca hash" prints it. Only for mode=agent,
+    # and only needed when the Secret with the token doesn't have it as ca-hash.
+    caHash: ""
+    # -- Secret with the key ca.crt, the certificate authority of a wss:// address if it isn't a public one
+    tlsCASecret: ""
+
+  # -- Secret with the keys token, the bootstrap token, and ca-hash. Defaults to <fullname>-agent-token. Only for
+  # mode=agent, and only needed until the cluster is registered.
+  tokenSecret: ""
+
+  # Metrics that the server can only reach through the agent.
+  prometheus:
+    # -- Address of a Prometheus-compatible API in this cluster. Empty if the server reaches the metrics itself.
+    url: ""
+    # -- Secret with username and password, or token. They never leave the cluster.
+    credentialsSecret: ""
+    # -- Don't verify the certificate of url
+    insecureSkipVerify: false
+
+  # -- Extra agent arguments
+  extraArgs: []
+  # -- Extra environment variables, for example HTTPS_PROXY for a wss:// address
+  extraEnv: []
+
+  serviceAccount:
+    # -- Create the agent service account
+    create: true
+    # -- Service account name (defaults to <fullname>-agent)
+    name: ""
+    # -- Service account annotations
+    annotations: {}
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+
+  livenessProbe:
+    httpGet:
+      path: /healthz
+      port: health
+    initialDelaySeconds: 15
+    periodSeconds: 20
+  readinessProbe:
+    httpGet:
+      path: /readyz
+      port: health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+  # -- Node selector
+  nodeSelector: {}
+  # -- Tolerations
+  tolerations: []
+  # -- Affinity rules
+  affinity: {}
+  # -- Pod annotations
+  podAnnotations: {}
+  # -- Pod labels
+  podLabels: {}
+
 ui:
-  # -- Deploy the web UI (github.com/sartorproj/sartor-ui). Requires server.enabled.
+  # -- Deploy the web UI (github.com/sartorproj/sartor-ui). Requires the server.
   enabled: false
   # -- Number of replicas
   replicaCount: 1
@@ -379,6 +603,8 @@ ui:
   # -- API key the UI proxy sends to the server (SARTOR_API_KEY). Optional: without one no key is sent.
   # The proxy adds the key server-side for every visitor. Deploy the UI on a private network or behind an
   # authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. Never expose it publicly.
+  # With mode=all-in-one and mode=server, put a key from the database in this Secret ("server keys create --role viewer"),
+  # not a key from server.apiKeySecretName: those always have the role admin.
   apiKey:
     # -- Use this existing Secret in the release namespace (takes precedence over value)
     existingSecret: ""
@@ -386,6 +612,13 @@ ui:
     existingSecretKey: api-key
     # -- Create a Secret with this key. Prefer existingSecret so the key stays out of values files.
     value: ""
+
+  # -- Most that visitors may do with the API key above (SARTOR_MAX_ROLE): viewer, operator or admin.
+  # Only used with mode=all-in-one and mode=server. Everyone who can open the UI gets this role, up to what the key
+  # allows; with operator or admin, anyone who can reach the UI can change things. An older UI image ignores this and
+  # sends no header, so the key itself must have no more rights than visitors should get: with the default viewer, use a
+  # database key with the role viewer.
+  maxRole: viewer
 
   # -- Extra environment variables
   extraEnv: []
