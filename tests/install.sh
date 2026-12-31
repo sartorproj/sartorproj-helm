@@ -547,6 +547,25 @@ quiet kubectl delete pod sartor-postgresql-0 -n "$ns"
 quiet kubectl rollout status statefulset/sartor-postgresql -n "$ns" --timeout=120s
 expect "data after a restart" "$(keys)" first
 cluster_is connected
+if [ "$NETWORK_POLICIES" = true ]; then
+  image=$(kubectl get statefulset sartor-postgresql -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].image}')
+  reaches() { # <name label> <expected phase>
+    jq -n --arg name "$1" --arg image "$image" \
+      '{apiVersion: "v1", kind: "Pod",
+        metadata: {name: "reaches", labels: {"app.kubernetes.io/name": $name, "app.kubernetes.io/instance": "sartor"}},
+        spec: {restartPolicy: "Never", securityContext: {runAsUser: 999, runAsNonRoot: true, seccompProfile: {type: "RuntimeDefault"}},
+          containers: [{name: "test", image: $image,
+            command: ["sh", "-c", "for i in 1 2 3 4 5; do pg_isready -t 3 -h sartor-postgresql && exit 0; sleep 1; done; exit 1"],
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}' |
+      quiet kubectl create -n "$ns" -f -
+    quiet kubectl wait pod/reaches -n "$ns" --for=jsonpath='{.status.phase}'="$2" --timeout=90s
+    echo "ok   the restarted database for a pod with the name $1: $2"
+    quiet kubectl delete pod reaches -n "$ns"
+  }
+  reaches sartor-server Succeeded
+  reaches sartor-setup Succeeded
+  reaches sartor-agent Failed
+fi
 running() { kubectl get pods -n "$ns" -l app.kubernetes.io/part-of=sartor -o name; kubectl get deploy -n "$ns" -o json | jq -r '.items[].spec.template.spec.containers[0].image'; }
 before=$(running)
 # This server has a database, but no agents.
