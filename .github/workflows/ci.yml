@@ -7,8 +7,9 @@ on:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Each push to main has a group of its own, so that a merge doesn't cancel the publishing of the one before.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -75,9 +76,9 @@ jobs:
 
       - name: Render the modes with a server and an agent, and validate
         run: |
-          for values in "all-in-one.yaml" "all-in-one.yaml --set mode=server" "agent.yaml"; do
+          for values in "all-in-one.yaml" "all-in-one.yaml --set mode=server" "agent.yaml" "quick-start.yaml" "generated.yaml" "generated.yaml --set ui.enabled=false --set ui.apiKey.generate=false"; do
             helm template sartor . -n sartor-system -f tests/values/$values > rendered.yaml
-            kubeconform -strict -summary -skip CustomResourceDefinition rendered.yaml
+            kubeconform -strict -summary -skip CustomResourceDefinition,Atelier rendered.yaml
           done
 
       - name: Pass sartor's presets as definitions

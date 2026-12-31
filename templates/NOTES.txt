@@ -9,7 +9,7 @@ Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
   git write-back:    {{ if $c.gitWriteback.enabled }}ENABLED - non-paused Tailorings open pull requests (merge requests on GitLab){{ else }}disabled (recommend-only){{ end }}
   {{- if (.Values.flux).enabled }}
   Flux:              read access to HelmReleases and Kustomizations{{ if not .Values.rbac.create }}, which you have to grant because of rbac.create=false{{ end }}
-  {{- if not (.Values.atelier | default dict).create }}
+  {{- if not (include "sartor.atelier.enabled" .) }}
                      Set spec.flux.enabled: true in your Atelier too, or Sartor doesn't use it.
   {{- end }}
   {{- end }}
@@ -56,7 +56,11 @@ Mode {{ $mode }}
     {{ $server }} agent-ca hash --dir /etc/sartor/agent-ca
 {{- else if eq $mode "agent" }}
   Server: {{ join ", " .Values.agent.server.addresses }}
+  {{- if .Values.agent.token }}
+  The agent registers with agent.token, which works once. Leave it out of later upgrades.
+  {{- else }}
   To register, the agent needs {{ if .Values.agent.server.caHash }}token{{ else }}token and ca-hash{{ end }} in Secret {{ include "sartor.agent.tokenSecretName" . }}. It looks for them every minute.
+  {{- end }}
   Its log says whether it is connected:
     kubectl logs -n {{ $ns }} deploy/{{ include "sartor.agent.fullname" . }}
 {{- end }}
@@ -83,18 +87,39 @@ UI
   kubectl port-forward -n {{ $ns }} svc/{{ include "sartor.ui.fullname" . }} {{ .Values.ui.service.port }}
   Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy
   gives the API to anyone who can reach the UI. Never expose it publicly.
+{{- if include "sartor.ui.generatesKey" . }}
+  Its API key is in Secret {{ include "sartor.ui.apiKeySecretName" . }}, can only read, and is renewed by the CronJob {{ include "sartor.ui.keyJobName" . }}.
+{{- end }}
 {{- end }}
 {{- if ne $mode "agent" }}
 
 Next steps
+{{- $atelier := include "sartor.atelier.enabled" . }}
+{{- if (.Values.metrics | default dict).url }}
+{{- $git := (((.Values.atelier | default dict).spec).gitProvider | default dict) }}
+  1. Metrics come from {{ .Values.metrics.url }}. Check them:
+{{- if include "sartor.withDatabase" . }}
+       {{ $server }} clusters list
+{{- else }}
+       kubectl describe atelier {{ include "sartor.atelier.name" . }}
+{{- end }}
+  2. Pull requests, when you turn them on, need a token of {{ $git.type | default "github" }} in the key "token" of Secret {{ ($git.secretRef).name | default (include "sartor.git.secretName" .) }} in {{ $ns }}.
+{{- else }}
   1. Create the credentials Secret(s) in {{ $ns }}. Sartor reads Secrets only in this namespace.
-{{- if (.Values.atelier | default dict).create }}
+{{- if $atelier }}
   2. Check that the Atelier reaches your metrics: kubectl describe atelier {{ include "sartor.atelier.name" . }}
 {{- else }}
-  2. Create a cluster-scoped Atelier that points at your metrics (Prometheus-compatible or ClickHouse)
-     and references those Secrets, or set atelier.create=true and atelier.spec.
+  2. There are no recommendations before Sartor knows your metrics. Set metrics.url to their address, or create a
+     cluster-scoped Atelier yourself that points at them.
 {{- end }}
+{{- end }}
+{{- if and (include "sartor.serverEnabled" .) (.Values.server.autoDiscover | default dict).enabled }}
+  3. Discovery shows what every workload could save, in the UI and the API. The first scan starts when Sartor
+     knows your metrics.
+     For pull requests, create a Tailoring for a workload, or a policy for many.
+{{- else }}
   3. Create a FitProfile and a Tailoring per workload. Start with spec.paused: true to review recommendations first.
+{{- end }}
 {{- end }}
 
 Docs: https://github.com/sartorproj/sartor

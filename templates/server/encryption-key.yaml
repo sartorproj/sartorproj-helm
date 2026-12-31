@@ -1,4 +1,4 @@
-{{- if and (include "sartor.withDatabase" .) (not .Values.server.webhooks.encryptionKey.existingSecret) }}
+{{- if and (include "sartor.withDatabase" .) (not .Values.server.webhooks.encryptionKey.existingSecret) (not (include "sartor.encryptionKey.fromJob" .)) }}
 # Kept on uninstall, like the database: stored webhook URLs and secrets can't be read without it.
 apiVersion: v1
 kind: Secret

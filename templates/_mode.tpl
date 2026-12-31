@@ -74,9 +74,9 @@ The components of sartor that run and read targetKinds, as a JSON list.
 
 {{/*
 Password for the Secret of the chart, in base64: the one the cluster has, or a
-new one for a new database. It fails when a new one could lock Sartor out of its
-database: when the chart is rendered without a cluster, which gives a new
-password every time, and when there is a volume already.
+new one for a new database. It fails when there is a volume already, because a
+new one would lock Sartor out of its database. Without access to the cluster, a
+Job does the same instead.
 */}}
 {{- define "sartor.postgresql.password" -}}
 {{- $ns := include "sartor.namespace" . }}
@@ -84,8 +84,6 @@ password every time, and when there is a volume already.
 {{- $live := (lookup "v1" "Secret" $ns $name).data | default dict }}
 {{- if $live.password }}
 {{- $live.password }}
-{{- else if not (lookup "v1" "Namespace" "" "kube-system") }}
-{{- fail "the bundled PostgreSQL needs postgresql.auth.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the password it generated before. Create a Secret with a password and set its name" }}
 {{- else if lookup "v1" "PersistentVolumeClaim" $ns $name }}
 {{- fail (printf "the volume %s/%s has a database, but the Secret %s with its password is gone. Create the Secret again with the old password in the key \"password\" and set postgresql.auth.existingSecret to its name. See \"A lost or changed password\" in the README" $ns $name $name) }}
 {{- else }}
@@ -148,15 +146,6 @@ the URL, where special characters would have to be encoded.
 {{- end }}
 
 {{/*
-Contents of the file for --clickhouse-config, or empty.
-*/}}
-{{- define "sartor.agent.clickhouseConfig" -}}
-{{- with (.Values.agent.clickhouse).config }}
-{{- toYaml . }}
-{{- end }}
-{{- end }}
-
-{{/*
 Where agents connect directly, and the authority for their certificates.
 */}}
 {{- define "sartor.agents.serviceName" -}}
@@ -188,8 +177,6 @@ authority, or a server that has a key.
 {{- $live := (lookup "v1" "Secret" $ns $name).data | default dict }}
 {{- if $live.key }}
 {{- $live.key }}
-{{- else if not (lookup "v1" "Namespace" "" "kube-system") }}
-{{- fail "mode=all-in-one and mode=server need server.webhooks.encryptionKey.existingSecret when the chart is rendered without access to the cluster, as Argo CD, helm template and helm lint do: the chart can't read the key it generated before. Create a Secret with the output of \"openssl rand -base64 32\" in the key \"key\" and set its name" }}
 {{- else }}
 {{- $used := false }}
 {{- if include "sartor.postgresql.enabled" . }}
@@ -328,21 +315,20 @@ securityContext:
 {{- if $a.server.tlsCASecret }}
 - --server-ca-file=/etc/sartor/server-tls/ca.crt
 {{- end }}
-{{- with $a.prometheus.url }}
+{{- $prometheus := include "sartor.agent.prometheus" . | fromJson }}
+{{- with $prometheus.url }}
 - --prometheus-url={{ . }}
-{{- if $a.prometheus.credentialsSecret }}
+{{- if $prometheus.credentialsSecret }}
 - --prometheus-credentials-dir=/etc/sartor/prometheus
 {{- end }}
-{{- if $a.prometheus.insecureSkipVerify }}
+{{- if $prometheus.insecureSkipVerify }}
 - --prometheus-insecure-skip-verify=true
 {{- end }}
 {{- end }}
-{{- with $a.clickhouse }}
-{{- if .config }}
+{{- if include "sartor.agent.clickhouseConfig" . }}
 - --clickhouse-config=/etc/sartor/clickhouse/config.yaml
-{{- if .credentialsSecret }}
+{{- if include "sartor.agent.clickhouseCredentials" . }}
 - --clickhouse-credentials-dir=/etc/sartor/clickhouse-credentials
-{{- end }}
 {{- end }}
 {{- end }}
 {{- if ($a.oomPatching).enabled }}
@@ -463,8 +449,11 @@ the other modes, so that going back only needs that one value.
 {{- fail (printf "agent.server.addresses, agent.server.caHash and agent.tokenSecret are only for mode=agent. With %s, the chart fills them in" $mode) }}
 {{- end }}
 {{- $keyless := not (or .Values.ui.apiKey.existingSecret .Values.ui.apiKey.value .Values.ui.apiUrl) }}
-{{- if and .Values.ui.enabled $keyless }}
-{{- fail (printf "%s answers only requests with an API key, so the UI needs one: set ui.apiKey.existingSecret. See \"API keys\" in the README" $mode) }}
+{{- if and .Values.ui.enabled $keyless (include "sartor.ui.keyOff" .) }}
+{{- fail (printf "%s answers only requests with an API key, so the UI needs one: remove ui.apiKey.generate=false, or set ui.apiKey.existingSecret. See \"API keys\" in the README" $mode) }}
+{{- end }}
+{{- if and (include "sartor.ui.generatesKey" .) (ne (.Values.ui.maxRole | default "viewer") "viewer") }}
+{{- fail (printf "ui.maxRole=%s needs a key with that role in ui.apiKey.existingSecret, because the chart only creates one with the role viewer. See \"API keys\" in the README" .Values.ui.maxRole) }}
 {{- end }}
 {{- end }}
 {{- if include "sartor.withDatabase" . }}

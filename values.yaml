@@ -22,6 +22,26 @@ cluster:
   # first install, which saves the history under this name. When your metrics have a cluster label, use its value.
   name: local
 
+# Where the usage of your workloads is. This is all that Sartor has to know to recommend.
+metrics:
+  # -- Address of Prometheus, VictoriaMetrics or another API like that of Prometheus, or of ClickHouse, such as
+  # http://prometheus.monitoring.svc:9090. With it the chart creates the Atelier, and atelier.spec only needs what differs
+  # from the defaults. With mode=agent, the agent of this cluster reads it instead.
+  url: ""
+  # -- prometheus or clickhouse
+  type: prometheus
+  # -- Secret in the release namespace with username and password, or for prometheus also with token
+  credentialsSecret: ""
+
+# Connections to other tools. Only used with mode=all-in-one and server.
+integrations:
+  # -- Secret in the release namespace whose keys are the names of environment variables of the server, SARTOR_..., and
+  # whose values are their values. Restart the server after you change it.
+  # Alertmanager: for alerts without a label with the cluster, set SARTOR_ALERTMANAGER_CLUSTER to the name of their
+  # cluster. If Alertmanager runs in this one and only has its alerts, that is cluster.name.
+  # A service on a private address that Sartor calls also needs its network in server.webhooks.allowedNetworks.
+  existingSecret: ""
+
 global:
   # -- Image pull secrets for all components
   imagePullSecrets: []
@@ -176,7 +196,7 @@ controller:
   podLabels: {}
 
 atelier:
-  # -- Create the Atelier, Sartor's cluster-wide configuration. The controller uses only one: leave this off when you
+  # -- Create the Atelier, Sartor's cluster-wide configuration, also without metrics.url. Sartor uses only one: leave both off when you
   # manage an Atelier yourself. Pass --wait on the first install, see the README.
   create: false
   # -- Name of the Atelier
@@ -417,7 +437,8 @@ server:
       existingSecret: ""
       # -- Key within existingSecret
       existingSecretKey: key
-    # -- Networks that webhooks can be sent to although they aren't on the public internet, e.g. ["10.1.2.0/24"] (--webhook-allowed-networks)
+    # -- Networks that webhooks can be sent to although they aren't on the public internet, e.g. ["10.1.2.0/24"] (--webhook-allowed-networks).
+    # Services of integrations that Sartor calls need this too.
     allowedNetworks: []
     # -- Networks that webhooks can't be sent to, also when allowedNetworks has them (--webhook-denied-networks)
     deniedNetworks: []
@@ -533,6 +554,9 @@ agent:
     # -- Secret with the key ca.crt, the certificate authority of a wss:// address if it isn't a public one
     tlsCASecret: ""
 
+  # -- The bootstrap token, for an install with one command. Only for mode=agent, together with server.caHash. It works
+  # once, and is part of the release like every value: prefer tokenSecret when your values are in Git. Leave it out later.
+  token: ""
   # -- Secret with the keys token, the bootstrap token, and ca-hash. Defaults to <fullname>-agent-token. Only for
   # mode=agent, and only needed until the cluster is registered.
   tokenSecret: ""
@@ -676,8 +700,9 @@ ui:
   # -- API key the UI proxy sends to the server (SARTOR_API_KEY). Optional: without one no key is sent.
   # The proxy adds the key server-side for every visitor. Deploy the UI on a private network or behind an
   # authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. Never expose it publicly.
-  # With mode=all-in-one and mode=server, put a key from the database in this Secret ("server keys create --role viewer"),
-  # not a key from server.apiKeySecretName: those always have the role admin.
+  # With mode=all-in-one and mode=server, the chart creates a key with the role viewer and renews it. For your own, put
+  # one from the database in this Secret ("server keys create --role viewer"), not a key from server.apiKeySecretName:
+  # those always have the role admin.
   apiKey:
     # -- Use this existing Secret in the release namespace (takes precedence over value)
     existingSecret: ""
@@ -685,6 +710,9 @@ ui:
     existingSecretKey: api-key
     # -- Create a Secret with this key. Prefer existingSecret so the key stays out of values files.
     value: ""
+    # -- Create a key and renew it, with mode=all-in-one and mode=server and without existingSecret and value.
+    # false also revokes the keys that were created, and removes their Secret.
+    generate: true
 
   # -- Most that visitors may do with the API key above (SARTOR_MAX_ROLE): viewer, operator or admin.
   # Only used with mode=all-in-one and mode=server. Everyone who can open the UI gets this role, up to what the key

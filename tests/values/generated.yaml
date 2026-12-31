@@ -1,0 +1,11 @@
+# The UI and no Secret of your own: Jobs create all of them, because this renders without a cluster.
+mode: all-in-one
+metrics: {url: "http://prometheus.monitoring.svc:9090"}
+server:
+  image: {tag: main}
+  autoDiscover: {enabled: true}
+agent:
+  image: {tag: main}
+ui:
+  enabled: true
+  image: {tag: main}

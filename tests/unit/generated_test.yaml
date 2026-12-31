@@ -1,0 +1,195 @@
+suite: Secrets that Jobs create
+release:
+  name: sartor
+  namespace: sartor-system
+  upgrade: true
+set:
+  mode: all-in-one
+  server.image.tag: main
+  agent.image.tag: main
+  ui.image.tag: main
+tests:
+  - it: creates the password and the encryption key before the authority, without access to the cluster
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal: {path: "spec.template.spec.initContainers[0].name", value: check-image}
+      - equal: {path: "spec.template.spec.initContainers[1].name", value: check-commands}
+      - equal: {path: "spec.template.spec.initContainers[2].name", value: secrets}
+      - equal:
+          path: spec.template.spec.initContainers[2].args
+          value:
+            - secrets
+            - create
+            - --database-password=sartor-system/sartor-postgresql
+            - --encryption-key=sartor-system/sartor-encryption-key
+            - --server=sartor-system/sartor-server
+            - --agent-ca=sartor-system/sartor-agent-ca
+            - --database-volume=sartor-system/sartor-postgresql
+      - equal: {path: "spec.template.spec.containers[0].name", value: agent-ca}
+  - it: can only read the Secrets it creates
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [apps], resources: [deployments], resourceNames: [sartor-server], verbs: [get]}
+            - {apiGroups: [""], resources: [persistentvolumeclaims], resourceNames: [sartor-postgresql], verbs: [get]}
+            - {apiGroups: [""], resources: [secrets], resourceNames: [sartor-postgresql, sartor-encryption-key], verbs: [get]}
+            - {apiGroups: [""], resources: [secrets], resourceNames: [sartor-agent-ca], verbs: [get, update]}
+            - {apiGroups: [""], resources: [secrets], verbs: [create]}
+  - it: creates only what has no Secret of your own
+    set:
+      postgresql.auth.existingSecret: own
+      server.agents.caSecret: ca
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 2}
+      - equal: {path: "spec.template.spec.containers[0].name", value: secrets}
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - secrets
+            - create
+            - --encryption-key=sartor-system/sartor-encryption-key
+            - --server=sartor-system/sartor-server
+            - --database-volume=sartor-system/sartor-postgresql
+  - it: needs none of the new commands with Secrets of your own
+    set: &own
+      postgresql.auth.existingSecret: own
+      server.webhooks.encryptionKey.existingSecret: enc
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 1}
+  - it: generates the Secrets itself with access to the cluster
+    kubernetesProvider: &cluster
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 1}
+
+  - it: creates and renews a key of the UI
+    set: {<<: *own, ui.enabled: true}
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+      - {documentIndex: 0, isKind: {of: Secret}}
+      - {documentIndex: 0, notExists: {path: data}}
+      - documentIndex: 2
+        equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [secrets], resourceNames: [sartor-ui-api-key], verbs: [get, update]}]
+      - documentIndex: 4
+        equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --secret, sartor-system/sartor-ui-api-key]}
+      - documentIndex: 5
+        equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].args", value: [keys, setup, --secret, sartor-system/sartor-ui-api-key]}
+  - it: looks for a lost key every hour
+    set: {<<: *own, ui.enabled: true}
+    template: ui/api-key.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: "41 * * * *"}
+  - it: keeps the Secret of the chart when it is named as your own
+    set: {<<: *own, ui.enabled: true, ui.apiKey.existingSecret: sartor-ui-api-key}
+    kubernetesProvider: &generated
+      scheme: &secrets
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: sartor-ui-api-key
+            namespace: sartor-system
+            labels: {app.kubernetes.io/managed-by: Helm}
+            annotations: {meta.helm.sh/release-name: sartor}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "the Secret sartor-ui-api-key belongs to this release, and Helm would delete it"}
+  - it: upgrades with the Secret of the chart
+    set: {<<: *own, ui.enabled: true}
+    kubernetesProvider: *generated
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+  - it: doesn't take over a key of your own
+    set: {<<: *own, ui.enabled: true}
+    kubernetesProvider: &handmade
+      scheme: *secrets
+      objects:
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-ui-api-key, namespace: sartor-system}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "there is already one that isn't from this release. To keep using it, set ui.apiKey.existingSecret=sartor-ui-api-key"}
+  - it: uses a key of your own with the name from the README of 0.3.9
+    set: {<<: *own, ui.enabled: true, ui.apiKey.existingSecret: sartor-ui-api-key}
+    kubernetesProvider: *handmade
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: lets the UI restart with a new key
+    set: {<<: *own, ui.enabled: true}
+    template: ui/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: api-key}}}
+      - exists: {path: "spec.template.spec.containers[0].livenessProbe.exec"}
+      - notExists: {path: "spec.template.spec.containers[0].livenessProbe.httpGet"}
+      - contains: {path: spec.template.spec.volumes, content: {name: api-key, secret: {secretName: sartor-ui-api-key}}}
+  - it: lets the Job for the key reach the database
+    set: {<<: *own, ui.enabled: true}
+    template: postgresql/networkpolicy.yaml
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content: {podSelector: {matchLabels: {app.kubernetes.io/name: sartor-ui-key, app.kubernetes.io/instance: sartor}}}
+  - it: leaves a key of your own alone
+    set: {<<: *own, ui.enabled: true, ui.apiKey.existingSecret: mine}
+    templates: [ui/api-key.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: creates no key for a server elsewhere
+    set: {<<: *own, ui.enabled: true, ui.apiUrl: "https://sartor.example.com"}
+    templates: [ui/api-key.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: creates no key without a database
+    set: {mode: "", server.enabled: true, ui.enabled: true, server.image.tag: "", ui.image.tag: "", agent.image.tag: ""}
+    templates: [ui/api-key.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses a stronger role than that of the generated key
+    set: {<<: *own, ui.enabled: true, ui.maxRole: operator}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "ui.maxRole=operator needs a key with that role in ui.apiKey.existingSecret"}
+
+  - it: revokes the keys when it is turned off, without access to a Secret
+    set: &off {<<: *own, ui.enabled: true, ui.apiKey.generate: false, ui.apiKey.existingSecret: mine}
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: Job}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-upgrade,post-rollback"}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}
+  - it: uses only the key of your own when it is turned off
+    set: *off
+    template: ui/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: mine, key: api-key}}}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+  - it: also revokes them without the UI
+    set: {<<: *own, ui.apiKey.generate: false}
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 1}

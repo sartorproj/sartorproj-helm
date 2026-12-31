@@ -340,6 +340,22 @@
         "create": { "type": "boolean" }
       }
     },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "description": "Checked by the templates, whose messages say what is wrong.", "type": "string" },
+        "type": { "enum": ["prometheus", "clickhouse"] },
+        "credentialsSecret": { "$ref": "#/definitions/optionalSecretName" }
+      }
+    },
+    "integrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": { "$ref": "#/definitions/optionalSecretName" }
+      }
+    },
     "atelier": {
       "type": "object",
       "additionalProperties": false,
@@ -575,6 +591,7 @@
             "tlsCASecret": { "$ref": "#/definitions/optionalSecretName" }
           }
         },
+        "token": { "type": "string", "pattern": "^\\S*$" },
         "tokenSecret": { "$ref": "#/definitions/optionalSecretName" },
         "prometheus": {
           "type": "object",
@@ -592,8 +609,6 @@
             "config": {
               "description": "Passed on as it is. The agent refuses unknown fields.",
               "type": "object",
-              "if": { "minProperties": 1 },
-              "then": { "required": ["url"] },
               "properties": { "url": { "type": "string", "pattern": "^https?://[^@\\s]+$" } }
             },
             "credentialsSecret": { "$ref": "#/definitions/optionalSecretName" }
@@ -655,7 +670,8 @@
           "properties": {
             "existingSecret": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
             "existingSecretKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$" },
-            "value": { "type": "string" }
+            "value": { "type": "string" },
+            "generate": { "type": "boolean" }
           }
         },
         "maxRole": {

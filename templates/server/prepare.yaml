@@ -2,13 +2,42 @@
 {{- $name := include "sartor.prepare.name" . }}
 {{- $createsCA := not .Values.server.agents.caSecret }}
 {{- $hook := "pre-install,pre-upgrade" }}
+{{- $ns := include "sartor.namespace" . }}
+{{- $rules := list }}
+{{- /* Without access to the cluster, the Job creates what the chart otherwise generates, and looks for the same signs of an
+earlier install as the chart does. */}}
+{{- $create := list }}
+{{- $names := list }}
+{{- $volumes := list }}
+{{- if include "sartor.postgresql.passwordFromJob" . }}
+{{- $names = append $names (include "sartor.postgresql.fullname" .) }}
+{{- $create = append $create (printf "--database-password=%s/%s" $ns (include "sartor.postgresql.fullname" .)) }}
+{{- end }}
+{{- if include "sartor.encryptionKey.fromJob" . }}
+{{- $names = append $names (include "sartor.encryptionKey.secretName" .) }}
+{{- $create = append $create (printf "--encryption-key=%s/%s" $ns (include "sartor.encryptionKey.secretName" .)) }}
+{{- $create = append $create (printf "--server=%s/%s" $ns (include "sartor.server.fullname" .)) }}
+{{- $rules = append $rules (dict "apiGroups" (list "apps") "resources" (list "deployments") "resourceNames" (list (include "sartor.server.fullname" .)) "verbs" (list "get")) }}
+{{- if $createsCA }}
+{{- $create = append $create (printf "--agent-ca=%s/%s" $ns (include "sartor.agents.caSecretName" .)) }}
+{{- end }}
+{{- end }}
+{{- if and $create (include "sartor.postgresql.enabled" .) }}
+{{- $create = append $create (printf "--database-volume=%s/%s" $ns (include "sartor.postgresql.fullname" .)) }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "persistentvolumeclaims") "resourceNames" (list (include "sartor.postgresql.fullname" .)) "verbs" (list "get")) }}
+{{- end }}
+{{- with $names }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "secrets") "resourceNames" . "verbs" (list "get")) }}
+{{- end }}
+{{- $access := or $createsCA $create }}
 {{- if $createsCA }}
 {{- /* The Secret with the certificate authority isn't part of the release: its key would be stored in every revision, and an
 uninstall would delete it. */}}
 {{- $secret := include "sartor.agents.caSecretName" . }}
-{{- $rules := list
-  (dict "apiGroups" (list "") "resources" (list "secrets") "resourceNames" (list $secret) "verbs" (list "get" "update"))
-  (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create")) }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "secrets") "resourceNames" (list $secret) "verbs" (list "get" "update")) }}
+{{- end }}
+{{- if $access }}
+{{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create")) }}
 {{- include "sartor.hook.access" (dict "ctx" . "name" $name "hook" $hook "rules" $rules) }}
 {{- end }}
 ---
@@ -28,12 +57,24 @@ spec:
         {{- include "sartor.selectorLabels" (dict "ctx" . "component" "prepare") | nindent 8 }}
     spec:
       {{- include "sartor.hook.podSpec" . | nindent 6 }}
-      {{- if $createsCA }}
+      {{- if $access }}
       serviceAccountName: {{ $name }}
-      initContainers:
       {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
+      {{- $commands := or $create (include "sartor.ui.generatesKey" .) (include "sartor.ui.keyOff" .) }}
+      {{- $last := "check-image" }}
+      {{- if $createsCA }}
+      {{- $last = "agent-ca" }}
+      {{- else if $create }}
+      {{- $last = "secrets" }}
+      {{- else if $commands }}
+      {{- $last = "check-commands" }}
+      {{- end }}
+      {{- if eq $last "check-image" }}
       containers:
+      {{- else }}
+      initContainers:
       {{- end }}
         - name: check-image
           args:
@@ -49,6 +90,27 @@ spec:
             {{- end }}
             - --help
           {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- if $commands }}
+      {{- if eq $last "check-commands" }}
+      containers:
+      {{- end }}
+        # An older image takes "secrets" for the start of the server, but not this. Both commands are equally old.
+        - name: check-commands
+          args: [keys, setup, --help]
+          {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- end }}
+      {{- if $create }}
+      {{- if eq $last "secrets" }}
+      containers:
+      {{- end }}
+        # Before the authority, which is a sign of an earlier install.
+        - name: secrets
+          args:
+            - secrets
+            - create
+            {{- toYaml $create | nindent 12 }}
+          {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- end }}
       {{- if $createsCA }}
       containers:
         - name: agent-ca

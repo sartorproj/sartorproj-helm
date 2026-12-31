@@ -1,0 +1,13 @@
+{{- if and (eq (include "sartor.mode" .) "agent") .Values.agent.token }}
+# Only needed until the cluster is registered. The token works once and for a short time.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "sartor.agent.tokenSecretName" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+type: Opaque
+data:
+  token: {{ .Values.agent.token | b64enc }}
+{{- end }}

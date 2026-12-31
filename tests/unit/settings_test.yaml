@@ -1,0 +1,272 @@
+suite: Metrics, integrations and the token as values
+release:
+  name: sartor
+  namespace: sartor-system
+values:
+  - ../values/quick-start.yaml
+tests:
+  - it: creates the Atelier from the address alone
+    set: {metrics.credentialsSecret: ""}
+    template: atelier.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            prometheus: {url: "http://prometheus.monitoring.svc:9090"}
+            gitProvider: {type: github, secretRef: {name: sartor-git, namespace: sartor-system}}
+  - it: creates it in the other modes that analyse
+    set: {mode: server}
+    template: atelier.yaml
+    asserts:
+      - equal:
+          path: spec.prometheus
+          value: {url: "http://prometheus.monitoring.svc:9090", secretRef: {name: prometheus-auth, namespace: sartor-system}}
+  - it: creates it without a mode
+    set: {mode: "", integrations.existingSecret: "", server.autoDiscover.enabled: false, server.webhooks.encryptionKey.existingSecret: ""}
+    template: atelier.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+  - it: keeps the rest of atelier.spec
+    set:
+      atelier.spec:
+        prometheus: {insecureSkipVerify: true}
+        gitProvider: {type: gitlab, secretRef: {name: mine}}
+        pricing: {provider: aws}
+    template: atelier.yaml
+    asserts:
+      - equal: {path: spec.prometheus.insecureSkipVerify, value: true}
+      - equal: {path: spec.prometheus.url, value: "http://prometheus.monitoring.svc:9090"}
+      - equal: {path: spec.gitProvider, value: {type: gitlab, secretRef: {name: mine, namespace: sartor-system}}}
+      - equal: {path: spec.pricing.provider, value: aws}
+  - it: names the Secret when only the provider is set
+    set: {atelier.spec.gitProvider.type: gitlab}
+    template: atelier.yaml
+    asserts:
+      - equal: {path: spec.gitProvider, value: {type: gitlab, secretRef: {name: sartor-git, namespace: sartor-system}}}
+  - it: takes ClickHouse
+    set: {metrics.type: clickhouse, atelier.spec.metricsSource.clickhouse.database: otel}
+    template: atelier.yaml
+    asserts:
+      - equal:
+          path: spec.metricsSource
+          value:
+            type: clickhouse
+            clickhouse: {url: "http://prometheus.monitoring.svc:9090", database: otel, secretRef: {name: prometheus-auth, namespace: sartor-system}}
+      - notExists: {path: spec.prometheus}
+  - it: gives discovery no access to Services, because there is an Atelier
+    template: server/rbac.yaml
+    documentSelector: {path: metadata.name, value: sartor-server-discovery, matchMany: true, skipEmptyTemplates: true}
+    asserts:
+      - notContains: {path: rules, content: {apiGroups: [""], resources: [services], verbs: [list]}}
+        documentIndex: 0
+
+  - it: gives the address to the agent with mode=agent, and creates no Atelier
+    set: &agent
+      mode: agent
+      integrations.existingSecret: ""
+      server.autoDiscover.enabled: false
+      agent.server.addresses: ["grpcs://sartor.example.com:8443"]
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--prometheus-url=http://prometheus.monitoring.svc:9090"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --prometheus-credentials-dir=/etc/sartor/prometheus}
+      - contains: {path: spec.template.spec.volumes, content: {name: prometheus, secret: {secretName: prometheus-auth}}}
+  - it: creates no Atelier with mode=agent
+    set: *agent
+    template: atelier.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: gives ClickHouse to the agent
+    set:
+      <<: *agent
+      metrics.type: clickhouse
+      agent.clickhouse.config: {clusterAttribute: k8s.cluster.name, cluster: shop}
+    template: agent/clickhouse.yaml
+    asserts:
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            cluster: shop
+            clusterAttribute: k8s.cluster.name
+            preset: otel
+            url: http://prometheus.monitoring.svc:9090
+  - it: mounts the credentials for ClickHouse
+    set: {<<: *agent, metrics.type: clickhouse}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --clickhouse-config=/etc/sartor/clickhouse/config.yaml}
+      - contains: {path: spec.template.spec.volumes, content: {name: clickhouse-credentials, secret: {secretName: prometheus-auth}}}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: "--prometheus-url=http://prometheus.monitoring.svc:9090"}
+  - it: doesn't give the agent next to the server a second source
+    template: agent/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: "--prometheus-url=http://prometheus.monitoring.svc:9090"}
+
+  - it: creates the Secret of the token
+    set: &token
+      <<: *agent
+      agent.token: abc
+      agent.server.caHash: sha256:0123456789012345678901234567890123456789012345678901234567890123
+    template: agent/token.yaml
+    asserts:
+      - equal: {path: metadata.name, value: sartor-agent-token}
+      - equal: {path: data, value: {token: YWJj}}
+  - it: creates no Secret without the token
+    set: *agent
+    template: agent/token.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: gives the server the Secret of the integrations
+    template: server/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].envFrom", value: [{secretRef: {name: sartor-integrations}}]}
+  - it: keeps the integrations for later with mode=controller
+    set: {mode: controller, server.enabled: true, server.webhooks.encryptionKey.existingSecret: ""}
+    template: server/deployment.yaml
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].envFrom"}
+
+  - it: refuses the integrations with mode=agent
+    set: {<<: *agent, integrations.existingSecret: x}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: belongs to the install of the server}}]
+  - it: refuses the integrations without a mode
+    set: {mode: "", server.enabled: true, server.webhooks.encryptionKey.existingSecret: ""}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: integrations.existingSecret has no effect}}]
+  - it: refuses an address without a scheme
+    set: {metrics.url: "prometheus.monitoring:9090"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: must start with http}}]
+  - it: refuses a password in the address without repeating it
+    set: {metrics.url: "http://me:hunter2@prometheus.monitoring:9090"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorMessage: "metrics.url must not have a user name or password, because values are stored in the release. Put them into a Secret and set metrics.credentialsSecret. An address looks like http://prometheus.monitoring.svc:9090"}}]
+  - it: refuses a query
+    set: {metrics.url: "http://prometheus.monitoring:9090/?a=b"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: without query}}]
+  - it: refuses the path of the API
+    set: {metrics.url: "http://prometheus.monitoring:9090/api/v1/query"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: must not have /api/v1}}]
+  - it: accepts a path and an IPv6 address
+    set: {metrics.url: "https://[fd00::1]:8481/select/0/prometheus"}
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: refuses a Secret without an address
+    set: {metrics.url: ""}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: need metrics.url}}]
+  - it: refuses two addresses
+    set: {atelier.spec.prometheus.url: "http://other:9090"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: address of the metrics only once}}]
+  - it: refuses two addresses for the agent
+    set: {<<: *agent, agent.prometheus.url: "http://other:9090"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: address of the metrics only once}}]
+  - it: refuses two Secrets
+    set: {atelier.spec.prometheus.secretRef.name: other}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: Secret of the metrics only once}}]
+  - it: refuses two types
+    set: {atelier.spec.metricsSource.type: clickhouse}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: Set only metrics.type}}]
+  - it: refuses ClickHouse for the agent without an address
+    set: {<<: *agent, metrics.url: "", metrics.credentialsSecret: "", agent.clickhouse.config: {preset: otel}}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "agent.clickhouse.config needs a url, or metrics.url with metrics.type=clickhouse"}}]
+  - it: refuses ClickHouse in the agent without an address when metrics.url is only for the server
+    set: {mode: all-in-one, agent.clickhouse.config: {preset: otel}}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "agent.clickhouse.config needs a url. With mode=all-in-one, metrics.url is only for the server"}}]
+  - it: refuses a token without the hash
+    set: {<<: *token, agent.server.caHash: ""}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: agent.token needs agent.server.caHash}}]
+  - it: refuses a token and a Secret with one
+    set: {<<: *token, agent.tokenSecret: x}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: set only one of agent.token}}]
+  - it: refuses a token without mode=agent
+    set: {agent.token: abc}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: agent.token is only for mode=agent}}]
+
+  - it: accepts what exists in the cluster
+    set: {server.gitWriteback.enabled: true}
+    kubernetesProvider: &cluster
+      scheme:
+        v1/Namespace: {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        v1/Service: {gvr: {version: v1, resource: services}, namespaced: true}
+        v1/Secret: {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: monitoring}}
+        - {apiVersion: v1, kind: Service, metadata: {name: prometheus, namespace: monitoring}, spec: {type: ClusterIP, clusterIP: 10.0.0.1, ports: [{port: 9090.0}]}}
+        - {apiVersion: v1, kind: Service, metadata: {name: headless, namespace: monitoring}, spec: {type: ClusterIP, clusterIP: None, ports: [{port: 1.0}]}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: prometheus-auth, namespace: sartor-system}, data: {token: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-git, namespace: sartor-system}, data: {token: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-integrations, namespace: sartor-system}, data: {SARTOR_EXAMPLE_TOKEN: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: managed, namespace: sartor-system}, data: {SARTOR_DATABASE_URL: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: typo, namespace: sartor-system}, data: {EXAMPLE_TOKEN: eA==}}
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: accepts other forms of the address
+    set: {metrics.url: "http://prometheus.monitoring.svc.cluster.local:9090"}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: accepts a headless Service, whose port is that of the pods
+    set: {metrics.url: "http://headless.monitoring:9090"}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: accepts an address outside the cluster
+    set: {metrics.url: "https://prometheus.example.com"}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: refuses a Service that doesn't exist, and lists the others
+    set: {metrics.url: "http://prometeus.monitoring:9090"}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "no Service prometeus in the namespace monitoring, which has headless, prometheus"}}]
+  - it: refuses a port that the Service doesn't have
+    set: {metrics.url: "http://prometheus.monitoring.svc"}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "has no port 80. It has 9090"}}]
+  - it: refuses a missing Secret for the metrics
+    set: {metrics.credentialsSecret: missing}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: there is no Secret missing in the namespace sartor-system}}]
+  - it: refuses a Secret with other keys
+    set: {metrics.type: clickhouse}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: needs the keys username and password$}}]
+  - it: refuses pull requests without a token of the Git provider
+    set: {server.gitWriteback.enabled: true, fullnameOverride: other}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: kubectl create secret generic other-git -n sartor-system}}]
+  - it: refuses a missing Secret for the integrations
+    set: {integrations.existingSecret: missing}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: there is no Secret missing}}]
+  - it: refuses an integration that the chart sets itself
+    set: {integrations.existingSecret: managed}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: remove the key SARTOR_DATABASE_URL}}]
+  - it: refuses an integration with another name
+    set: {integrations.existingSecret: typo}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "EXAMPLE_TOKEN.*isn't the name of a setting"}}]
