@@ -501,14 +501,14 @@ Keep the quotes: without them, a tag of only digits, as some commit ids are, bec
 kubectl logs -n sartor-system job/sartor-prepare -c check-image
 ```
 
-**Going back to an older image** works with the same database: a newer server only adds to it, and Sartor's log says so if an older one can't use it (`this server is too old for the database`). The server from `8c71bf4` runs on a database of `169b3ff`. What the older server doesn't know stays in the database, unused, until you upgrade again:
+If this container succeeded, look at `-c check-commands`: the image is then too old only for the key of the UI or for Secrets made by the Job.
 
-- API keys limited to namespaces, or to clusters by a pattern such as `prod-*`, see nothing.
+**Going back to an older image** works with the same database, but [make a backup](#backup-and-restore) before each upgrade anyway. In a test, the servers of `5fe83c4` and `8c71bf4` started and answered on a database that `169b3ff` had set up. Until you upgrade again:
+
+- API keys limited to namespaces, or to clusters by a pattern such as `prod-*`, lose access: they see nothing.
 - Access rules don't count. Everyone has only the role of their key.
 
-Also turn off the settings that the older image doesn't know, by the table above.
-
-If this container succeeded, look at `-c check-commands`: the image is then too old only for the key of the UI or for Secrets made by the Job.
+Also turn off what the older image doesn't know, by the table above. If a later version changes the database so that an older server can't use it, that server doesn't start, and its log says `this server is too old for the database`.
 
 Choose `cluster.name` before you install. With another name later, the history starts again under that name.
 
