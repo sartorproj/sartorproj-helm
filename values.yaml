@@ -488,7 +488,8 @@ server:
 
   # Only used with mode=all-in-one and mode=server.
   audit:
-    # -- How long audit events are kept (--audit-retention), such as 400d. Empty uses the server's default, 400d.
+    # -- How long audit events are kept (--audit-retention): days, such as 90d, or 0 for all. Empty uses the server's
+    # default, 400d.
     retention: ""
 
   # -- Extra server arguments

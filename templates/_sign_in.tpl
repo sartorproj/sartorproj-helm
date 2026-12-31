@@ -114,24 +114,26 @@ Go reads this directory besides the authorities in the image.
 {{- end }}
 
 {{/*
-include with (dict "ctx" $ "configMap" "x"). With "check", a missing Secret is left to the check, which says so. Without it,
-the pod would only wait.
+include with (dict "ctx" $ "configMap" "x"). A missing Secret is left to the server and to the check, which say so; the pod
+would only wait. And when Helm 3 leaves these volumes behind after a failed upgrade, they can't keep the server from starting.
+With "check", the pod does wait for caSecret, because the check would only warn that the provider can't be reached.
 */}}
 {{- define "sartor.signIn.volumes" -}}
 {{- if include "sartor.signIn" .ctx }}
 - name: sign-in
   configMap:
     name: {{ .configMap }}
+    optional: true
 - name: sign-in-secrets
   secret:
     secretName: {{ .ctx.Values.server.auth.existingSecret }}
-    {{- if .check }}
     optional: true
-    {{- end }}
+{{- $check := .check | default false }}
 {{- with .ctx.Values.server.auth.caSecret }}
 - name: sign-in-ca
   secret:
     secretName: {{ . }}
+    optional: {{ not $check }}
     items:
       - {key: ca.crt, path: ca.crt}
 {{- end }}
@@ -139,16 +141,21 @@ the pod would only wait.
 {{- end }}
 
 {{/*
-Container with the image of the UI that ends when every server lets people sign in. A server refuses the UI
-from before, which sends a key, and one from before refuses the UI that sends none. So the UI only changes after the
-server did. While servers are replaced, both can answer, so it asks several times.
+Container with the image of the UI that ends when every server lets people sign in, or with sign-in off, when none does. A
+server that lets people sign in refuses the UI that sends a key, and one that doesn't refuses the UI that sends none. So the UI
+only changes after the server did, and no key is made while people sign in. While servers are replaced, both can answer, so it
+asks several times. Include with (dict "ctx" $ "ui" true) in the pod of the UI, which also waits for its key.
 */}}
 {{- define "sartor.signIn.wait" -}}
-- name: wait-for-sign-in
+{{- $ctx := .ctx -}}
+- name: wait-for-server
   command:
     - sh
     - -c
     - |
+      {{- if $ctx.Values.ui.apiUrl }}
+      echo "the server isn't part of this release"
+      {{- else if include "sartor.signIn" $ctx }}
       echo "waiting until every server lets people sign in"
       n=0
       while [ $n -lt 10 ]; do
@@ -156,11 +163,42 @@ server did. While servers are replaced, both can answer, so it asks several time
         wget -q -T 3 -O - "$SARTOR_API_URL/api/v2/auth/session" 2>/dev/null | grep -q '"enabled": *true' || n=0
         sleep 1
       done
+      {{- else }}
+      echo "waiting until the server answers, and none lets people sign in"
+      n=0
+      while [ $n -lt 10 ]; do
+        n=$((n + 1))
+        answer=$(wget -q -S -T 3 -O - "$SARTOR_API_URL/api/v2/auth/session" 2>&1)
+        # A server that doesn't know sign-in answers 401 or 404.
+        if echo "$answer" | grep -q '"enabled": *true' || ! echo "$answer" | grep -Eq '^ *HTTP/[0-9.]+ (200|401|403|404)'; then
+          n=0
+          sleep 1
+        fi
+      done
+      {{- if and .ui (include "sartor.ui.generatesKey" $ctx) }}
+      # Signing in revoked the one from before.
+      echo "waiting for a key that the server accepts"
+      while :; do
+        key=$(cat /etc/sartor/api-key/api-key 2>/dev/null)
+        answer=$(wget -q -S -T 3 -O /dev/null --header "Authorization: Bearer $key" "$SARTOR_API_URL/api/v2/clusters" 2>&1)
+        if [ -n "$key" ] && echo "$answer" | grep -q '^ *HTTP/' && ! echo "$answer" | grep -q '^ *HTTP/[0-9.]* 401'; then
+          break
+        fi
+        sleep 2
+      done
+      {{- end }}
+      {{- end }}
   env:
     # With a dot at the end of the name, because wget tries the search domains first, and one of them can answer everything.
     - name: SARTOR_API_URL
-      value: {{ regexReplaceAll "(:[0-9]+)$" (include "sartor.ui.apiUrl" .) ".${1}" | quote }}
-  {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
+      value: {{ regexReplaceAll "(:[0-9]+)$" (include "sartor.ui.apiUrl" $ctx) ".${1}" | quote }}
+  {{- include "sartor.signIn.uiContainer" $ctx | nindent 2 }}
+  {{- if .ui }}
+  volumeMounts:
+    - name: api-key
+      mountPath: /etc/sartor/api-key
+      readOnly: true
+  {{- end }}
 {{- end }}
 
 {{/*
@@ -172,6 +210,12 @@ An older image of the UI has no page for signing in, and hides that it needs one
     - sh
     - -c
     - |
+      {{- with .Values.server.auth.caSecret }}
+      if [ ! -s /etc/sartor/sign-in-ca/ca.crt ]; then
+        echo "server.auth.caSecret: there is no Secret {{ . }} with the key ca.crt in this namespace"
+        exit 1
+      fi
+      {{- end }}
       if ! grep -rqs SARTOR_SIGN_IN /docker-entrypoint.d /etc/nginx; then
         echo "this image of the UI is too old for signing in: set ui.image.tag to a newer version"
         exit 1
@@ -189,6 +233,12 @@ An older image of the UI has no page for signing in, and hides that it needs one
       fi
       {{- end }}
   {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
+  {{- if .Values.server.auth.caSecret }}
+  volumeMounts:
+    - name: sign-in-ca
+      mountPath: /etc/sartor/sign-in-ca
+      readOnly: true
+  {{- end }}
 {{- end }}
 
 {{- define "sartor.signIn.uiContainer" -}}
@@ -223,6 +273,9 @@ Refuse what would stop the server, or keep everybody out.
 {{- $flagName := include "sartor.flagName" . }}
 {{- if has $flagName (list "sign-in-config" "sign-in-secrets") }}
 {{- fail (printf "server.extraArgs must not set --%s; use server.auth instead, which changes the UI too" $flagName) }}
+{{- end }}
+{{- if and (regexMatch "^-+enable-mcp=(0|f|F|false|FALSE|False)$" .) (include "sartor.signIn.mcp" $) }}
+{{- fail "server.auth.mcp has no effect with --enable-mcp=false in server.extraArgs: remove one of them" }}
 {{- end }}
 {{- if and (eq $flagName "audit-log-stdout") (include "sartor.signIn" $) }}
 {{- fail "server.extraArgs must not set --audit-log-stdout with server.auth.enabled, which always sets it" }}

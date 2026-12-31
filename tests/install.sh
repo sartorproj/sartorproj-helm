@@ -831,7 +831,15 @@ signed_out() {
   expect "$1: people can sign in" "$(browser /auth/session | grep -c '"enabled": *true')" 1
   expect "$1: nobody gets in without it" "$(browser /clusters | grep -c '^ .* 401 ')" 1
   expect "$1: usable keys of the UI" "$(usable)" 0
-  expect "$1: what is left of the key" "$(kubectl get secret,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
+  expect "$1: rights for the key" "$(kubectl get role,rolebinding,serviceaccount -n "$ns" -o name | grep sartor-ui-key || true)" ""
+}
+# As a client without a session, a key, and the headers of a browser.
+without_credentials() { kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -S -O- http://127.0.0.1:5173/api/v2/clusters 2>&1 | grep -c '^ .* 401 ' || true; }
+fails() { # <what> <helm arguments>: the new server doesn't start
+  if helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${@:2}" --set 'server.extraArgs={--no-such-flag}' --wait --timeout 60s >/dev/null 2>&1; then
+    expect "$1" worked failed
+  fi
+  echo "ok   $1 fails"
 }
 sign_in_with "${sign_in[@]}"
 signed_out "on"
@@ -846,6 +854,33 @@ sign_in_with "${ui[@]}"
 expect "off: the UI has a new key" "$(usable)/$(ui_answers)" 1/true
 quiet helm rollback sartor "$now" -n "$ns" --wait --timeout 4m
 signed_out "back"
+
+step "sign-in: turning it off or on fails, and the values from before work again"
+fails "turning it off" "${ui[@]}"
+expect "people can still sign in" "$(browser /auth/session | grep -c '"enabled": *true')/$(usable)" 1/0
+fails "turning it off again" "${ui[@]}"
+sign_in_with "${sign_in[@]}"
+signed_out "on again"
+expect "on again: a client without a key" "$(without_credentials)" 1
+quiet kubectl create job late -n "$ns" --from=cronjob/sartor-ui-key
+quiet kubectl wait job/late -n "$ns" --for=condition=Complete --timeout=120s
+quiet kubectl delete job/late -n "$ns"
+expect "usable keys after the CronJob" "$(usable)" 0
+sign_in_with "${ui[@]}"
+expect "off: the UI has a key" "$(usable)/$(ui_answers)" 1/true
+fails "turning it on" "${sign_in[@]}"
+old=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=sartor-ui -o json |
+  jq -r '.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.name')
+quiet kubectl delete "pod/$old" -n "$ns"
+quiet kubectl wait deploy/sartor-ui -n "$ns" --for=condition=Available --timeout=60s
+expect "the UI from before restarts with its key" "$(usable)" 1
+sign_in_with "${ui[@]}"
+expect "off again: the UI has a key" "$(usable)/$(ui_answers)" 1/true
+fails "turning it on again" "${sign_in[@]}"
+quiet helm rollback sartor "$(($(revision) - 1))" -n "$ns" --wait --timeout 4m
+expect "a rollback: the UI has a key" "$(usable)/$(ui_answers)" 1/true
+sign_in_with "${sign_in[@]}"
+signed_out "on after all"
 sign_in_with "${ui[@]}"
 quiet helm uninstall sartor -n "$ns" --wait
 sign_in_with "${sign_in[@]}"
@@ -855,7 +890,7 @@ step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait
 secrets=(sartor-postgresql sartor-encryption-key sartor-agent-ca)
 prepare() { # <state of the Job>
-  quiet kubectl delete job/sartor-prepare -n "$ns" --ignore-not-found
+  quiet kubectl delete job/sartor-prepare job/sartor-prepare-ui -n "$ns" --ignore-not-found
   KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s templates/server/prepare.yaml 2>/dev/null | quiet kubectl apply -n "$ns" -f -
   quiet kubectl wait job/sartor-prepare -n "$ns" --for="condition=$1" --timeout=120s
 }
@@ -870,6 +905,11 @@ start+=("${sign_in[@]}" --set server.auth.existingSecret=missing)
 prepare Failed
 grep -q '^Error: ' <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-sign-in)"
 echo "ok   a missing Secret for sign-in stops the Job with a reason"
+start+=(--set server.auth.caSecret=missing)
+prepare Failed
+quiet kubectl wait job/sartor-prepare-ui -n "$ns" --for=condition=Failed --timeout=120s
+grep -q "there is no Secret missing with the key ca.crt" <<<"$(kubectl logs -n "$ns" job/sartor-prepare-ui)"
+expect "a missing caSecret stops the other Job, which has no token" "$(kubectl get job sartor-prepare-ui -n "$ns" -o 'jsonpath={.spec.template.spec.automountServiceAccountToken}')" false
 start=("${with_images[@]}")
 quiet kubectl delete secret/sartor-encryption-key -n "$ns"
 prepare Failed

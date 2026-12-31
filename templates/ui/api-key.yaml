@@ -1,9 +1,17 @@
-{{- if include "sartor.ui.generatesKey" . }}
 {{- $name := include "sartor.ui.keyJobName" . }}
 {{- $ns := include "sartor.namespace" . }}
-{{- $secret := include "sartor.ui.apiKeySecretName" . }}
 {{- $labels := include "sartor.componentLabels" (dict "ctx" . "component" "ui-key") }}
+{{- $signIn := and (include "sartor.signIn" .) (include "sartor.withDatabase" .) }}
+{{- $u := .Values.ui }}
+{{- $secret := include "sartor.ui.generatedKeySecretName" . }}
+{{- $generated := include "sartor.ui.generatesKey" . }}
+{{- $kept := and $signIn $u.enabled (ne ($u.apiKey.generate | toString) "false") (not (or $u.apiKey.existingSecret $u.apiKey.value $u.apiUrl)) }}
+{{- if or $generated $kept }}
+{{- if $kept }}
+# Stays with the revoked key, so that the UI from before can restart when the upgrade that turns signing in on fails.
+{{- else }}
 # Empty, so that the Jobs below need no permission to create Secrets. They add the key, and the UI starts then.
+{{- end }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -12,6 +20,8 @@ metadata:
   labels:
     {{- include "sartor.ui.labels" . | nindent 4 }}
 type: Opaque
+{{- end }}
+{{- if $generated }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -51,23 +61,35 @@ subjects:
     name: {{ $name }}
     namespace: {{ $ns }}
 {{- end }}
+{{- end }}
+{{- if or $signIn $generated }}
 {{- $pod := include "sartor.ui.keyPod" . }}
 ---
-# Creates the first key. It isn't a hook, because Helm would run it only after the UI is ready, which needs the key. A
-# Job can't be changed, so its name changes with it.
+{{- if $signIn }}
+# Revokes the key as soon as every server lets people sign in, also when the upgrade fails later. It isn't a hook, because
+# Helm doesn't run those then.
+{{- else }}
+# Creates the first key. It isn't a hook, because Helm would run it only after the UI is ready, which needs the key.
+{{- end }}
+# A Job can't be changed and doesn't run again, so its name changes with it and with each upgrade.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $name }}-{{ $pod | sha256sum | trunc 8 }}
+  name: {{ $name }}-{{ printf "%s%v" $pod .Release.Revision | sha256sum | trunc 8 }}
   namespace: {{ $ns }}
   labels:
     {{- $labels | nindent 4 }}
 spec:
   backoffLimit: 6
+  activeDeadlineSeconds: 1800
   template:
     {{- $pod | nindent 4 }}
 ---
+{{- if $signIn }}
+# Replaces the CronJob that renews the key, so that none can stay and make one. Revokes a key that somehow came back.
+{{- else }}
 # Renews the key before it expires, and revokes the old one when the UI has the new one.
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -83,13 +105,14 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
+      activeDeadlineSeconds: 1800
       template:
         {{- $pod | nindent 8 }}
 {{- end }}
 {{- if include "sartor.ui.keyOff" . }}
+---
 {{- /* An uninstall keeps the database with its keys, so a new install has to revoke them too. */}}
-# Revokes the keys that the Jobs of this chart created before, after the UI stopped using them. Their Secret isn't part of
-# the release any more.
+# Revokes the keys that the Jobs of this chart created before, after the UI stopped using them.
 apiVersion: batch/v1
 kind: Job
 metadata:

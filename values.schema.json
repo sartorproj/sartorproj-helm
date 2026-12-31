@@ -570,7 +570,7 @@
         "audit": {
           "type": "object",
           "additionalProperties": false,
-          "properties": { "retention": { "type": "string", "pattern": "^$|^0$|^[0-9]+d$|^([0-9]+(ms|s|m|h))+$" } }
+          "properties": { "retention": { "type": "string", "pattern": "^$|^0$|^[1-9][0-9]*d$" } }
         },
         "agents": {
           "type": "object",
