@@ -958,7 +958,7 @@ KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s tem
 quiet kubectl create secret generic sartor-encryption-key -n "$ns" --from-literal=key=x
 
 quiet kubectl delete service/metrics -n apps
-quiet kubectl delete secret/integrations secret/sign-in secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
+quiet kubectl delete secret/integrations secret/sign-in secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns" --ignore-not-found
 reset
 echo
 echo "All checks passed."
