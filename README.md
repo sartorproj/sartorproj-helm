@@ -34,7 +34,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 Sartor needs one thing from you: the address of your metrics. This installs the server, a database, the agent for this cluster and the UI, and shows what every workload could save. It only reads:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system --create-namespace --wait \
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait \
   --set mode=all-in-one \
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
@@ -172,7 +172,7 @@ With an [external database](#external-database), you only need the second one.
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -183,7 +183,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ## Upgrading
 
-### From 0.3.10 to 0.3.11
+### From 0.3.10 to 0.3.12
 
 **Nothing has to be done and nothing changes.** Without the new settings, the rendered resources are the same except for the chart version in their labels, and `--reuse-values` works. One check is stricter: if the Secret in `integrations.existingSecret` has only some of the keys that a tool needs, Helm says which one is missing. The server left out such a tool before, and only logged it.
 
@@ -636,7 +636,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
@@ -800,7 +800,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
