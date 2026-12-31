@@ -337,9 +337,79 @@ securityContext:
 {{- if ($a.collectNodes).enabled }}
 - --collect-nodes=true
 {{- end }}
+{{- if ($a.record).changes }}
+- --record-changes=true
+{{- if $a.record.config }}
+- --record-config=true
+{{- end }}
+{{- end }}
+{{- if ($a.logs).enabled }}
+- --allow-pod-logs=true
+{{- if not (has "*" $a.logs.namespaces) }}
+- --pod-log-namespaces={{ join "," $a.logs.namespaces }}
+{{- end }}
+{{- end }}
+{{- if ($a.collectKargo).enabled }}
+- --collect-kargo=true
+{{- end }}
 {{- include "sartor.targetKinds.args" . }}
 {{- with $a.extraArgs }}
 {{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{/*
+A role of the agent for one setting, in a namespace or in the whole cluster:
+include with (dict "ctx" $ "name" "logs" "for" "agent.logs" "rules" (list ...) "namespace" "shop").
+*/}}
+{{- define "sartor.agent.access" }}
+{{- $kind := ternary "Role" "ClusterRole" (hasKey . "namespace") }}
+{{- $name := printf "%s-%s" (include "sartor.agent.fullname" .ctx) .name }}
+---
+# What {{ .for }} reads, only while it is on. It changes nothing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ $name }}
+  {{- with .namespace }}
+  namespace: {{ . | quote }}
+  {{- end }}
+  labels:
+    {{- include "sartor.agent.labels" .ctx | nindent 4 }}
+rules:
+  {{- toYaml .rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}Binding
+metadata:
+  name: {{ $name }}
+  {{- with .namespace }}
+  namespace: {{ . | quote }}
+  {{- end }}
+  labels:
+    {{- include "sartor.agent.labels" .ctx | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: {{ $kind }}
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" .ctx }}
+    namespace: {{ include "sartor.namespace" .ctx }}
+{{- end }}
+
+{{/*
+Resources of the agent: agent.resources, but with more memory for recording as
+long as they are the default ones.
+*/}}
+{{- define "sartor.agent.resources" -}}
+{{- $resources := deepCopy (.Values.agent.resources | default dict) }}
+{{- $default := dict "requests" (dict "cpu" "10m" "memory" "64Mi") "limits" (dict "memory" "256Mi") }}
+{{- if and (.Values.agent.record).changes (eq (toJson $resources) (toJson $default)) }}
+{{- $_ := set $resources.limits "memory" "512Mi" }}
+{{- end }}
+{{- with $resources }}
+{{- toYaml . }}
 {{- end }}
 {{- end }}
 
@@ -374,8 +444,31 @@ the other modes, so that going back only needs that one value.
 {{- if eq $flagName "collect-nodes" }}
 {{- fail "agent.extraArgs must not set --collect-nodes; use agent.collectNodes.enabled instead, which also grants the permissions" }}
 {{- end }}
+{{- $granting := dict "record-changes" "agent.record.changes" "record-config" "agent.record.config" "allow-pod-logs" "agent.logs.enabled" "pod-log-namespaces" "agent.logs.namespaces" "collect-kargo" "agent.collectKargo.enabled" }}
+{{- with get $granting $flagName }}
+{{- fail (printf "agent.extraArgs must not set --%s; use %s instead, which also grants the permissions" $flagName .) }}
+{{- end }}
 {{- if has $flagName (list "server" "server-ca-hash" "server-ca-hash-file" "server-ca-file" "token-file" "identity-secret" "prometheus-url" "prometheus-credentials-dir" "prometheus-insecure-skip-verify" "clickhouse-config" "clickhouse-credentials-dir" "target-kinds-config" "health-probe-bind-address") }}
 {{- fail (printf "agent.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
+{{- end }}
+{{- end }}
+{{- if and (.Values.agent.record).config (not .Values.agent.record.changes) }}
+{{- fail "agent.record.config needs agent.record.changes=true" }}
+{{- end }}
+{{- if (.Values.agent.logs).enabled }}
+{{- $namespaces := .Values.agent.logs.namespaces }}
+{{- if not $namespaces }}
+{{- fail "agent.logs.enabled needs agent.logs.namespaces, the namespaces whose logs may be read. [\"*\"] means every namespace, with the logs of every pod in the cluster" }}
+{{- end }}
+{{- if and (has "*" $namespaces) (gt (len $namespaces) 1) }}
+{{- fail "agent.logs.namespaces has \"*\" together with names. Set only the names, or only [\"*\"] for every namespace" }}
+{{- end }}
+{{- if and .Values.rbac.create (not (has "*" $namespaces)) (include "sartor.hasCluster" .) }}
+{{- range $namespaces }}
+{{- if not (lookup "v1" "Namespace" "" .) }}
+{{- fail (printf "agent.logs.namespaces: there is no namespace %s, so the permission to read its logs can't be granted" .) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $clickhouse := .Values.agent.clickhouse | default dict }}
@@ -438,6 +531,9 @@ the other modes, so that going back only needs that one value.
 {{- $flagName := include "sartor.flagName" . }}
 {{- if and (eq $flagName "mcp-allow-writes") (not ($.Values.server.gitWriteback).enabled) }}
 {{- fail (printf "with %s, --mcp-allow-writes in server.extraArgs needs server.gitWriteback.enabled=true" $mode) }}
+{{- end }}
+{{- if eq $flagName "public-url" }}
+{{- fail (printf "server.extraArgs must not set --public-url with %s; use server.publicUrl instead" $mode) }}
 {{- end }}
 {{- if eq $flagName "cluster-name" }}
 {{- fail (printf "server.extraArgs must not set --cluster-name with %s; use cluster.name instead" $mode) }}
@@ -506,6 +602,11 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ((.Values.agent).collectNodes).enabled }}
 {{- fail "agent.collectNodes.enabled has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- range $path, $on := dict "agent.record.changes" ((.Values.agent).record).changes "agent.record.config" ((.Values.agent).record).config "agent.logs.enabled" ((.Values.agent).logs).enabled "agent.collectKargo.enabled" ((.Values.agent).collectKargo).enabled }}
+{{- if $on }}
+{{- fail (printf "%s has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" $path) }}
+{{- end }}
 {{- end }}
 {{- $wh := (.Values.server).webhooks | default dict }}
 {{- if or (($wh.encryptionKey).existingSecret) $wh.allowedNetworks $wh.deniedNetworks }}

@@ -490,6 +490,7 @@
         "image": { "$ref": "#/definitions/image" },
         "apiKeySecretName": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
         "cors": { "type": "boolean" },
+        "publicUrl": { "description": "Checked by the templates, whose messages say what is wrong.", "type": "string" },
         "autoDiscover": { "$ref": "#/definitions/autoDiscover" },
         "gitWriteback": {
           "type": "object",
@@ -615,6 +616,27 @@
           }
         },
         "oomPatching": { "$ref": "#/definitions/toggle" },
+        "record": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "changes": { "type": "boolean" },
+            "config": { "type": "boolean" }
+          }
+        },
+        "logs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "namespaces": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 63, "pattern": "^(\\*|[a-z0-9]([-a-z0-9]*[a-z0-9])?)$" }
+            }
+          }
+        },
+        "collectKargo": { "$ref": "#/definitions/toggle" },
         "collectNodes": {
           "type": "object",
           "additionalProperties": false,

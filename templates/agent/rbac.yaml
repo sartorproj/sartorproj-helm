@@ -205,5 +205,29 @@ subjects:
     name: {{ include "sartor.agent.serviceAccountName" . }}
     namespace: {{ include "sartor.namespace" . }}
 {{- end }}
+{{- if ($a.record).changes }}
+{{- include "sartor.agent.access" (dict "ctx" $ "name" "recorder" "for" "agent.record.changes" "rules" (list
+  (dict "apiGroups" (list "apps") "resources" (list "replicasets") "verbs" (list "list"))
+  (dict "apiGroups" (list "apps") "resources" (list "controllerrevisions") "verbs" (list "list" "watch"))
+  (dict "apiGroups" (list "") "resources" (list "events" "nodes") "verbs" (list "list" "watch")))) }}
+{{- if $a.record.config }}
+{{- include "sartor.agent.access" (dict "ctx" $ "name" "config" "for" "agent.record.config" "rules" (list
+  (dict "apiGroups" (list "") "resources" (list "configmaps") "verbs" (list "list" "watch")))) }}
+{{- end }}
+{{- end }}
+{{- if ($a.logs).enabled }}
+{{- $rules := list (dict "apiGroups" (list "") "resources" (list "pods/log") "verbs" (list "get")) }}
+{{- if has "*" $a.logs.namespaces }}
+{{- include "sartor.agent.access" (dict "ctx" $ "name" "logs" "for" "agent.logs" "rules" $rules) }}
+{{- else }}
+{{- range $a.logs.namespaces }}
+{{- include "sartor.agent.access" (dict "ctx" $ "name" "logs" "for" "agent.logs" "rules" $rules "namespace" .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if ($a.collectKargo).enabled }}
+{{- include "sartor.agent.access" (dict "ctx" $ "name" "kargo" "for" "agent.collectKargo" "rules" (list
+  (dict "apiGroups" (list "kargo.akuity.io") "resources" (list "stages" "promotions") "verbs" (list "list" "watch")))) }}
+{{- end }}
 {{- end }}
 {{- end }}

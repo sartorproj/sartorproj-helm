@@ -30,6 +30,15 @@ Mode {{ $mode }}
 {{- if include "sartor.agentEnabled" . }}
   OOM patching:      {{ if (.Values.agent.oomPatching).enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
   node collection:   {{ if (.Values.agent.collectNodes).enabled }}ENABLED - the agent sends nodes, pods, disruption budgets and volumes to the server, and changes nothing{{ else }}disabled{{ end }}
+{{- if (.Values.agent.record).changes }}
+  change recording:  ENABLED - the agent sends what changed in the cluster{{ if .Values.agent.record.config }}, and which keys of ConfigMaps. It can read all ConfigMaps{{ end }}
+{{- end }}
+{{- if (.Values.agent.logs).enabled }}
+  logs of pods:      ENABLED - the server can read them in {{ if has "*" .Values.agent.logs.namespaces }}EVERY namespace{{ else }}{{ join ", " .Values.agent.logs.namespaces }}{{ end }}. They can have secrets and personal data in them
+{{- end }}
+{{- if (.Values.agent.collectKargo).enabled }}
+  Kargo:             ENABLED - the agent sends stages and promotions
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $server := printf "kubectl exec -n %s deploy/%s -- /server" $ns (include "sartor.server.fullname" .) }}

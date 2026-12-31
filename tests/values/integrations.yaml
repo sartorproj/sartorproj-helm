@@ -1,0 +1,22 @@
+# Everything around alerts, with metrics from Datadog. The Secrets are named, so it also renders without a cluster.
+mode: all-in-one
+integrations: {existingSecret: sartor-integrations}
+server:
+  image: {tag: main}
+  publicUrl: https://sartor.example.com
+  webhooks:
+    encryptionKey: {existingSecret: sartor-secrets}
+agent:
+  image: {tag: main}
+  record: {changes: true, config: true}
+  logs: {enabled: true, namespaces: [shop, web]}
+  collectKargo: {enabled: true}
+postgresql:
+  auth: {existingSecret: sartor-secrets}
+atelier:
+  create: true
+  spec:
+    metricsSource:
+      type: datadog
+      datadog: {site: datadoghq.eu, secretRef: {name: datadog}, clusterTag: kube_cluster_name}
+    gitProvider: {type: github, secretRef: {name: sartor-git}}
