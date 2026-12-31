@@ -2,7 +2,8 @@
 {{- $a := .Values.agent }}
 {{- $targetKinds := include "sartor.targetKinds.config" . }}
 {{- $clickhouse := include "sartor.agent.clickhouseConfig" . }}
-{{- $clickhouseCredentials := and $clickhouse $a.clickhouse.credentialsSecret }}
+{{- $clickhouseCredentials := and $clickhouse (include "sartor.agent.clickhouseCredentials" .) }}
+{{- $prometheus := include "sartor.agent.prometheus" . | fromJson }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -88,7 +89,7 @@ spec:
               mountPath: /etc/sartor/server-tls
               readOnly: true
             {{- end }}
-            {{- if and $a.prometheus.url $a.prometheus.credentialsSecret }}
+            {{- if and $prometheus.url $prometheus.credentialsSecret }}
             - name: prometheus
               mountPath: /etc/sartor/prometheus
               readOnly: true
@@ -119,10 +120,10 @@ spec:
           secret:
             secretName: {{ . }}
         {{- end }}
-        {{- if and $a.prometheus.url $a.prometheus.credentialsSecret }}
+        {{- if and $prometheus.url $prometheus.credentialsSecret }}
         - name: prometheus
           secret:
-            secretName: {{ $a.prometheus.credentialsSecret }}
+            secretName: {{ $prometheus.credentialsSecret }}
         {{- end }}
         {{- if $clickhouse }}
         - name: clickhouse

@@ -147,9 +147,13 @@ so the default upstream is the fully qualified server Service.
 {{- define "sartor.ui.apiKeySecretName" -}}
 {{- if .Values.ui.apiKey.existingSecret }}
 {{- .Values.ui.apiKey.existingSecret }}
-{{- else if .Values.ui.apiKey.value }}
-{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
+{{- else if or .Values.ui.apiKey.value (include "sartor.ui.generatesKey" .) }}
+{{- include "sartor.ui.generatedKeySecretName" . }}
 {{- end }}
+{{- end }}
+
+{{- define "sartor.ui.generatedKeySecretName" -}}
+{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
 {{- end }}
 
 {{- define "sartor.ui.apiKeySecretKey" -}}
@@ -256,7 +260,7 @@ flux.enabled grants the permission that spec.flux.enabled needs, so it sets both
 */}}
 {{- define "sartor.atelier.spec" -}}
 {{- $ns := include "sartor.namespace" . }}
-{{- $spec := deepCopy .Values.atelier.spec }}
+{{- $spec := include "sartor.atelier.values" . | fromYaml }}
 {{- $credentials := dict "prometheus" $spec.prometheus "metricsSource.clickhouse" ($spec.metricsSource).clickhouse "gitProvider" $spec.gitProvider "argocd" $spec.argocd }}
 {{- range $path, $config := $credentials }}
 {{- with ($config).secretRef }}
@@ -420,6 +424,7 @@ Validate value combinations that the schema cannot express.
 */}}
 {{- define "sartor.validate" -}}
 {{- include "sartor.validateMode" . }}
+{{- include "sartor.validateSettings" . }}
 {{- if and (gt (int .Values.controller.replicaCount) 1) (not .Values.controller.leaderElection.enabled) }}
 {{- fail "controller.replicaCount > 1 requires controller.leaderElection.enabled=true" }}
 {{- end }}
@@ -457,7 +462,7 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- end }}
 {{- $discover := .Values.server.autoDiscover | default dict }}
-{{- $atelier := .Values.atelier | default dict }}
+{{- $atelier := dict "create" (include "sartor.atelier.enabled" .) "spec" (include "sartor.atelier.values" . | fromYaml) }}
 {{- if and $atelier.create (not $atelier.spec) }}
 {{- fail "atelier.create=true requires atelier.spec" }}
 {{- end }}

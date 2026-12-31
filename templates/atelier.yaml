@@ -28,7 +28,7 @@ metadata:
 spec:
   {{- include "sartor.atelier.spec" .ctx | nindent 2 }}
 {{- end }}
-{{- if (.Values.atelier | default dict).create }}
+{{- if include "sartor.atelier.enabled" . }}
 {{- if not (.Capabilities.APIVersions.Has "autoscaling.sartorproj.io/v1alpha1/Atelier") }}
 {{- include "sartor.atelier" (dict "ctx" . "hook" "post-install,post-upgrade,post-rollback" "deletePolicy" "before-hook-creation") }}
 {{- else }}

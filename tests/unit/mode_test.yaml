@@ -240,11 +240,11 @@ tests:
     template: postgresql/secret.yaml
     asserts:
       - failedTemplate: {errorPattern: "the Secret sartor-postgresql with its password is gone"}
-  - it: needs an existing Secret without access to the cluster
+  - it: leaves the password to the Job without access to the cluster
     set: {postgresql.auth.existingSecret: ""}
     template: postgresql/secret.yaml
     asserts:
-      - failedTemplate: {errorPattern: "needs postgresql.auth.existingSecret when the chart is rendered without access to the cluster"}
+      - hasDocuments: {count: 0}
 
   - it: uses an external database
     set: &external {postgresql.enabled: false, externalDatabase.existingSecret: db}
@@ -332,10 +332,10 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "agent.server.addresses.0|agent/server/addresses/0"}
   - it: "refuses the UI without an API key"
-    set: {ui.enabled: true, ui.image.tag: main}
+    set: {ui.enabled: true, ui.image.tag: main, ui.apiKey.generate: false}
     template: controller/deployment.yaml
     asserts:
-      - failedTemplate: {errorPattern: "the UI needs one: set ui.apiKey.existingSecret"}
+      - failedTemplate: {errorPattern: "the UI needs one: remove ui.apiKey.generate=false, or set ui.apiKey.existingSecret"}
   - it: "refuses the default UI image with a database"
     set: {ui.enabled: true, ui.apiKey.existingSecret: keys}
     template: controller/deployment.yaml
@@ -428,11 +428,11 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-allowed-networks="}
       - contains: {path: "spec.template.spec.initContainers[0].args", content: "--webhook-denied-networks="}
-  - it: "needs server.webhooks.encryptionKey.existingSecret without a cluster"
+  - it: "leaves the encryption key to the Job without access to the cluster"
     set: {server.webhooks.encryptionKey.existingSecret: ""}
     template: server/encryption-key.yaml
     asserts:
-      - failedTemplate: {errorPattern: "server.webhooks.encryptionKey.existingSecret"}
+      - hasDocuments: {count: 0}
   - it: "refuses webhook flags in server.extraArgs and SARTOR_ENCRYPTION_KEY in server.extraEnv"
     set: {server.extraArgs: [--webhook-allowed-networks=10.0.0.0/8]}
     template: controller/deployment.yaml
@@ -531,7 +531,7 @@ tests:
       - failedTemplate: {errorPattern: "this chart works with PostgreSQL 18"}
   - it: "refuses missing defaults, as with --reuse-values from an older chart"
     set: {postgresql: null}
-    template: server/service.yaml
+    template: ui/api-key.yaml
     asserts:
       - failedTemplate: {errorPattern: "Use --reset-then-reuse-values instead"}
   - it: "refuses an external database without a mode"

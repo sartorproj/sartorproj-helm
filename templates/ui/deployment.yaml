@@ -1,5 +1,18 @@
 {{- if .Values.ui.enabled }}
 {{- $u := .Values.ui }}
+{{- $generated := include "sartor.ui.generatesKey" . }}
+{{- $liveness := deepCopy ($u.livenessProbe | default dict) }}
+{{- if $generated }}
+{{- /* The UI reads its key only when it starts, so it restarts when the Secret has another one. */}}
+{{- $check := printf `k=$(cat /etc/sartor/api-key/api-key 2>/dev/null); [ -z "$k" ] || [ "$k" = "$SARTOR_API_KEY" ] || { echo "there is a new API key"; exit 1; }; wget -q -T 3 -O /dev/null 'http://127.0.0.1:5173%s'` (($liveness.httpGet).path | default "/") }}
+{{- $liveness = merge (dict "exec" (dict "command" (list "sh" "-c" $check))) (omit $liveness "httpGet" "tcpSocket" "grpc" "exec") }}
+{{- if not $u.livenessProbe }}
+{{- $_ := set $liveness "periodSeconds" 30 }}
+{{- end }}
+{{- if not $liveness.timeoutSeconds }}
+{{- $_ := set $liveness "timeoutSeconds" 5 }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -65,7 +78,7 @@ spec:
             - name: http
               containerPort: 5173
               protocol: TCP
-          {{- with $u.livenessProbe }}
+          {{- with $liveness }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -84,10 +97,20 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if $generated }}
+            - name: api-key
+              mountPath: /etc/sartor/api-key
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
+        {{- if $generated }}
+        - name: api-key
+          secret:
+            secretName: {{ include "sartor.ui.apiKeySecretName" . }}
+        {{- end }}
       {{- with $u.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
