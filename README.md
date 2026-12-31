@@ -509,13 +509,14 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes. With an older build, this is what works:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes except [sign-in](#sign-in). With an older build, this is what works:
 
 | You use | Server and agent from commit |
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
+| [Sign-in](#sign-in) with OIDC, without [SCIM](#people-and-groups-over-scim) and [MCP clients](#mcp-clients) | `dc9580a`, and an image of the UI that can do it. The chart checks both, and needs a newer server for SCIM and MCP clients |
 
 ```yaml
 mode: all-in-one
