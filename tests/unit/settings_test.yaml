@@ -178,7 +178,11 @@ tests:
   - it: refuses ClickHouse for the agent without an address
     set: {<<: *agent, metrics.url: "", metrics.credentialsSecret: "", agent.clickhouse.config: {preset: otel}}
     template: controller/deployment.yaml
-    asserts: [{failedTemplate: {errorPattern: agent.clickhouse.config needs a url}}]
+    asserts: [{failedTemplate: {errorPattern: "agent.clickhouse.config needs a url, or metrics.url with metrics.type=clickhouse"}}]
+  - it: refuses ClickHouse in the agent without an address when metrics.url is only for the server
+    set: {mode: all-in-one, agent.clickhouse.config: {preset: otel}}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "agent.clickhouse.config needs a url. With mode=all-in-one, metrics.url is only for the server"}}]
   - it: refuses a token without the hash
     set: {<<: *token, agent.server.caHash: ""}
     template: controller/deployment.yaml

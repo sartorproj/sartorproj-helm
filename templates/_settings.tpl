@@ -143,9 +143,13 @@ the value out when it can hold a password.
 {{- $mode := include "sartor.mode" . }}
 {{- $ns := include "sartor.namespace" . }}
 {{- $spec := (.Values.atelier | default dict).spec | default dict }}
-{{- if and (not $m.url) (include "sartor.agentEnabled" .) (.Values.agent.clickhouse).config (not .Values.agent.clickhouse.config.url) }}
-{{- fail "agent.clickhouse.config needs a url, or metrics.url with metrics.type=clickhouse" }}
+{{- if include "sartor.agentEnabled" . }}
+{{- $config := include "sartor.agent.clickhouseConfig" . | fromYaml }}
+{{- if and $config (not $config.url) }}
+{{- fail (printf "agent.clickhouse.config needs a url%s" (ternary ", or metrics.url with metrics.type=clickhouse" (printf ". With mode=%s, metrics.url is only for the server" $mode) (eq $mode "agent"))) }}
 {{- end }}
+{{- end }}
+{{- include "sartor.validateUIKeySecret" . }}
 {{- if not $m.url }}
 {{- if or $m.credentialsSecret (ne (include "sartor.metrics.type" .) "prometheus") }}
 {{- fail "metrics.type and metrics.credentialsSecret need metrics.url, the address of your metrics" }}
@@ -299,6 +303,28 @@ also be in a file, or in server.extraEnv.
 {{- fail (printf "integrations.existingSecret: the Secret %s has %s, but %s is missing or empty. Add it, or remove the other keys that start with %s" $.secret $used $name $prefix) }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Protects the Secret with the name that the chart gives the key of the UI. Helm
+deletes the one of the chart when it leaves the release, and doesn't take over
+one that somebody else created.
+*/}}
+{{- define "sartor.validateUIKeySecret" -}}
+{{- $ns := include "sartor.namespace" . }}
+{{- $name := include "sartor.ui.generatedKeySecretName" . }}
+{{- $live := lookup "v1" "Secret" $ns $name }}
+{{- if and .Values.ui.enabled $live }}
+{{- $meta := $live.metadata }}
+{{- $release := get ($meta.annotations | default dict) "meta.helm.sh/release-name" }}
+{{- $ours := and (eq (get ($meta.labels | default dict) "app.kubernetes.io/managed-by") "Helm") (eq $release .Release.Name) }}
+{{- if and $ours (eq ((.Values.ui.apiKey).existingSecret | default "") $name) }}
+{{- fail (printf "ui.apiKey.existingSecret: the Secret %s belongs to this release, and Helm would delete it with this change. Put your own key into a Secret with another name, or remove ui.apiKey.existingSecret to keep the key of the chart" $name) }}
+{{- end }}
+{{- if and (not $ours) (include "sartor.ui.generatesKey" .) }}
+{{- fail (printf "the chart would create a key for the UI in the Secret %s, but there is already one that isn't from this release. To keep using it, set ui.apiKey.existingSecret=%s. For a key that the chart creates and renews, delete that Secret, and revoke its key after the upgrade: see \"The key of the UI\" in the README" $name $name) }}
 {{- end }}
 {{- end }}
 {{- end }}
