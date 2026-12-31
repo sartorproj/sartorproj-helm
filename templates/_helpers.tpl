@@ -227,6 +227,7 @@ because an older server exits on an unknown flag.
 {{- with ($s.webhooks).deniedNetworks }}
 - --webhook-denied-networks={{ join "," . }}
 {{- end }}
+{{- include "sartor.signIn.args" . }}
 {{- end }}
 {{- if $d.enabled }}
 - --auto-discover=true
@@ -424,6 +425,7 @@ Validate value combinations that the schema cannot express.
 */}}
 {{- define "sartor.validate" -}}
 {{- include "sartor.validateMode" . }}
+{{- include "sartor.validateSignIn" . }}
 {{- include "sartor.validateSettings" . }}
 {{- if and (gt (int .Values.controller.replicaCount) 1) (not .Values.controller.leaderElection.enabled) }}
 {{- fail "controller.replicaCount > 1 requires controller.leaderElection.enabled=true" }}

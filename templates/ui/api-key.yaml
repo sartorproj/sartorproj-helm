@@ -89,14 +89,19 @@ spec:
         {{- $pod | nindent 8 }}
 {{- end }}
 {{- if include "sartor.ui.keyOff" . }}
+{{- /* An uninstall keeps the database with its keys, so a new install with sign-in has to revoke them too. */}}
+{{- $hook := ternary "post-install,post-upgrade,post-rollback" "post-upgrade,post-rollback" (eq (include "sartor.signIn" .) "true") }}
 # Revokes the keys that the Jobs of this chart created before, after the UI stopped using them. Their Secret isn't part of
 # the release any more.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  {{- include "sartor.hook.metadata" (dict "ctx" . "name" (include "sartor.ui.keyJobName" .) "hook" "post-upgrade,post-rollback") | nindent 2 }}
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" (include "sartor.ui.keyJobName" .) "hook" $hook) | nindent 2 }}
 spec:
   backoffLimit: 2
+  {{- if include "sartor.signIn" . }}
+  activeDeadlineSeconds: 1800
+  {{- end }}
   ttlSecondsAfterFinished: 3600
   template:
     {{- include "sartor.ui.keyPod" . | nindent 4 }}

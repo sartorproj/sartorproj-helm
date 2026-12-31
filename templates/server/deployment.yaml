@@ -15,10 +15,15 @@ spec:
   template:
     metadata:
       {{- $targetKinds := include "sartor.targetKinds.config" . }}
-      {{- if or $s.podAnnotations $targetKinds }}
+      {{- $signIn := include "sartor.signIn" . }}
+      {{- if or $s.podAnnotations $targetKinds $signIn }}
       annotations:
         {{- with $targetKinds }}
         checksum/target-kinds: {{ sha256sum . }}
+        {{- end }}
+        {{- if $signIn }}
+        # The server reads the file again without a restart, but keeps the old settings when the new ones are wrong.
+        checksum/sign-in: {{ include "sartor.signIn.config" . | sha256sum }}
         {{- end }}
         {{- with $s.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -63,6 +68,9 @@ spec:
                 secretKeyRef:
                   name: {{ include "sartor.encryptionKey.secretName" . }}
                   key: {{ include "sartor.encryptionKey.secretKey" . }}
+            {{- end }}
+            {{- with include "sartor.signIn.env" . | trim }}
+            {{- . | nindent 12 }}
             {{- end }}
             {{- with $s.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -118,6 +126,9 @@ spec:
               mountPath: /etc/sartor/agent-ca
               readOnly: true
             {{- end }}
+            {{- with include "sartor.signIn.volumeMounts" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
       volumes:
         {{- if $targetKinds }}
         - name: target-kinds
@@ -135,6 +146,9 @@ spec:
         - name: agent-ca
           secret:
             secretName: {{ include "sartor.agents.caSecretName" . }}
+        {{- end }}
+        {{- with include "sartor.signIn.volumes" (dict "ctx" . "configMap" (include "sartor.signIn.configMapName" .)) | trim }}
+        {{- . | nindent 8 }}
         {{- end }}
           {{- end }}
       {{- with $s.nodeSelector }}

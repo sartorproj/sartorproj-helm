@@ -75,6 +75,7 @@
     "optionalDuration": {
       "anyOf": [{ "const": "" }, { "$ref": "#/definitions/duration" }]
     },
+    "optionalDays": { "type": "string", "pattern": "^$|^[0-9]+d$|^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$" },
     "optionalSecretName": { "type": "string", "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
     "secretKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$" },
     "toggle": {
@@ -498,6 +499,78 @@
             "enabled": { "type": "boolean" },
             "prCheckInterval": { "$ref": "#/definitions/optionalDuration" }
           }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "publicURL": { "type": "string" },
+            "existingSecret": { "$ref": "#/definitions/optionalSecretName" },
+            "caSecret": { "$ref": "#/definitions/optionalSecretName" },
+            "session": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "maxAge": { "$ref": "#/definitions/optionalDays" } }
+            },
+            "personalTokens": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "maxAbsence": { "$ref": "#/definitions/optionalDays" } }
+            },
+            "adminGroup": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": { "provider": { "type": "string" }, "id": { "type": "string" } }
+            },
+            "mcp": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "provider": { "type": "string" },
+                "scope": { "type": "string", "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]*$" },
+                "resource": { "type": "string", "pattern": "^$|^https?://[^?#\\s]+$" },
+                "audience": { "type": "string" },
+                "authorizationServer": { "type": "string", "pattern": "^$|^https?://[^?#\\s]+$" }
+              }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "issuer", "clientID"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$" },
+                  "name": { "type": "string" },
+                  "type": { "const": "oidc" },
+                  "issuer": { "type": "string", "pattern": "^https?://[^?#\\s]+$" },
+                  "clientID": { "type": "string", "minLength": 1 },
+                  "clientSecretKey": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$" },
+                  "scopes": { "type": "array", "items": { "type": "string", "pattern": "^\\S+$" } },
+                  "subjectClaim": { "type": "string" },
+                  "groupsClaim": { "type": "string" },
+                  "scim": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": { "type": "boolean" },
+                      "tokenKeys": {
+                        "type": "array",
+                        "maxItems": 2,
+                        "items": { "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "retention": { "type": "string", "pattern": "^$|^0$|^[0-9]+d$|^([0-9]+(ms|s|m|h))+$" } }
         },
         "agents": {
           "type": "object",

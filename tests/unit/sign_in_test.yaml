@@ -1,0 +1,372 @@
+suite: Signing in with an identity provider
+release:
+  name: sartor
+  namespace: sartor-system
+  upgrade: true
+values:
+  - ../values/sign-in.yaml
+tests:
+  - it: writes the settings for the server
+    template: server/sign-in.yaml
+    asserts:
+      - equal:
+          path: data["config.yaml"]
+          value: |
+            adminGroup:
+              id: platform-admins
+              provider: main
+            personalTokens:
+              maxAbsence: 7d
+            providers:
+            - clientID: sartor
+              clientSecretFile: main-client-secret
+              id: main
+              issuer: https://idp.example.com
+              name: Example SSO
+              type: oidc
+            publicURL: https://sartor.example.com
+            session:
+              maxAge: 8h
+  - it: passes everything of a provider on
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers:
+        - {id: main, type: oidc, issuer: "https://idp.example.com", clientID: sartor, clientSecretKey: other, scopes: [profile, groups], subjectClaim: oid, groupsClaim: roles}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "clientSecretFile: other\n"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "scopes:\n +- profile\n +- groups\n +subjectClaim: oid\n"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "groupsClaim: roles\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: clientSecretKey}
+  - it: starts the server with the settings and the Secret, and writes the audit log
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --sign-in-config=/etc/sartor/sign-in/config.yaml}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --sign-in-secrets=/etc/sartor/sign-in-secrets}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --audit-log-stdout=true}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --audit-retention=90d}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SSL_CERT_DIR, value: /etc/sartor/sign-in-ca}}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in, configMap: {name: sartor-sign-in}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in-secrets, secret: {secretName: sartor-auth}}}
+      - exists: {path: 'spec.template.metadata.annotations["checksum/sign-in"]'}
+  - it: tells the UI in the same step, which waits for the server and sends no key
+    template: ui/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-sign-in}
+      - equal: {path: "spec.template.spec.initContainers[0].env[0].value", value: "http://sartor-server.sartor-system.svc.cluster.local.:8080"}
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: SARTOR_API_URL, value: "http://sartor-server.sartor-system.svc.cluster.local:8080"}
+            - {name: SARTOR_SIGN_IN, value: "true"}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+  - it: revokes the key of the UI after the server has changed, and creates none
+    template: ui/api-key.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: Job}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-install,post-upgrade,post-rollback"}
+      - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-sign-in}
+      - equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}
+  - it: doesn't wait for the server without the UI
+    set: {ui.enabled: false}
+    template: ui/api-key.yaml
+    asserts:
+      - notExists: {path: spec.template.spec.initContainers}
+  - it: checks the images and the settings before anything changes
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: --sign-in-config=}
+      - contains: {path: "spec.template.spec.initContainers[0].args", content: --audit-retention=400d}
+      - equal: {path: "spec.template.spec.initContainers[1].name", value: check-sign-in}
+      - equal:
+          path: spec.template.spec.initContainers[1].args
+          value: [sign-in, check, --sign-in-config=/etc/sartor/sign-in/config.yaml, --sign-in-secrets=/etc/sartor/sign-in-secrets]
+      - contains: {path: "spec.template.spec.initContainers[1].env", content: {name: SSL_CERT_DIR, value: /etc/sartor/sign-in-ca}}
+      - equal: {path: "spec.template.spec.initContainers[2].name", value: check-ui-image}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in, configMap: {name: sartor-prepare}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in-secrets, secret: {secretName: sartor-auth, optional: true}}}
+  - it: gives the check the new settings before the upgrade
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "pre-install,pre-upgrade"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook-weight"]', value: "-1"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "issuer: https://idp.example.com"}
+  - it: has none of it when it is off
+    set: {server.auth.enabled: false, server.audit.retention: ""}
+    template: server/deployment.yaml
+    asserts:
+      - notExists: {path: spec.template.metadata.annotations}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --audit-log-stdout=true}
+  - it: gives the UI its key back when it is off
+    set: {server.auth.enabled: false}
+    template: ui/deployment.yaml
+    asserts:
+      - notExists: {path: spec.template.spec.initContainers}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: api-key}}}
+      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_SIGN_IN, value: "true"}}
+
+  - it: refuses it without a database
+    set: {mode: "", server.enabled: true, metrics: null, server.audit.retention: "", server.image.tag: "", ui.image.tag: "", agent.image.tag: ""}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.enabled needs mode=all-in-one or mode=server'}
+  - it: refuses an address without https
+    set: {server.auth.publicURL: "http://sartor.example.com"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.publicURL is'}
+  - it: refuses an address with a path
+    set: {server.auth.publicURL: "https://example.com/sartor"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'without a path or a slash at the end'}
+  - it: refuses no address
+    set: {server.auth.publicURL: ""}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.publicURL is'}
+  - it: refuses no Secret
+    set: {server.auth.existingSecret: ""}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.existingSecret is missing'}
+  - it: refuses no provider
+    set: {server.auth.providers: []}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'needs at least one identity provider'}
+  - it: refuses two providers with one id
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor}, {id: main, issuer: "https://idp.example.com", clientID: sartor}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'two with the id "main"'}
+  - it: refuses a client secret in the key for cookies
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, clientSecretKey: cookie-key}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "clientSecretKey can't be cookie-key"}
+  - it: refuses no group of admins
+    set: {server.auth.adminGroup.id: ""}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.adminGroup.id is missing'}
+  - it: refuses a group of admins of an unknown provider
+    set: {server.auth.adminGroup.provider: other}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.adminGroup.provider is "other", but it has to be the id of one in server.auth.providers: main'}
+  - it: refuses a key of the UI in a Secret
+    set: {ui.apiKey.existingSecret: mine}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'the UI must not send an API key'}
+  - it: refuses a key of the UI as a value
+    set: {ui.apiKey.value: abc}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'the UI must not send an API key'}
+  - it: refuses a key of the UI in its environment
+    set: {ui.extraEnv: [{name: SARTOR_API_KEY, value: abc}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'ui.extraEnv must not set SARTOR_API_KEY with server.auth.enabled'}
+  - it: refuses the role of the UI in its environment
+    set: {ui.extraEnv: [{name: SARTOR_MAX_ROLE, value: admin}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'ui.extraEnv must not set SARTOR_MAX_ROLE'}
+  - it: refuses a UI that signs in without the server
+    set: {server.auth.enabled: false, ui.extraEnv: [{name: SARTOR_SIGN_IN, value: "true"}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'ui.extraEnv must not set SARTOR_SIGN_IN; use server.auth.enabled instead'}
+  - it: refuses a server elsewhere
+    set: {ui.apiUrl: "https://other.example.com"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'remove ui.apiUrl'}
+  - it: refuses an address that the Ingress doesn't have
+    set: {server.auth.publicURL: "https://other.example.com"}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'but ui.ingress.hosts has only sartor.example.com'}
+  - it: refuses the flags of the server in extraArgs
+    set: {server.auth.enabled: false, server.extraArgs: ["--sign-in-config=/x"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.extraArgs must not set --sign-in-config; use server.auth instead'}
+  - it: refuses the audit log twice
+    set: {server.extraArgs: ["-audit-log-stdout=false"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'must not set --audit-log-stdout with server.auth.enabled'}
+  - it: refuses the retention twice
+    set: {server.extraArgs: ["--audit-retention=1d"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'only once: remove server.audit.retention'}
+  - it: refuses the retention without a database
+    set: {mode: "", server.enabled: true, metrics: null, server.auth.enabled: false, server.image.tag: "", ui.image.tag: "", agent.image.tag: ""}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.audit.retention has no effect without'}
+  - it: refuses another directory for authorities
+    set: {server.extraEnv: [{name: SSL_CERT_DIR, value: /x}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'must not set SSL_CERT_DIR'}
+  - it: refuses an unknown type of provider
+    set: {server.auth.providers: [{id: main, type: saml, issuer: "https://idp.example.com", clientID: sartor}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'type'}
+  - it: refuses an unknown setting of a provider
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, clientSecret: abc}]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'clientSecret'}
+  - it: refuses a missing Secret
+    set: {metrics: null, server.auth.caSecret: "", postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'there is no Secret sartor-auth in the namespace sartor-system. Create it with the keys cookie-key and main-client-secret'}
+  - it: refuses a Secret without the client secret
+    set: {metrics: null, server.auth.caSecret: "", postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-auth, namespace: sartor-system}, data: {cookie-key: Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2M=}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'needs the key main-client-secret'}
+  - it: refuses a short key for cookies
+    set: {metrics: null, server.auth.caSecret: "", postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-auth, namespace: sartor-system}, data: {main-client-secret: cw==, cookie-key: Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYw==}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'needs the key cookie-key with at least 32 random characters'}
+  - it: refuses a short recovery key
+    set: {metrics: null, server.auth.caSecret: "", postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-auth, namespace: sartor-system}, data: {main-client-secret: cw==, cookie-key: Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2M=, recovery-key: cg==}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'the key recovery-key of the Secret sartor-auth needs at least 32'}
+  - it: refuses a missing certificate authority
+    set: {metrics: null, server.auth.caSecret: ca, postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-auth, namespace: sartor-system}, data: {main-client-secret: cw==, cookie-key: Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2M=}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'server.auth.caSecret: there is no Secret ca with the key ca.crt'}
+  - it: accepts a complete Secret, localhost and an Ingress for all hosts of a domain
+    set: {metrics: null, server.auth.caSecret: "", postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc, server.auth.publicURL: "https://Sartor.example.com:8443", ui.ingress.hosts: [{host: "*.example.com", paths: []}]}
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}}
+        "v1/Secret": {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-auth, namespace: sartor-system}, data: {main-client-secret: cw==, cookie-key: Y2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2M=}}
+    template: server/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --audit-log-stdout=true}
+
+  - it: lets a provider send people and groups
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers:
+        - {id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true}}
+        - {id: two, issuer: "https://two.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [old, new]}}
+        - {id: off, issuer: "https://off.example.com", clientID: sartor, scim: {enabled: false, tokenKeys: [unused]}}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "scim:\n +enabled: true\n +tokenFiles:\n +- main-scim-token\n"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "tokenFiles:\n +- old\n +- new\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "unused|tokenKeys|enabled: false"}
+  - it: checks that the UI passes SCIM on
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true}}]}
+    asserts:
+      - matchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: "grep -rqs scim /etc/nginx"}
+  - it: doesn't check that without SCIM
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - notMatchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: /scim/}
+  - it: refuses a SCIM token that is something else too
+    template: controller/deployment.yaml
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [main-client-secret]}}]}
+    asserts:
+      - failedTemplate: {errorPattern: "main-client-secret has another purpose too"}
+  - it: refuses more than two SCIM tokens
+    template: controller/deployment.yaml
+    set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [a, b, c]}}]}
+    asserts:
+      - failedTemplate: {errorPattern: "tokenKeys"}
+  - it: lets MCP clients sign in, and leaves out what isn't set
+    template: server/sign-in.yaml
+    set: {server.auth.mcp: {provider: main, scope: sartor}}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "mcp:\n +provider: main\n +scope: sartor\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "resource|audience|authorizationServer"}
+  - it: has no settings for MCP clients by default
+    template: server/sign-in.yaml
+    asserts:
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "mcp"}
+  - it: checks that the UI passes MCP on
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    set: {server.auth.mcp: {provider: main, scope: sartor}}
+    asserts:
+      - matchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: "oauth-protected-resource /etc/nginx"}
+  - it: refuses an unknown provider for MCP clients
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: other, scope: sartor}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.provider is \"other\""}
+  - it: refuses a scope that tokens for every app can have
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: main, scope: openid}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.scope is \"openid\""}
+  - it: refuses MCP clients without a scope
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: main}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.scope is \"\""}
+  - it: refuses a scope for MCP clients without a provider
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {scope: sartor}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.provider is missing"}

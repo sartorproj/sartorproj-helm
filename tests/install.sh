@@ -547,6 +547,25 @@ quiet kubectl delete pod sartor-postgresql-0 -n "$ns"
 quiet kubectl rollout status statefulset/sartor-postgresql -n "$ns" --timeout=120s
 expect "data after a restart" "$(keys)" first
 cluster_is connected
+if [ "$NETWORK_POLICIES" = true ]; then
+  image=$(kubectl get statefulset sartor-postgresql -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].image}')
+  reaches() { # <name label> <expected phase>
+    jq -n --arg name "$1" --arg image "$image" \
+      '{apiVersion: "v1", kind: "Pod",
+        metadata: {name: "reaches", labels: {"app.kubernetes.io/name": $name, "app.kubernetes.io/instance": "sartor"}},
+        spec: {restartPolicy: "Never", securityContext: {runAsUser: 999, runAsNonRoot: true, seccompProfile: {type: "RuntimeDefault"}},
+          containers: [{name: "test", image: $image,
+            command: ["sh", "-c", "for i in 1 2 3 4 5; do pg_isready -t 3 -h sartor-postgresql && exit 0; sleep 1; done; exit 1"],
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}' |
+      quiet kubectl create -n "$ns" -f -
+    quiet kubectl wait pod/reaches -n "$ns" --for=jsonpath='{.status.phase}'="$2" --timeout=90s
+    echo "ok   the restarted database for a pod with the name $1: $2"
+    quiet kubectl delete pod reaches -n "$ns"
+  }
+  reaches sartor-server Succeeded
+  reaches sartor-setup Succeeded
+  reaches sartor-agent Failed
+fi
 running() { kubectl get pods -n "$ns" -l app.kubernetes.io/part-of=sartor -o name; kubectl get deploy -n "$ns" -o json | jq -r '.items[].spec.template.spec.containers[0].image'; }
 before=$(running)
 # This server has a database, but no agents.
@@ -803,6 +822,60 @@ expect "a key of your own stays" "$(secret sartor-ui-api-key api-key | base64 -d
 quiet kubectl delete secret sartor-ui-api-key -n "$ns"
 expect "what is left of the key" "$(kubectl get secret,job,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
 
+step "sign-in: refused values, and settings that the Job refuses before anything changes"
+cookie=$(openssl rand -hex 32)
+recovery=$(openssl rand -hex 32)
+# Nothing answers there, which doesn't stop an upgrade. The recovery key begins a session without a provider.
+sign_in=("${ui[@]}" --set server.auth.enabled=true --set server.auth.publicURL=https://sartor.example.com --set server.auth.existingSecret=sign-in
+  --set server.auth.adminGroup.provider=main --set server.auth.adminGroup.id=admins
+  --set 'server.auth.providers[0].id=main' --set 'server.auth.providers[0].name=Example'
+  --set 'server.auth.providers[0].issuer=https://idp.invalid' --set 'server.auth.providers[0].clientID=sartor')
+sign_in_with() { quiet helm upgrade --install sartor "$CHART" -n "$ns" "${start[@]}" "$@" --wait --timeout 4m; }
+sign_in_with "${ui[@]}"
+expect "the UI has a key" "$(usable)" 1
+now=$(revision)
+before=$(running)
+invalid "a missing Secret" "there is no Secret sign-in" "${sign_in[@]}"
+quiet kubectl create secret generic sign-in -n "$ns" --from-literal=main-client-secret=x
+invalid "a Secret without cookie-key" "needs the key cookie-key" "${sign_in[@]}"
+quiet kubectl patch secret sign-in -n "$ns" -p "{\"stringData\":{\"cookie-key\":\"$cookie\",\"recovery-key\":\"$recovery\"}}"
+invalid "a key of the UI with sign-in" "must not send an API key" "${sign_in[@]}" --set ui.apiKey.existingSecret=sign-in
+expect "revision after the refused upgrades" "$(revision)" "$now"
+invalid "a session that is too long" "pre-upgrade hooks failed" "${sign_in[@]}" --set server.auth.session.maxAge=90d --timeout 90s
+grep -q '^Error: ' <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-sign-in)"
+expect "pods after the refused settings" "$(running)" "$before"
+expect "the key of the UI after them" "$(usable)/$(ui_answers)" 1/true
+
+step "sign-in: on, off, and back with a rollback"
+browser() { # <path> [wget arguments], through the UI as a browser on its page does
+  kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -S -O- --header 'Sec-Fetch-Site: same-origin' --header 'Sec-Fetch-Mode: cors' \
+    --header 'Origin: https://sartor.example.com' "${@:2}" "http://127.0.0.1:5173/api/v2$1" 2>&1 || true
+}
+signed_out() {
+  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
+  expect "$1: people can sign in" "$(browser /auth/session | grep -c '"enabled": *true')" 1
+  expect "$1: nobody gets in without it" "$(browser /clusters | grep -c '^ .* 401 ')" 1
+  expect "$1: usable keys of the UI" "$(usable)" 0
+  expect "$1: what is left of the key" "$(kubectl get secret,cronjob,role,rolebinding,serviceaccount -n "$ns" -o name | grep -E 'sartor-ui-(key|api-key)' || true)" ""
+}
+sign_in_with "${sign_in[@]}"
+signed_out "on"
+session=$(browser /auth/recovery --header 'Content-Type: application/json' --post-data "{\"key\":\"$recovery\"}" |
+  sed -n 's/^ *[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | paste -sd';' -)
+expect "a session with the recovery key" "$(browser /clusters --header "Cookie: $session" | grep -c '"name": *"local"')" 1
+sign_in_with "${sign_in[@]}" --set server.auth.session.maxAge=10h
+expect "the session after changed settings" "$(browser /clusters --header "Cookie: $session" | grep -c '"name": *"local"')" 1
+now=$(revision)
+cluster_is connected
+sign_in_with "${ui[@]}"
+expect "off: the UI has a new key" "$(usable)/$(ui_answers)" 1/true
+quiet helm rollback sartor "$now" -n "$ns" --wait --timeout 4m
+signed_out "back"
+sign_in_with "${ui[@]}"
+quiet helm uninstall sartor -n "$ns" --wait
+sign_in_with "${sign_in[@]}"
+signed_out "a new install with the old database"
+
 step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait
 secrets=(sartor-postgresql sartor-encryption-key sartor-agent-ca)
@@ -817,6 +890,12 @@ prepare Complete
 before=$(values)
 prepare Complete
 expect "the Secrets after another run" "$(values)" "$before"
+with_images=("${start[@]}")
+start+=("${sign_in[@]}" --set server.auth.existingSecret=missing)
+prepare Failed
+grep -q '^Error: ' <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-sign-in)"
+echo "ok   a missing Secret for sign-in stops the Job with a reason"
+start=("${with_images[@]}")
 quiet kubectl delete secret/sartor-encryption-key -n "$ns"
 prepare Failed
 grep -q "with the encryption key is gone" <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c secrets 2>/dev/null)"
@@ -825,7 +904,7 @@ KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s tem
 quiet kubectl create secret generic sartor-encryption-key -n "$ns" --from-literal=key=x
 
 quiet kubectl delete service/metrics -n apps
-quiet kubectl delete secret/integrations secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
+quiet kubectl delete secret/integrations secret/sign-in secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 reset
 echo
 echo "All checks passed."
