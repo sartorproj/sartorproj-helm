@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Keep files/crds and files/target-kinds identical to the CRDs and the target
-# kind presets of sartorproj/sartor. Both come from the same commit.
+# Keep files/crds, files/target-kinds and files/agent identical to the CRDs, the
+# target kind presets and the admission policy of the agent in sartorproj/sartor.
+# All come from the same commit.
 #
 #   scripts/sync-crds.sh <ref>     copy those of a branch, tag or commit and record its commit
 #   scripts/sync-crds.sh --check   fail unless they match the recorded commit, and values.yaml lists every preset
@@ -19,6 +20,8 @@ chart=$(cd "$(dirname "$0")/.." && pwd)
 recorded=$chart/files/crds/SARTOR_COMMIT
 # Directories in sartor, and where the chart has them.
 copies=(config/crd/bases=files/crds internal/targetkind/presets=files/target-kinds)
+policy=config/agent/apply_policy.yaml
+chart_policy=files/agent/apply_policy.yaml
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -32,6 +35,7 @@ checkout() {
     sartor checkout -q "$1" -- "$source"
     compgen -G "$tmp/sartor/$source/*.yaml" >/dev/null || { echo "no YAML files in $source at $1" >&2; exit 1; }
   done
+  sartor checkout -q "$1" -- "$policy"
 }
 
 # Every preset needs its switch in values.yaml, and every switch a preset.
@@ -58,8 +62,12 @@ case $1 in
         exit 1
       fi
     done
+    if ! diff "$tmp/sartor/$policy" "$chart/$chart_policy"; then
+      echo "$chart_policy differs from sartor $commit. Don't edit it by hand; run: scripts/sync-crds.sh $commit" >&2
+      exit 1
+    fi
     check_values
-    echo "files/crds and files/target-kinds match sartor $commit"
+    echo "files/crds, files/target-kinds and $chart_policy match sartor $commit"
     ;;
   -*) usage ;;
   *)
@@ -72,8 +80,10 @@ case $1 in
       rm -f "$target"/*.yaml
       cp "$tmp/sartor/${copy%%=*}"/*.yaml "$target/"
     done
+    mkdir -p "$chart/${chart_policy%/*}"
+    cp "$tmp/sartor/$policy" "$chart/$chart_policy"
     echo "$commit" >"$recorded"
-    echo "files/crds and files/target-kinds now match sartor $commit"
+    echo "files/crds, files/target-kinds and $chart_policy now match sartor $commit"
     sartor merge-base --is-ancestor "$commit" origin/main ||
       echo "This commit is not on sartor's main, so the check in CI fails until you sync from main." >&2
     check_values

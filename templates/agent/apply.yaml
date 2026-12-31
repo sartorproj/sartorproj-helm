@@ -1,0 +1,96 @@
+{{- if and (include "sartor.agentEnabled" .) (.Values.agent.apply).enabled }}
+{{- $a := .Values.agent }}
+{{- $name := printf "%s-apply" (include "sartor.agent.fullname" .) }}
+# Gives new pods the values of the approved changes, also while the agent is away. Its name is fixed, and the agent changes
+# nothing while the policy isn't the one of its own version, or while the binding has other namespaces.
+{{- range $document := splitList "\n---\n" (.Files.Get "files/agent/apply_policy.yaml") }}
+{{- $object := fromYaml $document }}
+{{- $_ := set $object.metadata "labels" (include "sartor.agent.labels" $ | fromYaml) }}
+{{- if eq $object.kind "MutatingAdmissionPolicyBinding" }}
+{{- $_ := set $object.spec "matchResources" (dict "namespaceSelector" (dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "In" "values" $a.apply.namespaces)))) }}
+{{- end }}
+---
+{{ toYaml $object }}
+{{- end }}
+{{- if .Values.rbac.create }}
+---
+# To see that the policy is there, and what was applied.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-read
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingadmissionpolicies", "mutatingadmissionpolicybindings"]
+    resourceNames: ["sartor-applied-resources"]
+    verbs: ["get"]
+  - apiGroups: ["autoscaling.sartorproj.io"]
+    resources: ["appliedresources"]
+    verbs: ["list", "watch"]
+  {{- if $a.apply.readNodes }}
+  # Whether a node has room for more.
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["list"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-read
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+---
+# Only the RoleBindings below use this one, so it counts only in agent.apply.namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  # Kubernetes accepts nothing but cpu and memory here.
+  - apiGroups: [""]
+    resources: ["pods/resize"]
+    verbs: ["patch"]
+  - apiGroups: ["autoscaling.sartorproj.io"]
+    resources: ["appliedresources"]
+    resourceNames: ["applied"]
+    verbs: ["get", "update"]
+  # A permission to create can't be limited to a name.
+  - apiGroups: ["autoscaling.sartorproj.io"]
+    resources: ["appliedresources"]
+    verbs: ["create"]
+{{- range $a.apply.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ . }}
+  labels:
+    {{- include "sartor.agent.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" $ }}
+    namespace: {{ include "sartor.namespace" $ }}
+{{- end }}
+{{- end }}
+{{- end }}

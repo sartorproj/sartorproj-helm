@@ -28,7 +28,7 @@ AGENT_IMAGE=${AGENT_IMAGE:-$image}
 UI_IMAGE=${UI_IMAGE:-367aa13}
 ns=sartor-system
 group=autoscaling.sartorproj.io
-crds=(ateliers fitprofiles tailorings)
+crds=(ateliers fitprofiles tailorings appliedresources)
 
 step() { printf '\n== %s\n' "$*"; }
 expect() { # <what> <actual> <expected>
@@ -45,7 +45,8 @@ quiet() { "$@" >/dev/null; }
 allowed() { # <component> <verb> <resource.group> [namespace]
   jq -n --arg user "system:serviceaccount:$ns:sartor-$1" --arg verb "$2" --arg resource "${3%%.*}" --arg group "${3#*.}" --arg ns "${4:-}" \
     '{apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview",
-      spec: {user: $user, resourceAttributes: {verb: $verb, resource: $resource, group: $group, namespace: $ns}}}' |
+      spec: {user: $user, resourceAttributes: ({verb: $verb, group: $group, namespace: $ns} +
+        ($resource | split("/") | {resource: .[0], subresource: (.[1] // "")}))}}' |
     kubectl create -f - -o 'jsonpath={.status.allowed}'
 }
 # Waits, because the API server needs a moment to serve new CRDs.
@@ -54,6 +55,7 @@ reset() {
   helm uninstall sartor -n "$ns" --ignore-not-found >/dev/null 2>&1 || true
   # The API server starts to serve a CRD with its first request, and can't delete it cleanly before that.
   kubectl get ateliers,fitprofiles,tailorings -A >/dev/null 2>&1 || true
+  kubectl get appliedresources -A >/dev/null 2>&1 || true
   sleep 2
   kubectl delete crd "${crds[@]/%/.$group}" --ignore-not-found --timeout=120s >/dev/null
 }
@@ -614,6 +616,29 @@ expect "the backups stay" "$(kubectl get pvc,cronjob -n "$ns" -o name | grep bac
 modes
 expect "agent may not patch Deployments" "$(allowed agent patch deployments.apps)" false
 expect "agent may not list nodes" "$(allowed agent list nodes.)" false
+
+step "all-in-one: changes without Git"
+policies() { kubectl get mutatingadmissionpolicies,mutatingadmissionpolicybindings -l app.kubernetes.io/part-of=sartor -o name; }
+if [ "$(kubectl version -o json | jq '.serverVersion.minor | gsub("[^0-9]"; "") | tonumber')" -ge 36 ]; then
+  apply=(-f "$here/values/apply.yaml" --set metrics=null --set server.auth.enabled=false)
+  invalid "changes without anybody who can approve" "agent.apply.enabled needs server.auth.enabled=true" "${apply[@]}"
+  # The agent alone: a server that people can sign in to needs an identity provider.
+  kubectl create namespace shop --dry-run=client -o yaml | quiet kubectl apply -f -
+  kubectl create namespace checkout --dry-run=client -o yaml | quiet kubectl apply -f -
+  helm template sartor "$CHART" -n "$ns" -f "$here/values/apply.yaml" --kube-version 1.36.0 -s templates/agent/apply.yaml >"$tmp/apply.yaml"
+  expect "agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  quiet kubectl apply -f "$tmp/apply.yaml"
+  expect "the admission policy" "$(policies | wc -l | tr -d ' ')" 2
+  for namespace in shop checkout; do expect "agent may resize pods in $namespace" "$(allowed agent patch pods/resize. "$namespace")" true; done
+  expect "agent may not resize pods in apps" "$(allowed agent patch pods/resize. apps)" false
+  expect "agent may not patch pods in shop" "$(allowed agent patch pods. shop)" false
+  expect "agent may not patch Deployments in shop" "$(allowed agent patch deployments.apps shop)" false
+  expect "agent may not change the admission policy" "$(allowed agent update mutatingadmissionpolicies.admissionregistration.k8s.io)" false
+  quiet kubectl delete -f "$tmp/apply.yaml"
+  expect "no admission policy" "$(policies)" ""
+else
+  invalid "changes without Git on this Kubernetes" "agent.apply.enabled needs Kubernetes 1.36 or newer" -f "$here/values/apply.yaml"
+fi
 
 step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait

@@ -405,7 +405,8 @@ server:
 
   # Pull requests of the server. Only used with mode=all-in-one and server.
   gitWriteback:
-    # -- Let the server open pull requests, or merge requests on GitLab, for all clusters with an agent (--enable-git-writeback).
+    # -- Let the server make changes at all (--enable-git-writeback): it opens pull requests, or merge requests on GitLab, for
+    # all clusters with an agent. Changes without Git (agent.apply) need it too, also without a Git provider.
     enabled: false
     # -- Time between checks of an open pull request (--pr-check-interval), at least 1m. Empty uses the server's default, 5m.
     prCheckInterval: ""
@@ -643,6 +644,24 @@ agent:
       namespace: kube-system
       # -- Name of the Cluster Autoscaler's status, its --status-config-map-name
       name: cluster-autoscaler-status
+
+  # Changes without Git. See "Changes without Git" in the README before you turn this on.
+  apply:
+    # -- Let the agent change the CPU and memory of running and new pods, after somebody has approved the change
+    # (--apply-namespaces). Needs Kubernetes 1.36 or newer, and a server with sign-in and server.gitWriteback.enabled. Also
+    # installs an admission policy for new pods, and grants the agent to resize pods in these namespaces.
+    enabled: false
+    # -- The only namespaces in which the agent may do that. They have to exist. Its own and kube-* are refused.
+    namespaces: []
+    # -- How much less one change can give a container, in percent, from 0 to 90 (--apply-max-decrease-percent)
+    maxDecreasePercent: 50
+    # -- The least a change can give a container (--apply-floor)
+    floor: {cpu: 10m, memory: 32Mi}
+    # -- The most a change can give a container (--apply-ceiling), such as {cpu: "8", memory: 32Gi}. Empty is no limit.
+    ceiling: {}
+    # -- Also grants it list on nodes and pods in the whole cluster, to see if a node has room for more. Without that,
+    # running pods may not get more, and from Kubernetes 1.38 on their requests are never raised.
+    readNodes: false
 
   # -- Extra agent arguments
   extraArgs: []

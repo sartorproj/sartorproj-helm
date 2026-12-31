@@ -760,7 +760,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "agent.collectNodes.enabled has no effect without mode"}
   - it: "works with the values of 0.3.7, as with --reuse-values"
-    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null}
+    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null, agent.apply: null}
     templates: [server/deployment.yaml, agent/deployment.yaml, postgresql/statefulset.yaml]
     asserts:
       - hasDocuments: {count: 1}

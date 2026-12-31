@@ -84,6 +84,14 @@
       "required": ["enabled"],
       "properties": { "enabled": { "type": "boolean" } }
     },
+    "cpuAndMemory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": { "type": ["string", "number"], "pattern": "^[0-9]+(\\.[0-9]+)?m?$" },
+        "memory": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(k|[KMGT]i|[MGT])?$" }
+      }
+    },
     "gitWriteback": {
       "type": "object",
       "additionalProperties": false,
@@ -701,6 +709,22 @@
                 "name": { "type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" }
               }
             }
+          }
+        },
+        "apply": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "namespaces": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+            },
+            "maxDecreasePercent": { "type": "integer", "minimum": 0, "maximum": 90 },
+            "floor": { "$ref": "#/definitions/cpuAndMemory" },
+            "ceiling": { "$ref": "#/definitions/cpuAndMemory" },
+            "readNodes": { "type": "boolean" }
           }
         },
         "extraArgs": { "type": "array", "items": { "type": "string" } },

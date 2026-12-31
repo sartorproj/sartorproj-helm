@@ -1,0 +1,156 @@
+suite: Changes without Git
+release:
+  name: sartor
+  namespace: sartor-system
+  upgrade: true
+capabilities:
+  majorVersion: 1
+  minorVersion: 36
+values:
+  - ../values/apply.yaml
+tests:
+  - it: is off by default, without a flag, a permission or a policy
+    set: {agent.apply: {enabled: false}}
+    templates: [agent/deployment.yaml, agent/apply.yaml]
+    asserts:
+      - notMatchRegexRaw: {pattern: "--apply-"}
+        template: agent/deployment.yaml
+      - hasDocuments: {count: 0}
+        template: agent/apply.yaml
+  - it: grants nothing for pods to an agent without it
+    set: {agent.apply: {enabled: false}}
+    template: agent/rbac.yaml
+    asserts:
+      - notMatchRegexRaw: {pattern: "pods|appliedresources|admissionregistration"}
+  - it: starts the agent with the namespaces and its limits
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--apply-namespaces=shop,checkout"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --apply-max-decrease-percent=50}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--apply-floor=cpu=10m,memory=32Mi"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--apply-ceiling=cpu=8,memory=32Gi"}
+  - it: can allow no decrease, and has no ceiling by default
+    set: {agent.apply.maxDecreasePercent: 0, agent.apply.floor: {cpu: 0.1, memory: null}, agent.apply.ceiling: null}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --apply-max-decrease-percent=0}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --apply-floor=cpu=0.1}
+      - notMatchRegexRaw: {pattern: "--apply-ceiling"}
+  - it: installs the policy for the same namespaces
+    template: agent/apply.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+      - equal: {path: spec.matchResources.namespaceSelector.matchExpressions, value: [{key: kubernetes.io/metadata.name, operator: In, values: [shop, checkout]}]}
+        documentSelector: {path: kind, value: MutatingAdmissionPolicyBinding}
+      - equal: {path: spec.paramRef, value: {name: applied, parameterNotFoundAction: Allow}}
+        documentSelector: {path: kind, value: MutatingAdmissionPolicyBinding}
+      - equal: {path: metadata.name, value: sartor-applied-resources}
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+      - equal: {path: spec.failurePolicy, value: Ignore}
+        documentSelector: {path: kind, value: MutatingAdmissionPolicy}
+  - it: lets the agent change pods only in these namespaces
+    template: agent/apply.yaml
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [pods], verbs: [list]}
+            - {apiGroups: [""], resources: [pods/resize], verbs: [patch]}
+            - {apiGroups: [autoscaling.sartorproj.io], resources: [appliedresources], resourceNames: [applied], verbs: [get, update]}
+            - {apiGroups: [autoscaling.sartorproj.io], resources: [appliedresources], verbs: [create]}
+        documentIndex: 4
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [admissionregistration.k8s.io], resources: [mutatingadmissionpolicies, mutatingadmissionpolicybindings], resourceNames: [sartor-applied-resources], verbs: [get]}
+            - {apiGroups: [autoscaling.sartorproj.io], resources: [appliedresources], verbs: [list, watch]}
+        documentIndex: 2
+  - it: binds it in each namespace, and only the reading everywhere
+    template: agent/apply.yaml
+    asserts:
+      - equal: {path: roleRef.name, value: sartor-agent-apply-read}
+        documentSelector: {path: kind, value: ClusterRoleBinding}
+      - equal: {path: metadata.namespace, value: shop}
+        documentIndex: 5
+      - equal: {path: metadata.namespace, value: checkout}
+        documentIndex: 6
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: sartor-agent-apply}}
+        documentIndex: 6
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: sartor-agent, namespace: sartor-system}]}
+        documentIndex: 6
+  - it: reads nodes and all pods only when asked to
+    set: {agent.apply.readNodes: true}
+    template: agent/apply.yaml
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [""], resources: [nodes, pods], verbs: [list]}}
+        documentIndex: 2
+  - it: grants nothing with rbac.create=false, and still installs the policy
+    set: {rbac.create: false}
+    template: agent/apply.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+  - it: works for an agent whose server is elsewhere
+    set: &agent {mode: agent, metrics: null, server: {enabled: false, auth: {enabled: false}, gitWriteback: {enabled: false}}, agent.server.addresses: ["wss://sartor.example.com"]}
+    template: agent/apply.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+  - it: works with the version of a provider
+    capabilities: {majorVersion: 1, minorVersion: 36, kubeVersion: v1.36.2-eks-1a2b3c}
+    template: agent/apply.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+  - it: refuses an older Kubernetes
+    capabilities: {majorVersion: 1, minorVersion: 35}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs Kubernetes 1.36 or newer, and this is v1.35.0. If you render the chart without a cluster, pass its version with --kube-version"}
+  - it: refuses to start without namespaces
+    set: {agent.apply.namespaces: []}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.enabled needs agent.apply.namespaces"}
+  - it: refuses the namespaces of Kubernetes
+    set: {agent.apply.namespaces: [shop, kube-system]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.namespaces must not have kube-system"}
+  - it: refuses its own namespace
+    set: {agent.apply.namespaces: [sartor-system]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.namespaces must not have sartor-system"}
+  - it: refuses a server where nobody can sign in
+    set: {server.auth.enabled: false}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.enabled needs server.auth.enabled=true"}
+  - it: refuses a server that makes no changes
+    set: {server.gitWriteback.enabled: false}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.enabled needs server.gitWriteback.enabled=true"}
+  - it: refuses the flags without the permissions
+    set: {agent.apply.enabled: false, agent.extraArgs: [--apply-namespaces=shop]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "must not set --apply-namespaces; use agent.apply instead"}
+  - it: refuses limits of its own in the flags
+    set: {agent.extraArgs: ["-apply-floor=cpu=1m"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "must not set --apply-floor; use agent.apply instead"}
+  - it: refuses it without a mode
+    set: {mode: "", server.auth: null, server.gitWriteback: null, metrics: null, agent.apply.namespaces: [shop]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.enabled has no effect without mode"}
+  - it: refuses values that aren't amounts
+    set: {agent.apply.floor.memory: lots}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.floor.memory"}
+  - it: refuses a decrease of more than 90%
+    set: {agent.apply.maxDecreasePercent: 95}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.maxDecreasePercent"}
