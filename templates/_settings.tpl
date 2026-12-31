@@ -143,9 +143,11 @@ the value out when it can hold a password.
 {{- $mode := include "sartor.mode" . }}
 {{- $ns := include "sartor.namespace" . }}
 {{- $spec := (.Values.atelier | default dict).spec | default dict }}
+{{- if include "sartor.agentEnabled" . }}
 {{- $config := include "sartor.agent.clickhouseConfig" . | fromYaml }}
-{{- if and (include "sartor.agentEnabled" .) $config (not $config.url) }}
+{{- if and $config (not $config.url) }}
 {{- fail (printf "agent.clickhouse.config needs a url%s" (ternary ", or metrics.url with metrics.type=clickhouse" (printf ". With mode=%s, metrics.url is only for the server" $mode) (eq $mode "agent"))) }}
+{{- end }}
 {{- end }}
 {{- include "sartor.validateUIKeySecret" . }}
 {{- if not $m.url }}
@@ -254,7 +256,7 @@ one that somebody else created.
 {{- $meta := $live.metadata }}
 {{- $release := get ($meta.annotations | default dict) "meta.helm.sh/release-name" }}
 {{- $ours := and (eq (get ($meta.labels | default dict) "app.kubernetes.io/managed-by") "Helm") (eq $release .Release.Name) }}
-{{- if and $ours (eq .Values.ui.apiKey.existingSecret $name) }}
+{{- if and $ours (eq ((.Values.ui.apiKey).existingSecret | default "") $name) }}
 {{- fail (printf "ui.apiKey.existingSecret: the Secret %s belongs to this release, and Helm would delete it with this change. Put your own key into a Secret with another name, or remove ui.apiKey.existingSecret to keep the key of the chart" $name) }}
 {{- end }}
 {{- if and (not $ours) (include "sartor.ui.generatesKey" .) }}
