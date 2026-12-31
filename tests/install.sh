@@ -522,7 +522,7 @@ webhook() { # <method> <path> [curl arguments]
 webhook_says() { # <message>
   local id problem=
   id=$(webhook POST test/test | jq .id)
-  for _ in $(seq 20); do
+  for _ in $(seq 60); do
     problem=$(webhook GET test/deliveries | jq -r --argjson id "$id" '.items[] | select(.id == $id) | .lastError // empty')
     [ -z "$problem" ] || break
     sleep 1
@@ -531,7 +531,8 @@ webhook_says() { # <message>
   echo "ok   the stored webhook: $1"
 }
 readable="The address isn't allowed"
-webhook PUT test --data "{\"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
+# Only test events: a webhook that fails gets one attempt every 5 to 15 seconds, so other events would delay them.
+webhook PUT test --data "{\"actions\": [\"webhook.test\"], \"url\": \"https://sartor-server.$ns.svc/\", \"secret\": \"whsec_$(openssl rand -base64 32)\"}" >/dev/null
 webhook_says "$readable"
 
 step "all-in-one: password, authority and data stay"
