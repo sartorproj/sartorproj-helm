@@ -57,7 +57,12 @@ Mode {{ $mode }}
   MCP clients sign in at {{ .Values.server.auth.mcp.provider }}. Their address: {{ .Values.server.auth.mcp.resource | default (printf "%s/mcp" .Values.server.auth.publicURL) }}
   {{- end }}
   The chart can't check the client ID and the client secret, so sign in as a member of {{ .Values.server.auth.adminGroup.id }} now. If nobody can,
-  see "When nobody can sign in as admin" in the README. For scripts, API keys still work:
+  see "When nobody can sign in as admin" in the README.
+  {{- $secret := lookup "v1" "Secret" $ns .Values.server.auth.existingSecret | default dict }}
+  {{- if hasKey ($secret.data | default dict) "recovery-key" }}
+  Secret {{ .Values.server.auth.existingSecret }} has a recovery-key, and everybody who knows it is an admin. Remove it as soon as you can sign in without it.
+  {{- end }}
+  For scripts, API keys still work:
 {{- else }}
   Every request to the API needs an API key. Create one:
 {{- end }}

@@ -800,7 +800,7 @@ sign_in=("${ui[@]}" --set server.auth.enabled=true --set server.auth.publicURL=h
   --set server.auth.adminGroup.provider=main --set server.auth.adminGroup.id=admins
   --set 'server.auth.providers[0].id=main' --set 'server.auth.providers[0].name=Example'
   --set 'server.auth.providers[0].issuer=https://idp.invalid' --set 'server.auth.providers[0].clientID=sartor')
-sign_in_with() { quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "$@" --wait --timeout 4m; }
+sign_in_with() { quiet helm upgrade --install sartor "$CHART" -n "$ns" "${start[@]}" "$@" --wait --timeout 4m; }
 sign_in_with "${ui[@]}"
 expect "the UI has a key" "$(usable)" 1
 now=$(revision)
@@ -841,6 +841,10 @@ sign_in_with "${ui[@]}"
 expect "off: the UI has a new key" "$(usable)/$(ui_answers)" 1/true
 quiet helm rollback sartor "$now" -n "$ns" --wait --timeout 4m
 signed_out "back"
+sign_in_with "${ui[@]}"
+quiet helm uninstall sartor -n "$ns" --wait
+sign_in_with "${sign_in[@]}"
+signed_out "a new install with the old database"
 
 step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait

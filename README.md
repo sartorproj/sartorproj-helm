@@ -708,7 +708,7 @@ The server takes over what the controller knows from the status of each Tailorin
    - The controller finds those on branches such as `sartor/<namespace>/<name>`. It doesn't know those whose branch names the cluster, which the server uses in clusters that never had a controller. Merge or close them, or the controller opens others next to them.
    - What you closed with `sartor-ignore` while the server was in charge isn't ignored any more. Set `spec.paused: true` in these Tailorings.
    - Workloads that only have a policy or an override are not analysed any more. The controller needs a Tailoring.
-3. **Set `mode: controller`**, and `controller.gitWriteback.enabled` and `controller.oomPatching.enabled` as they were before. Your other settings can stay. In a cluster with `mode: agent`, remove the release with the agent if the controller has its own.
+3. **Set `mode: controller`**, and `controller.gitWriteback.enabled` and `controller.oomPatching.enabled` as they were before. With [sign-in](#sign-in), also set `server.auth.enabled=false`: nobody can sign in without a database, so the chart refuses it. **Limit who can reach the UI and the server first.** Your other settings can stay. In a cluster with `mode: agent`, remove the release with the agent if the controller has its own.
 
 The controller goes on with the history and the pull requests in the status, and analyses everything within about 10 minutes. What the server did in between is only in its database, which [stays](#uninstall). You can change to the server again at any time in the same way; it then adds what the controller did.
 
@@ -1028,8 +1028,8 @@ kubectl logs -n sartor-system job/sartor-prepare -c check-sign-in
 
 **What changes when you turn it on:**
 
-- Every request needs a session, a personal token or an API key. The keys of others keep working.
-- The UI stops sending its key. `ui.apiKey` and `ui.maxRole` have no effect any more, and the chart refuses a key of your own there. The key that the chart created is revoked after the upgrade, and its Secret and Jobs are removed. A key of your own in the UI stays valid, so revoke it with `keys revoke`.
+- Every request needs a session, a personal token or an API key. The keys of others keep working, also those in `server.apiKeySecretName`, which are all `admin`. Look at both and remove what nobody needs.
+- The UI stops sending its key. `ui.apiKey` and `ui.maxRole` have no effect any more, and the chart refuses a key of your own there. The key that the chart created is revoked after the upgrade, and its Secret and Jobs are removed. **With Argo CD, let the application prune:** otherwise the CronJob `<fullname>-ui-key` stays and creates a new key with the role `viewer`. Without pruning, delete the CronJob yourself and sync again. A key of your own in the UI stays valid, so revoke it with `keys revoke`.
 - The new pods of the UI wait until all pods of the server let people sign in. If the new server doesn't start, the old UI and its key stay in use. But the UI can't be used **for about half a minute** while both are replaced, or longer with several replicas: a server with sign-in refuses a key that the UI adds, and one without it needs that key.
 - Audit events are also written to the log of the server (`--audit-log-stdout`), where admins of Sartor can't delete them if you collect it.
 
