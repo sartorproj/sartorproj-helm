@@ -61,6 +61,20 @@ tests:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
           value: before-hook-creation,hook-succeeded
         documentIndex: 1
+  - it: passes on how far a pull request goes
+    set:
+      atelier.spec.prSettings.maxChangePercent: 100
+    asserts:
+      - equal:
+          path: spec.prSettings.maxChangePercent
+          value: 100
+        documentIndex: 0
+  - it: refuses a limit that the CRD refuses
+    set:
+      atelier.spec.prSettings.maxChangePercent: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: maxChangePercent
   - it: rejects a Secret in another namespace
     set:
       atelier.spec.gitProvider.secretRef.namespace: other

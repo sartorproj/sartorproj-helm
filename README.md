@@ -45,7 +45,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.7 to 0.3.8
 
-**Without `mode`, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and new optional fields in the CRD of the Tailoring: `spec.autoscaling`, `spec.writeBack.autoscaler`, `status.scaling.conversion`, `status.policies`, and `id` and `autoscaling` in `status.changes[]`. `--reuse-values` works, and the default image tag stays 0.2.0.
+**Without `mode`, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and new optional fields in the CRDs. The Tailoring gets `spec.autoscaling`, `spec.writeBack.autoscaler`, `status.scaling.conversion`, `status.policies`, and `id` and `autoscaling` in `status.changes[]`, and the Atelier `spec.prSettings.maxChangePercent`. `--reuse-values` works, and the default image tag stays 0.2.0.
 
 **The modes `all-in-one`, `server` and `agent` are no longer a preview.** The default is still the controller. To change to the server, follow [From the controller to the server](#from-the-controller-to-the-server). New in these modes:
 
@@ -56,12 +56,12 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - Higher memory limits after OOM kills: `agent.oomPatching.enabled`.
 - `server.agents.addresses`, which the API shows to those who add a cluster.
 
-**With an image that has [fixed scaling targets](#hpas-and-keda)**, in every mode with it, also the controller:
+**With an image that has [fixed scaling targets](#hpas-and-keda)**, in every mode, also with only the controller:
 
 - **Some limits rise.** When an HPA or ScaledObject already has a fixed cpu or memory target (`AverageValue`), a recommended limit stays at least 20% above it, but not above the current limit. A memory request that follows the limit rises too. With write-back on, this can open pull requests.
 - **The condition `ScalingPointShifted` is `True` more often**, so an alert on it can fire more.
 - **`spec.autoscaling` takes effect at once.** `utilizationTargets: convert` lets pull requests change scaling targets, and `cpuRequestFloor: scalingPoint` can raise the recommended cpu request. Nothing sets them by default.
-- **A pull request changes each value by at most 50%** when neither the FitProfile nor a policy sets `maxChangePercent`. Larger changes take several pull requests.
+- **Pull requests take smaller steps.** Where neither the FitProfile nor a policy sets `maxChangePercent`, a pull request now changes each value by at most 50%, and the next one continues after the cooldown. Raises after an OOM kill or with heavy throttling aren't limited by this default. **To keep the behaviour from before**, set [`prSettings.maxChangePercent: 100`](#how-far-a-pull-request-goes) in the Atelier, in the same upgrade.
 
 If you already use one of the modes with a server or an agent:
 
@@ -205,6 +205,17 @@ atelier:
 `atelier.spec` is passed on as it is; [docs/configuration.md](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md) in sartor lists all fields. The chart only fills in the namespace of each `secretRef`: create these Secrets in the release namespace, the only one Sartor reads Secrets from.
 
 `type` is `github` or `gitlab`. There is one Git provider for each install.
+
+### How far a pull request goes
+
+```yaml
+atelier:
+  spec:
+    prSettings:
+      maxChangePercent: 50 # 1 to 100
+```
+
+One pull request changes a value by at most this much, up or down, where neither the FitProfile nor a policy sets `maxChangePercent`. Without it, 50 applies, and `100` is no limit. It needs an image that has it; older ones ignore it. With a server and agents, the Atelier in the cluster of the server counts for all clusters. [How far one change goes](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#how-far-one-change-goes) has the rules.
 
 ### GitLab
 

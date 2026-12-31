@@ -361,6 +361,10 @@
                 "baseURL": { "type": ["string", "null"] }
               }
             },
+            "prSettings": {
+              "type": ["object", "null"],
+              "properties": { "maxChangePercent": { "type": ["integer", "null"], "minimum": 1, "maximum": 100 } }
+            },
             "pricing": {
               "type": ["object", "null"],
               "if": { "required": ["region"], "properties": { "region": { "type": "string" } } },

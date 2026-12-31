@@ -185,6 +185,8 @@ atelier:
   # docs/configuration.md in sartorproj/sartor for all fields. ClickHouse, prices and GitLab need image tags newer than
   # 0.3.0. Credentials belong in Secrets in the release namespace; the chart fills in the namespace of every secretRef.
   spec: {}
+  #  prSettings:
+  #    maxChangePercent: 50                  # how far one pull request changes a value, 1 to 100; 100 is no limit
   #  pricing:
   #    provider: aws                         # aws, azure or gcp
   #    region: eu-west-1
