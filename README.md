@@ -1119,6 +1119,8 @@ Until a new server is ready, the old one and the old UI go on as before: people 
 - **Upgrade again**, with the values from before or with corrected ones.
 - **Go back** with `helm rollback`. `helm upgrade --atomic` does that by itself.
 
+If turning it off failed and you turn it on again, Helm can leave the Role, the RoleBinding and the ServiceAccount `<fullname>-ui-key` behind. Nothing uses them, and the next change between on and off removes them.
+
 ### Uninstall
 
 An uninstall and [going back to the controller](#back-to-the-controller) both keep the database volume, its generated password, the volume with the backups, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:

@@ -831,8 +831,9 @@ signed_out() {
   expect "$1: people can sign in" "$(browser /auth/session | grep -c '"enabled": *true')" 1
   expect "$1: nobody gets in without it" "$(browser /clusters | grep -c '^ .* 401 ')" 1
   expect "$1: usable keys of the UI" "$(usable)" 0
-  expect "$1: rights for the key" "$(kubectl get role,rolebinding,serviceaccount -n "$ns" -o name | grep sartor-ui-key || true)" ""
+  expect "$1: rights of the CronJob" "$(kubectl get cronjob/sartor-ui-key -n "$ns" -o 'jsonpath={.spec.jobTemplate.spec.template.spec.serviceAccountName} {.spec.jobTemplate.spec.template.spec.automountServiceAccountToken}')" "default false"
 }
+no_rights_left() { expect "$1: rights for the key" "$(kubectl get role,rolebinding,serviceaccount -n "$ns" -o name | grep sartor-ui-key || true)" ""; }
 # As a client without a session, a key, and the headers of a browser.
 without_credentials() { kubectl exec -n "$ns" deploy/sartor-ui -- wget -q -S -O- http://127.0.0.1:5173/api/v2/clusters 2>&1 | grep -c '^ .* 401 ' || true; }
 fails() { # <what> <helm arguments>: the new server doesn't start
@@ -843,6 +844,7 @@ fails() { # <what> <helm arguments>: the new server doesn't start
 }
 sign_in_with "${sign_in[@]}"
 signed_out "on"
+no_rights_left "on"
 session=$(browser /auth/recovery --header 'Content-Type: application/json' --post-data "{\"key\":\"$recovery\"}" |
   sed -n 's/^ *[Ss]et-[Cc]ookie: \([^;]*\).*/\1/p' | paste -sd';' -)
 expect "a session with the recovery key" "$(browser /clusters --header "Cookie: $session" | grep -c '"name": *"local"')" 1
@@ -854,12 +856,14 @@ sign_in_with "${ui[@]}"
 expect "off: the UI has a new key" "$(usable)/$(ui_answers)" 1/true
 quiet helm rollback sartor "$now" -n "$ns" --wait --timeout 4m
 signed_out "back"
+no_rights_left "back"
 
 step "sign-in: turning it off or on fails, and the values from before work again"
 fails "turning it off" "${ui[@]}"
 expect "people can still sign in" "$(browser /auth/session | grep -c '"enabled": *true')/$(usable)" 1/0
 fails "turning it off again" "${ui[@]}"
 sign_in_with "${sign_in[@]}"
+# Helm leaves the Role and the ServiceAccount of the failed upgrade behind, but no Job uses them.
 signed_out "on again"
 expect "on again: a client without a key" "$(without_credentials)" 1
 quiet kubectl create job late -n "$ns" --from=cronjob/sartor-ui-key
@@ -881,6 +885,7 @@ quiet helm rollback sartor "$(($(revision) - 1))" -n "$ns" --wait --timeout 4m
 expect "a rollback: the UI has a key" "$(usable)/$(ui_answers)" 1/true
 sign_in_with "${sign_in[@]}"
 signed_out "on after all"
+no_rights_left "on after all"
 sign_in_with "${ui[@]}"
 quiet helm uninstall sartor -n "$ns" --wait
 sign_in_with "${sign_in[@]}"
