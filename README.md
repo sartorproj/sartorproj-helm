@@ -558,7 +558,7 @@ Set it in the release that runs the agent of that cluster. It scales nothing by 
 | Value | What you get | What it adds |
 |---|---|---|
 | `enabled` | KEDA can ask the agent how many pods a workload needs soon | The Service and the NetworkPolicy `sartor-forecast`, and the Role `sartor-agent-forecasts` |
-| `measurePodStarts` | Forecasts know how long new pods of each workload really take to be ready, and start them that much earlier. **Without it, Sartor assumes 15 minutes for every workload**: too early for most, which costs pod hours, and too late for slow ones | `list` and `watch` on pods in the whole cluster |
+| `measurePodStarts` | Forecasts know how long new pods of each workload really take to be ready, and start them that much earlier. **Without it, Sartor assumes 15 minutes for every workload**: too early for most, which costs pod hours, and too late for slow ones. It also assumes that for a workload with fewer than 5 measured starts in 30 days. Only pods that a ScaledObject adds to running ones count, not those of a rollout | `list` and `watch` on pods in the whole cluster |
 
 `enabled` needs KEDA in the same cluster, and images of the server and the agent that know `--forecast-bind-address`. For `forecast: show` and `measurePodStarts`, the images from commit `3183539` on are enough.
 
