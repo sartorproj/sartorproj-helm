@@ -835,10 +835,11 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
 
 **Restore.** This replaces everything in the database. If it fails, the database stays as it was.
 
-1. Stop the server:
+1. Stop the server, and wait until it is gone. The restore refuses to start before that:
 
    ```bash
    kubectl scale -n sartor-system deploy/sartor-server --replicas=0
+   kubectl wait -n sartor-system --for=delete pod -l app.kubernetes.io/name=sartor-server --timeout=2m
    ```
 2. Put a backup from the volume into the database. A wrong name fails and lists the backups:
 
@@ -859,6 +860,7 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
 
    ```bash
    kubectl scale -n sartor-system deploy/sartor-server --replicas=1
+   kubectl rollout status -n sartor-system deploy/sartor-server
    ```
 4. **With [sign-in](#sign-in), always end all sessions and personal tokens,** because the backup can have some that were ended since. Don't rely on the server for that: it only notices a restore if Sartor wrote to Git after the backup.
 
