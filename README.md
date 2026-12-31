@@ -1036,7 +1036,7 @@ An identity provider can also send its people and groups to Sartor. Then somebod
 
 1. **At the identity provider,** prepare what it sends:
    - The `externalId` of a person has to be what `subjectClaim` has at the sign-in, by default `sub`.
-   - The `externalId` of the admin group has to be the `id` in `server.auth.adminGroup`. Assign this group and its members to Sartor first.
+   - The `externalId` of the admin group has to be the `id` in `server.auth.adminGroup`. Assign this group and its members to Sartor first. If the provider sends no `externalId` for groups, enter the `id` from `/api/v2/groups` there after step 5.
 2. **Add a token and a recovery key to the Secret.** The recovery key is your way in until the groups are there:
 
    ```bash
@@ -1052,8 +1052,31 @@ An identity provider can also send its people and groups to Sartor. Then somebod
 To go back, remove `scim`. The old rules count again then, and those for a `scimGroup` don't.
 
 - **The token is as powerful as an admin,** because it can put people in the admin group. To replace it, add a second one, name both in `scim: {enabled: true, tokenKeys: [main-scim-token, main-scim-token-2]}`, change it at the identity provider, and remove the first.
-- **These paths have to reach the server unchanged, with the `Authorization` header:** everything below `/scim/`. The UI passes them on, so an Ingress that sends the whole host to the UI, as above, needs nothing else. It must not ask for a sign-in of its own there. Groups with many members need requests of up to 4 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 4m` for ingress-nginx.
+- **If the admin group is deleted and created again** at the identity provider, the new one isn't the admin group, also with the same `externalId`. Sign in with the recovery key and set `server.auth.adminGroup.id` to its `id` from `/api/v2/groups`, or add an access rule for it.
+- **Everything below `/scim/` has to reach the server,** see [Proxies](#proxies-in-front-of-the-ui). Groups with many members need requests of up to 4 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 4m` for ingress-nginx.
 - **After a restored backup,** run `/server sessions end-all --restored` instead of the command in [step 4](#backup-and-restore). Then these groups give at most the role `viewer`, because somebody can be in one again that they have left since. Let the identity provider send everything again, sign in with the recovery key and confirm it with `POST /api/v2/scim-providers/main/confirm-sync`.
+
+#### MCP clients
+
+MCP clients that support OAuth can sign in at the identity provider themselves, instead of using a personal token:
+
+```yaml
+server:
+  auth:
+    mcp: {provider: main, scope: sartor}
+```
+
+1. Register the client at the identity provider.
+2. Let it give out access tokens as a JWT, with this scope and the audience `https://sartor.example.com/mcp`. If its audience is something else, such as the ID of an app at Microsoft Entra ID, set `server.auth.mcp.audience`.
+3. Enter `https://sartor.example.com/mcp` in the client. It finds the provider by itself.
+
+- **The scope must be one that only tokens for Sartor have.** `openid`, `profile`, `email` and `offline_access` are refused, because tokens for every app can have them.
+- A client can do what its owner can in the UI, except approving and creating personal tokens. Without SCIM, the owner must have signed in with a browser once, and again within `server.auth.personalTokens.maxAbsence`.
+- If a token is refused, the log of the server says why with `server.extraArgs: ["--zap-log-level=debug"]`.
+
+#### Proxies in front of the UI
+
+`/scim/`, `/mcp` and `/.well-known/oauth-protected-resource`, with everything behind them, have to reach the server unchanged, with the `Authorization` header. The UI passes them on, so an Ingress that sends the whole host to the UI, as above, needs no more paths. A proxy in front of it must not ask for a sign-in of its own there, and must not add an API key anywhere.
 
 #### When nobody can sign in as admin
 
@@ -1323,6 +1346,11 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.auth.caSecret` | Secret with `ca.crt`, a private certificate authority of an identity provider | `""` |
 | `server.auth.adminGroup.provider` / `id` | The group whose members are always admins | `""` / `""` |
 | `server.auth.providers` | Identity providers: `id`, `issuer` and `clientID`, and optionally `name`, `clientSecretKey` (`<id>-client-secret`), `scopes` (`[profile, email]`), `subjectClaim` (`sub`) and `groupsClaim` (`groups`) | `[]` |
+| `server.auth.mcp.provider` | The `id` of the provider where [MCP clients](#mcp-clients) sign in. Empty turns it off | `""` |
+| `server.auth.mcp.scope` | A scope that only tokens for Sartor have. Required with `provider` | `""` |
+| `server.auth.mcp.resource` | Address of MCP, as clients know it. Empty uses `publicURL` with `/mcp` | `""` |
+| `server.auth.mcp.audience` | What the provider writes in `aud` of these tokens. Empty uses `resource` | `""` |
+| `server.auth.mcp.authorizationServer` | Address where clients sign in. Empty uses the `issuer` | `""` |
 | `server.auth.session.maxAge` | How long a session lasts, from `5m` to `24h` | `8h` |
 | `server.auth.personalTokens.maxAbsence` | Personal tokens stop working when their owner hasn't signed in for this long, from `1d` to `90d` | `7d` |
 | `server.audit.retention` | `--audit-retention`, only with `mode=all-in-one` and `server`; empty uses the server's `400d` | `""` |

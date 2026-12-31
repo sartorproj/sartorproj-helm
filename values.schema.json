@@ -523,6 +523,17 @@
               "additionalProperties": false,
               "properties": { "provider": { "type": "string" }, "id": { "type": "string" } }
             },
+            "mcp": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "provider": { "type": "string" },
+                "scope": { "type": "string", "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]*$" },
+                "resource": { "type": "string", "pattern": "^$|^https?://[^?#\\s]+$" },
+                "audience": { "type": "string" },
+                "authorizationServer": { "type": "string", "pattern": "^$|^https?://[^?#\\s]+$" }
+              }
+            },
             "providers": {
               "type": "array",
               "items": {

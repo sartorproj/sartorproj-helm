@@ -473,6 +473,18 @@ server:
     # With scim: {enabled: true}, the provider sends people and groups, with the token in the key <id>-scim-token of
     # existingSecret, or in up to two scim.tokenKeys. Read "People and groups over SCIM" in the README before.
     providers: []
+    # Let MCP clients sign in at one of the providers, instead of using a personal token. See "MCP clients" in the README.
+    mcp:
+      # -- The id of the provider in providers. Empty turns it off.
+      provider: ""
+      # -- A scope that the provider only gives to tokens for Sartor. Not openid, profile, email or offline_access.
+      scope: ""
+      # -- Address of MCP, as clients know it. Empty uses publicURL with /mcp.
+      resource: ""
+      # -- What the provider writes in aud of these tokens. Empty uses resource.
+      audience: ""
+      # -- Address where clients sign in. Empty uses the issuer of the provider.
+      authorizationServer: ""
 
   # Only used with mode=all-in-one and mode=server.
   audit:

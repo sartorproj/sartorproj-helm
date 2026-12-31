@@ -334,3 +334,39 @@ tests:
     set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [a, b, c]}}]}
     asserts:
       - failedTemplate: {errorPattern: "tokenKeys"}
+  - it: lets MCP clients sign in, and leaves out what isn't set
+    template: server/sign-in.yaml
+    set: {server.auth.mcp: {provider: main, scope: sartor}}
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "mcp:\n +provider: main\n +scope: sartor\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "resource|audience|authorizationServer"}
+  - it: has no settings for MCP clients by default
+    template: server/sign-in.yaml
+    asserts:
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "mcp"}
+  - it: checks that the UI passes MCP on
+    template: server/prepare.yaml
+    documentSelector: {path: kind, value: Job}
+    set: {server.auth.mcp: {provider: main, scope: sartor}}
+    asserts:
+      - matchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: "oauth-protected-resource /etc/nginx"}
+  - it: refuses an unknown provider for MCP clients
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: other, scope: sartor}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.provider is \"other\""}
+  - it: refuses a scope that tokens for every app can have
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: main, scope: openid}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.scope is \"openid\""}
+  - it: refuses MCP clients without a scope
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: main}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.scope is \"\""}
+  - it: refuses a scope for MCP clients without a provider
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {scope: sartor}}
+    asserts:
+      - failedTemplate: {errorPattern: "server.auth.mcp.provider is missing"}

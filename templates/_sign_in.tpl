@@ -32,6 +32,15 @@ As JSON, the keys of the Secret with the SCIM tokens of a provider.
 {{- end }}
 
 {{/*
+"true" when clients of MCP can sign in with an identity provider.
+*/}}
+{{- define "sartor.signIn.mcp" -}}
+{{- if include "sartor.signIn" . }}
+{{- if (.Values.server.auth.mcp).provider }}true{{ end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The file for --sign-in-config.
 */}}
 {{- define "sartor.signIn.config" -}}
@@ -52,6 +61,15 @@ The file for --sign-in-config.
 {{- $providers = append $providers $provider }}
 {{- end }}
 {{- $_ := set $config "providers" $providers }}
+{{- if include "sartor.signIn.mcp" . }}
+{{- $mcp := dict }}
+{{- range $name, $value := $a.mcp }}
+{{- if $value }}
+{{- $_ := set $mcp $name $value }}
+{{- end }}
+{{- end }}
+{{- $_ := set $config "mcp" $mcp }}
+{{- end }}
 {{- toYaml $config }}
 {{- end }}
 
@@ -164,6 +182,12 @@ An older image of the UI has no page for signing in, and hides that it needs one
         exit 1
       fi
       {{- end }}
+      {{- if include "sartor.signIn.mcp" . }}
+      if ! grep -rqs oauth-protected-resource /etc/nginx; then
+        echo "this image of the UI doesn't pass /mcp on to the server: set ui.image.tag to a newer version"
+        exit 1
+      fi
+      {{- end }}
   {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
 {{- end }}
 
@@ -249,6 +273,17 @@ Refuse what would stop the server, or keep everybody out.
 {{- end }}
 {{- if not (has ($admin.provider | default "") $ids) }}
 {{- fail (printf "server.auth.adminGroup.provider is %q, but it has to be the id of one in server.auth.providers: %s" ($admin.provider | default "") (join ", " $ids)) }}
+{{- end }}
+{{- $mcp := $a.mcp | default dict }}
+{{- if $mcp.provider }}
+{{- if not (has $mcp.provider $ids) }}
+{{- fail (printf "server.auth.mcp.provider is %q, but it has to be the id of one in server.auth.providers: %s" $mcp.provider (join ", " $ids)) }}
+{{- end }}
+{{- if has ($mcp.scope | default "") (list "" "openid" "profile" "email" "offline_access") }}
+{{- fail (printf "server.auth.mcp.scope is %q, but it has to be a scope that the identity provider only gives to tokens for Sartor" ($mcp.scope | default "")) }}
+{{- end }}
+{{- else if or $mcp.scope $mcp.resource $mcp.audience $mcp.authorizationServer }}
+{{- fail "server.auth.mcp.provider is missing: the id of the identity provider where MCP clients sign in" }}
 {{- end }}
 {{- if .Values.ui.enabled }}
 {{- $u := .Values.ui }}
