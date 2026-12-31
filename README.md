@@ -9,7 +9,7 @@ The chart installs:
 - **Controller** (`ghcr.io/sartorproj/sartor`): on, except with the modes below.
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
 - **UI** (`ghcr.io/sartorproj/sartor-ui`): optional, off by default, requires the server.
-- **Atelier**, Sartor's configuration: optional, off by default. See [Atelier](#atelier).
+- **Atelier**, Sartor's configuration: created with `metrics.url` or `atelier.create`. See [Atelier](#atelier).
 - **PostgreSQL and the agent** (`ghcr.io/sartorproj/sartor-agent`): only with `mode=all-in-one`, `server` or `agent`. See [Server and agents](#server-and-agents).
 
 ## Safe defaults
@@ -29,12 +29,105 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 
 > These three flags need a controller build that includes them (sartorproj/sartor PRs for the OOM opt-in, analysis interval and git write-back). Older controller images exit with `flag provided but not defined`.
 
+## Quick start
+
+Sartor needs one thing from you: the address of your metrics. This installs the server, a database and the agent for this cluster, and shows what every workload could save. It only reads:
+
+```bash
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system --create-namespace --wait \
+  --set mode=all-in-one \
+  --set metrics.url=http://prometheus.monitoring.svc:9090 \
+  --set server.autoDiscover.enabled=true \
+  --set-string server.image.tag=51b994d --set-string agent.image.tag=51b994d
+```
+
+The two image tags are only needed until there is a [release of Sartor](#images) with these modes.
+
+**See the result.** The first scan can take 6 minutes to start:
+
+```bash
+KEY=$(kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name me --role viewer)
+kubectl port-forward -n sartor-system svc/sartor-server 8080 &
+curl -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
+```
+
+**Add the UI.** Give it a key of its own:
+
+```bash
+kubectl create secret generic sartor-ui-api-key -n sartor-system \
+  --from-literal=api-key="$(kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name ui --role viewer)"
+helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system --reuse-values --wait \
+  --set ui.enabled=true --set ui.apiKey.existingSecret=sartor-ui-api-key --set-string ui.image.tag=367aa13
+kubectl port-forward -n sartor-system svc/sartor-ui 5173
+```
+
+The key [expires after 90 days](#api-keys).
+
+**Then, as you need it:** [more clusters](#another-cluster), [pull requests](#pull-requests), [integrations](#integrations), [Argo CD](#argo-cd). Without a database and for one cluster only, leave `mode` and discovery out; the controller then sizes the workloads that have a Tailoring.
+
+### Metrics
+
+| Value | |
+|---|---|
+| `metrics.url` | Address of Prometheus, VictoriaMetrics or another API like that of Prometheus, or of ClickHouse |
+| `metrics.type` | `prometheus` (default) or `clickhouse` |
+| `metrics.credentialsSecret` | Secret in the release namespace with `username` and `password`, or for `prometheus` also with `token` |
+
+- With `metrics.url`, the chart creates the [Atelier](#atelier). `atelier.spec` only needs what differs from the defaults, for example prices. Set the address and the Secret in one of the two places; the chart refuses both.
+- With `mode=agent`, the agent of that cluster reads these metrics, and there is no Atelier.
+- For pull requests, put a token of GitHub into the key `token` of the Secret `<fullname>-git`, here `sartor-git`. For GitLab, also set `atelier.spec.gitProvider.type=gitlab`. Without pull requests, the Secret isn't needed.
+- With your own Atelier in the cluster, don't set `metrics.url`.
+
+**What Helm checks before it installs anything:** the form of the address, and with access to the cluster also that the Service has that name and port, and that the Secret has the right keys. It can't check addresses outside the cluster, nor whether the metrics are any good. To skip the check of the Service, for example because Prometheus is installed later, set `atelier.create=true` and `atelier.spec.prometheus.url` instead, with `atelier.spec.gitProvider`.
+
+### Integrations
+
+Connections to other tools are environment variables of the server. Put them into one Secret, with the names of the variables as keys:
+
+```bash
+kubectl create secret generic sartor-integrations -n sartor-system --from-env-file=integrations.env
+```
+
+```yaml
+integrations:
+  existingSecret: sartor-integrations
+```
+
+- Only with `mode=all-in-one` and `server`. The values aren't stored in the release.
+- Every key starts with `SARTOR_`. With access to the cluster, Helm refuses other keys, and those that the chart sets itself, such as `SARTOR_DATABASE_URL`.
+- After you change the Secret, restart the server: `kubectl rollout restart -n sartor-system deploy/sartor-server`.
+- For several Secrets, or to use other names, use `server.extraEnv`.
+- The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md) lists the variables that your version knows. It ignores others.
+
+### Argo CD
+
+Argo CD renders the chart without access to the cluster, so it can't keep what the chart generates. Create one Secret for the password of the database and the encryption key, once:
+
+```bash
+kubectl create namespace sartor-system
+kubectl create secret generic sartor-secrets -n sartor-system \
+  --from-literal=password="$(openssl rand -hex 24)" --from-literal=key="$(openssl rand -base64 32)"
+```
+
+```yaml
+mode: all-in-one
+metrics:
+  url: http://prometheus.monitoring.svc:9090
+postgresql:
+  auth: {existingSecret: sartor-secrets}
+server:
+  webhooks:
+    encryptionKey: {existingSecret: sartor-secrets}
+```
+
+Add the image tags and discovery as above. The checks that need the cluster are left out: a missing Secret shows as `CreateContainerConfigError` of the pod, and a wrong address in `clusters list`. Use the sync option `ServerSideApply=true`, because the CRDs are large.
+
 ## Install
 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.8 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -42,6 +135,15 @@ From a checkout, use `.` instead of the address and the version. `--wait` is nee
 The chart deploys into the release namespace (`namespaceOverride` changes it). It does not create the namespace; use `--create-namespace`.
 
 ## Upgrading
+
+### From 0.3.8 to 0.3.9
+
+**Nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels, and `--reuse-values` works.
+
+- New: `metrics.url`, which creates the Atelier, or tells an agent where the metrics are. See [Metrics](#metrics). If you have `atelier.create` or `agent.prometheus.url`, keep it; there is no need to change.
+- New: `integrations.existingSecret`, see [Integrations](#integrations), and `agent.token`, which connects [another cluster](#another-cluster) with one command.
+
+**To go back to chart 0.3.8 or older**, use `helm rollback`, or `helm upgrade` with your values without these. If the Atelier came from `metrics.url`, set `atelier.create` and `atelier.spec` first, or the older chart deletes it.
 
 ### From 0.3.7 to 0.3.8
 
@@ -186,7 +288,7 @@ When you move to sartor images newer than 0.3.0:
 
 ## Atelier
 
-Sartor reads its configuration from one cluster-wide `Atelier`. Create it yourself, or let the chart do it:
+Sartor reads its configuration from one cluster-wide `Atelier`. [`metrics.url`](#metrics) creates one with defaults. For everything else, use `atelier.spec`, with or without `metrics.url`, or create the Atelier yourself:
 
 ```yaml
 atelier:
@@ -426,7 +528,20 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    $server agent-ca hash --dir /etc/sartor/agent-ca > ca-hash
    ```
 
-3. On the other cluster:
+3. On the other cluster, with the token as a value:
+
+   ```bash
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system --create-namespace --wait \
+     --set mode=agent \
+     --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
+     --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
+     --set metrics.url=http://prometheus.monitoring.svc:9090 \
+     --set-string agent.image.tag=TAG
+   ```
+
+   `metrics.url` is the Prometheus of that cluster. Leave it out if the server reads the metrics of all clusters in [one place](#where-the-metrics-come-from).
+
+   A value is stored in the release, but this token is worthless once it was used. **If your values are in Git**, use a Secret instead:
 
    ```bash
    kubectl create namespace sartor-system
@@ -444,7 +559,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 The Secret is only needed until the cluster is registered. The agent then has a certificate of its own in the Secret `<fullname>-agent-identity`, and renews it.
 
 - For a `wss://` address with a private certificate authority, set `agent.server.tlsCASecret` to a Secret with `ca.crt`.
-- `agent.prometheus.url` or `agent.clickhouse` lets the server read the metrics of that cluster [through the agent](#where-the-metrics-come-from).
+- `metrics.url`, or `agent.prometheus` and `agent.clickhouse` with more settings, lets the server read the metrics of that cluster [through the agent](#where-the-metrics-come-from).
 - You can also add clusters with the API (`POST /api/v2/clusters`). It returns the commands for step 3, with the addresses in `server.agents.addresses`.
 - A cluster has one agent. More replicas are standbys.
 
@@ -497,7 +612,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.8 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.9 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
@@ -554,7 +669,7 @@ The usage of each cluster comes from one of two places:
 |--------|-------|
 | `agent` | A Prometheus-compatible API (`agent.prometheus`) or a ClickHouse (`agent.clickhouse`) that the agent reaches. The credentials in `credentialsSecret` stay in that cluster |
 | `central` | The metrics backend of the Atelier |
-| `auto` (default) | `agent` if `agent.prometheus.url` or `agent.clickhouse.config` is set, else `central` |
+| `auto` (default) | `agent` if the agent has metrics: `metrics.url` with `mode=agent`, `agent.prometheus.url` or `agent.clickhouse.config`. Else `central` |
 
 ```bash
 server="kubectl exec -n sartor-system deploy/sartor-server -- /server"
@@ -957,9 +1072,12 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `postgresql.networkPolicy.enabled` | Let only the server, the setup Job and the backup connect | `true` |
 | `externalDatabase.existingSecret` / `existingSecretKey` | Secret with the URL of your own PostgreSQL, with `postgresql.enabled=false` | `""` / `url` |
 | `externalDatabase.caSecret` | Secret with `ca.crt`, its certificate authority | `""` |
+| `metrics.url` / `type` / `credentialsSecret` | [Metrics](#metrics): creates the Atelier, or is for the agent with `mode=agent` | `""` / `prometheus` / `""` |
+| `integrations.existingSecret` | Secret with environment variables of the server for [integrations](#integrations), with `all-in-one` and `server` | `""` |
 | `agent.server.addresses` | Addresses of the server, only with `mode=agent` | `[]` |
 | `agent.server.caHash` | Hash of the certificate authority, if the Secret with the token has no `ca-hash` | `""` |
 | `agent.server.tlsCASecret` | Secret with `ca.crt` for a `wss://` address | `""` |
+| `agent.token` | The bootstrap token as a value, with `agent.server.caHash`. Only with `mode=agent` | `""` |
 | `agent.tokenSecret` | Secret with `token` and `ca-hash`, only with `mode=agent` | `<fullname>-agent-token` |
 | `agent.prometheus.url` / `credentialsSecret` / `insecureSkipVerify` | Metrics that the server asks for through the agent | `""` / `""` / `false` |
 | `agent.clickhouse.config` / `credentialsSecret` | The same with [ClickHouse](#where-the-metrics-come-from) | `{}` / `""` |
@@ -988,7 +1106,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `controller.resources` | Requests/limits | `100m`/`128Mi` requests, `500m`/`512Mi` limits |
 | `controller.podSecurityContext` / `securityContext` | Non-root UID/GID 65532, read-only root FS, drop ALL, seccomp `RuntimeDefault` | hardened |
 | `controller.nodeSelector` / `tolerations` / `affinity` | Scheduling | empty |
-| `atelier.create` | Create the [Atelier](#atelier) | `false` |
+| `atelier.create` | Create the [Atelier](#atelier), also without `metrics.url` | `false` |
 | `atelier.name` / `atelier.spec` | Its name and spec | `default` / `{}` |
 | `targetKinds.presets.<name>.enabled` | Use a preset of [target kinds](#target-kinds), and grant read access to its kinds | `true` |
 | `targetKinds.definitions` | Your own definitions (`--target-kinds-config`) | `[]` |

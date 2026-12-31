@@ -699,12 +699,50 @@ done
 grep -q 'Connected to the server.*ws://' <<<"$log" || expect "connection over WebSocket" "$log" "Connected"
 echo "ok   the agent connects over WebSocket, without the token"
 
+step "one command: a cluster with the token as a value"
+quiet helm uninstall other -n "$other" --wait
+quiet kubectl delete secret other-sartor-agent-identity -n "$other"
+server clusters remove remote 2>/dev/null
+server clusters create remote 2>/dev/null
+join=(--set mode=agent --set crds.install=false --set-string "agent.image.tag=$AGENT_IMAGE" --set 'agent.server.addresses={'"grpcs://sartor-server-agents.$ns.svc:8443"'}')
+quiet helm install other "$CHART" -n "$other" "${join[@]}" --set "metrics.url=http://sartor-server.$ns.svc:8080" \
+  --set agent.token="$(server clusters token remote 2>/dev/null)" --set agent.server.caHash="$(cat "$tmp/ca-hash")" --wait
+cluster_is connected remote
+quiet helm upgrade other "$CHART" -n "$other" "${join[@]}" --wait
+expect "the Secret is gone without the token" "$(kubectl get secret -n "$other" -o name | grep -c agent-token || true)" 0
+cluster_is connected remote
 quiet helm uninstall other -n "$other" --wait
 quiet kubectl delete namespace "$other"
 quiet kubectl delete -n "$ns" -f "$here/external-database.yaml"
 quiet helm uninstall sartor -n "$ns" --wait
 quiet kubectl delete pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/own secret/external secret/webhook-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce-
+
+step "quick start: one command with the address of the metrics, and an integration"
+reset
+quiet kubectl delete pvc/sartor-postgresql secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns" --ignore-not-found
+# Any Service will do: this is about the values, not about metrics.
+quiet kubectl create service clusterip metrics -n apps --tcp=9090:9090
+quiet kubectl create secret generic integrations -n "$ns" --from-literal=SARTOR_EXAMPLE_TOKEN=x
+start=(--set mode=all-in-one --set metrics.url=http://metrics.apps.svc:9090 --set integrations.existingSecret=integrations "${agent_images[@]}")
+refused() { # <what> <message> <helm arguments>
+  if error=$(helm install sartor "$CHART" -n "$ns" "${start[@]}" "${@:3}" 2>&1); then expect "$1" accepted refused; fi
+  grep -qF "$2" <<<"$error" || expect "$1" "$error" "$2"
+  echo "ok   $1 is refused"
+}
+refused "a wrong Service" "there is no Service metric in the namespace apps, which has metrics" --set metrics.url=http://metric.apps.svc:9090
+refused "a wrong port" "has no port 80. It has 9090" --set metrics.url=http://metrics.apps
+refused "a missing Secret" "there is no Secret missing" --set metrics.credentialsSecret=missing
+refused "a missing Secret with integrations" "there is no Secret missing" --set integrations.existingSecret=missing
+refused "pull requests without a token" "kubectl create secret generic sartor-git" --set server.gitWriteback.enabled=true
+expect "nothing was installed" "$(helm list -a -n "$ns" -q)$(kubectl get deploy -n "$ns" -o name)" ""
+quiet helm install sartor "$CHART" -n "$ns" "${start[@]}" --wait --timeout 3m
+expect "Atelier" "$(atelier '{.spec.prometheus.url} {.spec.gitProvider.type}/{.spec.gitProvider.secretRef.name}')" "http://metrics.apps.svc:9090 github/sartor-git"
+expect "integrations" "$(kubectl get deploy sartor-server -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].envFrom[*].secretRef.name}')" integrations
+cluster_is connected
+quiet helm uninstall sartor -n "$ns" --wait
+quiet kubectl delete service/metrics -n apps
+quiet kubectl delete pvc/sartor-postgresql secret/integrations secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 reset
 echo
 echo "All checks passed."

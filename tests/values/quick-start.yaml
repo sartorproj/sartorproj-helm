@@ -1,0 +1,13 @@
+# The quick start of the README, with an integration. The Secrets are named, so it also renders without a cluster.
+mode: all-in-one
+metrics: {url: "http://prometheus.monitoring.svc:9090", credentialsSecret: prometheus-auth}
+integrations: {existingSecret: sartor-integrations}
+server:
+  image: {tag: main}
+  autoDiscover: {enabled: true}
+  webhooks:
+    encryptionKey: {existingSecret: sartor-secrets}
+agent:
+  image: {tag: main}
+postgresql:
+  auth: {existingSecret: sartor-secrets}

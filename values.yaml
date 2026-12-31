@@ -22,6 +22,23 @@ cluster:
   # first install, which saves the history under this name. When your metrics have a cluster label, use its value.
   name: local
 
+# Where the usage of your workloads is. This is all that Sartor has to know to recommend.
+metrics:
+  # -- Address of Prometheus, VictoriaMetrics or another API like that of Prometheus, or of ClickHouse, such as
+  # http://prometheus.monitoring.svc:9090. With it the chart creates the Atelier, and atelier.spec only needs what differs
+  # from the defaults. With mode=agent, the agent of this cluster reads it instead.
+  url: ""
+  # -- prometheus or clickhouse
+  type: prometheus
+  # -- Secret in the release namespace with username and password, or for prometheus also with token
+  credentialsSecret: ""
+
+# Connections to other tools. Only used with mode=all-in-one and server.
+integrations:
+  # -- Secret in the release namespace whose keys are the names of environment variables of the server, SARTOR_..., and
+  # whose values are their values. Restart the server after you change it.
+  existingSecret: ""
+
 global:
   # -- Image pull secrets for all components
   imagePullSecrets: []
@@ -176,7 +193,7 @@ controller:
   podLabels: {}
 
 atelier:
-  # -- Create the Atelier, Sartor's cluster-wide configuration. The controller uses only one: leave this off when you
+  # -- Create the Atelier, Sartor's cluster-wide configuration, also without metrics.url. Sartor uses only one: leave both off when you
   # manage an Atelier yourself. Pass --wait on the first install, see the README.
   create: false
   # -- Name of the Atelier
@@ -533,6 +550,9 @@ agent:
     # -- Secret with the key ca.crt, the certificate authority of a wss:// address if it isn't a public one
     tlsCASecret: ""
 
+  # -- The bootstrap token, for an install with one command. Only for mode=agent, together with server.caHash. It works
+  # once, and is part of the release like every value: prefer tokenSecret when your values are in Git. Leave it out later.
+  token: ""
   # -- Secret with the keys token, the bootstrap token, and ca-hash. Defaults to <fullname>-agent-token. Only for
   # mode=agent, and only needed until the cluster is registered.
   tokenSecret: ""

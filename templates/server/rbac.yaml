@@ -75,7 +75,7 @@ rules:
   # Target kinds. A rule for a kind that isn't installed has no effect.
   {{- . | trim | nindent 2 }}
   {{- end }}
-  {{- if not (.Values.atelier | default dict).create }}
+  {{- if not (include "sartor.atelier.enabled" .) }}
   # Without an Atelier, a scan looks for Prometheus among the Services.
   - apiGroups: [""]
     resources: ["services"]

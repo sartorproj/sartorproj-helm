@@ -148,15 +148,6 @@ the URL, where special characters would have to be encoded.
 {{- end }}
 
 {{/*
-Contents of the file for --clickhouse-config, or empty.
-*/}}
-{{- define "sartor.agent.clickhouseConfig" -}}
-{{- with (.Values.agent.clickhouse).config }}
-{{- toYaml . }}
-{{- end }}
-{{- end }}
-
-{{/*
 Where agents connect directly, and the authority for their certificates.
 */}}
 {{- define "sartor.agents.serviceName" -}}
@@ -328,21 +319,20 @@ securityContext:
 {{- if $a.server.tlsCASecret }}
 - --server-ca-file=/etc/sartor/server-tls/ca.crt
 {{- end }}
-{{- with $a.prometheus.url }}
+{{- $prometheus := include "sartor.agent.prometheus" . | fromJson }}
+{{- with $prometheus.url }}
 - --prometheus-url={{ . }}
-{{- if $a.prometheus.credentialsSecret }}
+{{- if $prometheus.credentialsSecret }}
 - --prometheus-credentials-dir=/etc/sartor/prometheus
 {{- end }}
-{{- if $a.prometheus.insecureSkipVerify }}
+{{- if $prometheus.insecureSkipVerify }}
 - --prometheus-insecure-skip-verify=true
 {{- end }}
 {{- end }}
-{{- with $a.clickhouse }}
-{{- if .config }}
+{{- if include "sartor.agent.clickhouseConfig" . }}
 - --clickhouse-config=/etc/sartor/clickhouse/config.yaml
-{{- if .credentialsSecret }}
+{{- if include "sartor.agent.clickhouseCredentials" . }}
 - --clickhouse-credentials-dir=/etc/sartor/clickhouse-credentials
-{{- end }}
 {{- end }}
 {{- end }}
 {{- if ($a.oomPatching).enabled }}
