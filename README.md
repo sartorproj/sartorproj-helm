@@ -152,9 +152,10 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.10 to 0.3.11
 
-**Nothing has to be done.** `--reuse-values` works. With `mode=all-in-one` or `server`, the UI restarts once, and its new pods wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
+**Nothing has to be done.** `--reuse-values` works. With `mode=all-in-one` or `server`, the server (on Kubernetes 1.30 and later) and the UI restart once, and the new pods of the UI wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
 
 - New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
+- With these modes, a pod of the server now waits five seconds before it stops, so that a restart loses no requests. That needs Kubernetes 1.30 or later. The restart of this upgrade can still lose some, because the old pods don't wait yet.
 - With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
 
 **To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`. If the upgrade to 0.3.11 itself fails, only use `helm rollback`, not an upgrade with the older chart.

@@ -44,6 +44,7 @@ tests:
     asserts:
       - hasDocuments: {count: 0}
   - it: gives the server no database without a mode
+    capabilities: {majorVersion: 1, minorVersion: 30}
     set: {mode: "", server.enabled: true, server.webhooks.encryptionKey.existingSecret: ""}
     template: server/deployment.yaml
     asserts:
@@ -52,6 +53,18 @@ tests:
       - notExists: {path: "spec.template.spec.containers[0].env"}
       - notExists: {path: spec.template.spec.volumes}
       - notExists: {path: spec.template.spec.terminationGracePeriodSeconds}
+      - notExists: {path: "spec.template.spec.containers[0].lifecycle"}
+  - it: lets a pod of the server wait before it stops, until no new requests come
+    capabilities: {majorVersion: 1, minorVersion: 30}
+    template: server/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].lifecycle.preStop", value: {sleep: {seconds: 5}}}
+      - equal: {path: spec.template.spec.terminationGracePeriodSeconds, value: 45}
+  - it: doesn't let it wait on Kubernetes versions that can't
+    capabilities: {majorVersion: 1, minorVersion: 29}
+    template: server/deployment.yaml
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].lifecycle"}
   - it: refuses an unknown mode
     set: {mode: agents}
     template: controller/deployment.yaml
