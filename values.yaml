@@ -583,6 +583,19 @@ agent:
     # Also grants pods read and deployments/statefulsets/daemonsets update/patch cluster-wide.
     enabled: false
 
+  collectNodes:
+    # -- Let the agent send what decides whether a node can be emptied (--collect-nodes), for the report on what keeps
+    # nodes running. Also grants it list on nodes, pods, disruption budgets and volumes in the whole cluster. It changes
+    # nothing. See "What keeps nodes running" in the README for what leaves the cluster.
+    enabled: false
+    # The ConfigMap in which the Cluster Autoscaler writes its status. This only grants the permission: the agent finds
+    # its name in the arguments of the Cluster Autoscaler. Without a Cluster Autoscaler it has no effect.
+    clusterAutoscalerStatus:
+      # -- Namespace of the Cluster Autoscaler's status, its --namespace. It has to exist.
+      namespace: kube-system
+      # -- Name of the Cluster Autoscaler's status, its --status-config-map-name
+      name: cluster-autoscaler-status
+
   # -- Extra agent arguments
   extraArgs: []
   # -- Extra environment variables, for example HTTPS_PROXY for a wss:// address

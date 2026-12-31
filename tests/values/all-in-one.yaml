@@ -11,6 +11,7 @@ server:
 agent:
   image: {tag: main}
   oomPatching: {enabled: true}
+  collectNodes: {enabled: true}
   clickhouse:
     config: {url: "http://clickhouse.monitoring:8123", preset: otel, clusterAttribute: k8s.cluster.name, cluster: production}
     credentialsSecret: clickhouse-auth
