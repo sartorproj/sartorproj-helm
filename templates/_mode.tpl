@@ -500,7 +500,7 @@ the other modes, so that going back only needs that one value.
 {{- fail (printf "agent.server.addresses, agent.server.caHash and agent.tokenSecret are only for mode=agent. With %s, the chart fills them in" $mode) }}
 {{- end }}
 {{- $keyless := not (or .Values.ui.apiKey.existingSecret .Values.ui.apiKey.value .Values.ui.apiUrl) }}
-{{- if and .Values.ui.enabled $keyless (include "sartor.ui.keyOff" .) }}
+{{- if and .Values.ui.enabled $keyless (include "sartor.ui.keyOff" .) (not (include "sartor.signIn" .)) }}
 {{- fail (printf "%s answers only requests with an API key, so the UI needs one: remove ui.apiKey.generate=false, or set ui.apiKey.existingSecret. See \"API keys\" in the README" $mode) }}
 {{- end }}
 {{- if and (include "sartor.ui.generatesKey" .) (ne (.Values.ui.maxRole | default "viewer") "viewer") }}

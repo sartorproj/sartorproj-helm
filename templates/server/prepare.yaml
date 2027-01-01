@@ -40,6 +40,17 @@ uninstall would delete it. */}}
 {{- $rules = append $rules (dict "apiGroups" (list "") "resources" (list "secrets") "verbs" (list "create")) }}
 {{- include "sartor.hook.access" (dict "ctx" . "name" $name "hook" $hook "rules" $rules) }}
 {{- end }}
+{{- $signIn := include "sartor.signIn" . }}
+{{- if $signIn }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" $name "hook" $hook "weight" "-1") | nindent 2 }}
+data:
+  config.yaml: |
+    {{- include "sartor.signIn.config" . | nindent 4 }}
+{{- end }}
 ---
 # Stops an install or upgrade before it changes anything when the server image is too old for this mode. The tag can't
 # tell, but an older image exits on the flags.
@@ -49,6 +60,10 @@ metadata:
   {{- include "sartor.hook.metadata" (dict "ctx" . "name" $name "hook" $hook) | nindent 2 }}
 spec:
   backoffLimit: 1
+  {{- if $signIn }}
+  # Without it, a missing Secret would let the pod wait for ever.
+  activeDeadlineSeconds: 600
+  {{- end }}
   # A failed Job stays for a while, so its log can be read.
   ttlSecondsAfterFinished: 3600
   template:
@@ -91,8 +106,34 @@ spec:
             {{- if .Values.server.publicUrl }}
             - --public-url=
             {{- end }}
+            {{- if $signIn }}
+            - --sign-in-config=
+            - --sign-in-secrets=
+            - --audit-log-stdout
+            {{- end }}
+            {{- if (.Values.server.audit).retention }}
+            - --audit-retention=400d
+            {{- end }}
             - --help
           {{- include "sartor.hook.container" . | nindent 10 }}
+      {{- if $signIn }}
+        # The server doesn't start with wrong settings. An identity provider that doesn't answer is only a warning.
+        - name: check-sign-in
+          args: [sign-in, check, --sign-in-config=/etc/sartor/sign-in/config.yaml, --sign-in-secrets=/etc/sartor/sign-in-secrets]
+          {{- $env := include "sartor.signIn.env" . | trim }}
+          {{- if or $env .Values.server.extraEnv }}
+          env:
+            {{- with $env }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.server.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- include "sartor.hook.container" . | nindent 10 }}
+          volumeMounts:
+            {{- include "sartor.signIn.volumeMounts" . | trim | nindent 12 }}
+      {{- end }}
       {{- if $commands }}
       {{- if eq $last "check-commands" }}
       containers:
@@ -120,4 +161,39 @@ spec:
           args: [agent-ca, create, --secret, {{ include "sartor.namespace" . }}/{{ include "sartor.agents.caSecretName" . }}]
           {{- include "sartor.hook.container" . | nindent 10 }}
       {{- end }}
+      {{- if $signIn }}
+      volumes:
+        {{- include "sartor.signIn.volumes" (dict "ctx" . "configMap" $name "check" true) | trim | nindent 8 }}
+      {{- end }}
+{{- if and $signIn .Values.ui.enabled }}
+---
+# Its own Job, so that the image of the UI gets none of the permissions of the other one. It runs before that, which
+# creates Secrets.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" (printf "%s-ui" $name) "hook" $hook "weight" "-1") | nindent 2 }}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        {{- include "sartor.selectorLabels" (dict "ctx" . "component" "prepare") | nindent 8 }}
+    spec:
+      {{- include "sartor.hook.podSpec" . | nindent 6 }}
+      automountServiceAccountToken: false
+      containers:
+        {{- include "sartor.signIn.checkUI" . | nindent 8 }}
+      {{- with .Values.server.auth.caSecret }}
+      volumes:
+        - name: sign-in-ca
+          secret:
+            secretName: {{ . }}
+            optional: true
+            items:
+              - {key: ca.crt, path: ca.crt}
+      {{- end }}
+{{- end }}
 {{- end }}

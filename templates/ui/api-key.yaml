@@ -1,9 +1,22 @@
-{{- if include "sartor.ui.generatesKey" . }}
 {{- $name := include "sartor.ui.keyJobName" . }}
 {{- $ns := include "sartor.namespace" . }}
-{{- $secret := include "sartor.ui.apiKeySecretName" . }}
 {{- $labels := include "sartor.componentLabels" (dict "ctx" . "component" "ui-key") }}
+{{- $signIn := and (include "sartor.signIn" .) (include "sartor.withDatabase" .) }}
+{{- $u := .Values.ui }}
+{{- $secret := include "sartor.ui.generatedKeySecretName" . }}
+{{- $generated := include "sartor.ui.generatesKey" . }}
+{{- $kept := and $signIn $u.enabled (ne ($u.apiKey.generate | toString) "false") (not (or $u.apiKey.existingSecret $u.apiKey.value $u.apiUrl)) }}
+{{- /* One that somebody else created, with a key of their own, stays theirs. */}}
+{{- $live := lookup "v1" "Secret" $ns $secret }}
+{{- if and $kept $live (ne (get ($live.metadata.annotations | default dict) "meta.helm.sh/release-name") .Release.Name) }}
+{{- $kept = false }}
+{{- end }}
+{{- if or $generated $kept }}
+{{- if $kept }}
+# Stays with the revoked key, so that the UI from before can restart when the upgrade that turns signing in on fails.
+{{- else }}
 # Empty, so that the Jobs below need no permission to create Secrets. They add the key, and the UI starts then.
+{{- end }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -12,6 +25,8 @@ metadata:
   labels:
     {{- include "sartor.ui.labels" . | nindent 4 }}
 type: Opaque
+{{- end }}
+{{- if $generated }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -51,11 +66,19 @@ subjects:
     name: {{ $name }}
     namespace: {{ $ns }}
 {{- end }}
+{{- end }}
+{{- if or $signIn $generated }}
 {{- $pod := include "sartor.ui.keyPod" . }}
 ---
+{{- if $signIn }}
+# Revokes the key as soon as every server lets people sign in, also when the upgrade fails later. It isn't a hook, because
+# Helm doesn't run those then.
+{{- else }}
 # Creates the first key, and with each upgrade a new one if the UI can't use the one it has. It isn't a hook, because Helm
-# would run it only after the UI is ready, which needs the key. A Job can't be changed or, with --force, replaced, so
-# each revision has its own. Argo CD always renders revision 1, so there the name only changes with the pod.
+# would run it only after the UI is ready, which needs the key.
+{{- end }}
+# A Job can't be changed or, with --force, replaced, so each revision has its own. Argo CD always renders revision 1, so
+# there the name only changes with the pod.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -65,11 +88,16 @@ metadata:
     {{- $labels | nindent 4 }}
 spec:
   backoffLimit: 6
+  activeDeadlineSeconds: 1800
   template:
     {{- $pod | nindent 4 }}
 ---
+{{- if $signIn }}
+# Replaces the CronJob that renews the key, so that none can stay and make one. Revokes a key that somehow came back.
+{{- else }}
 # Renews the key before it expires, and revokes the old one when the UI has the new one. It runs every hour because it also
 # replaces a key that was lost or that the database doesn't know, for example after a restore.
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -85,18 +113,23 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
+      activeDeadlineSeconds: 1800
       template:
         {{- $pod | nindent 8 }}
 {{- end }}
 {{- if include "sartor.ui.keyOff" . }}
-# Revokes the keys that the Jobs of this chart created before, after the UI stopped using them. Their Secret isn't part of
-# the release any more.
+---
+{{- /* An uninstall keeps the database with its keys, so a new install has to revoke them too. */}}
+# Revokes the keys that the Jobs of this chart created before, after the UI stopped using them.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  {{- include "sartor.hook.metadata" (dict "ctx" . "name" (include "sartor.ui.keyJobName" .) "hook" "post-upgrade,post-rollback") | nindent 2 }}
+  {{- include "sartor.hook.metadata" (dict "ctx" . "name" (include "sartor.ui.keyJobName" .) "hook" "post-install,post-upgrade,post-rollback") | nindent 2 }}
 spec:
   backoffLimit: 2
+  {{- if include "sartor.signIn" . }}
+  activeDeadlineSeconds: 1800
+  {{- end }}
   ttlSecondsAfterFinished: 3600
   template:
     {{- include "sartor.ui.keyPod" . | nindent 4 }}

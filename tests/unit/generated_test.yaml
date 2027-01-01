@@ -139,10 +139,10 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: api-key}}}
+          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: api-key, optional: false}}}
       - exists: {path: "spec.template.spec.containers[0].livenessProbe.exec"}
       - notExists: {path: "spec.template.spec.containers[0].livenessProbe.httpGet"}
-      - contains: {path: spec.template.spec.volumes, content: {name: api-key, secret: {secretName: sartor-ui-api-key}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: api-key, secret: {secretName: sartor-ui-api-key, optional: false}}}
   - it: lets the Job for the key reach the database
     set: {<<: *own, ui.enabled: true}
     template: postgresql/networkpolicy.yaml
@@ -177,7 +177,7 @@ tests:
     asserts:
       - hasDocuments: {count: 1}
       - isKind: {of: Job}
-      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-upgrade,post-rollback"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-install,post-upgrade,post-rollback"}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
       - equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}
   - it: uses only the key of your own when it is turned off
@@ -186,8 +186,8 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: mine, key: api-key}}}
-      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: mine, key: api-key, optional: false}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: api-key, secret: {secretName: sartor-ui-api-key, optional: true}}}
   - it: also revokes them without the UI
     set: {<<: *own, ui.apiKey.generate: false}
     template: ui/api-key.yaml

@@ -401,7 +401,7 @@ server:
     readNodes: false
 
   # -- Address of the UI, such as https://sartor.example.com, for links in messages about alerts (--public-url). Empty
-  # leaves the links out. Only used with mode=all-in-one and server.
+  # uses auth.publicURL, and leaves the links out without that. Only used with mode=all-in-one and server.
   publicUrl: ""
 
   # -- Interval between analyses of a Tailoring by the server (--analysis-interval). Go duration. Only used with
@@ -447,6 +447,55 @@ server:
     allowedNetworks: []
     # -- Networks that webhooks can't be sent to, also when allowedNetworks has them (--webhook-denied-networks)
     deniedNetworks: []
+
+  # People sign in with an identity provider (OpenID Connect). Only used with mode=all-in-one and mode=server.
+  # See "Sign-in" in the README before you turn it on.
+  auth:
+    # -- Let people sign in (--sign-in-config). Every request needs a session, a personal token or an API key then. The UI
+    # stops sending its key, and the one the chart created is revoked. Also writes audit events to the log of the server.
+    enabled: false
+    # -- Address where people open the UI, with https and without a path, such as https://sartor.example.com
+    publicURL: ""
+    # -- Secret in the release namespace with the client secret of each provider, cookie-key with at least 32 random
+    # characters, and recovery-key only while nobody can sign in as admin. The server reads changes without a restart.
+    existingSecret: ""
+    # -- Secret with the key ca.crt, when a private certificate authority signed the certificate of an identity provider
+    caSecret: ""
+    session:
+      # -- How long a session lasts, from 5m to 24h
+      maxAge: 8h
+    personalTokens:
+      # -- Personal tokens stop working when their owner hasn't signed in for this long, from 1d to 90d
+      maxAbsence: 7d
+    # The members of this group are always admins, whatever the access rules say.
+    adminGroup:
+      # -- The id of the provider in providers
+      provider: ""
+      # -- What the provider writes for the group in groupsClaim
+      id: ""
+    # -- Identity providers: id, name, type (oidc), issuer, clientID, clientSecretKey (key in existingSecret, by default
+    # <id>-client-secret), scopes, subjectClaim and groupsClaim. The redirect URI is <publicURL>/api/v2/auth/callback/<id>.
+    # With scim: {enabled: true}, the provider sends people and groups, with the token in the key <id>-scim-token of
+    # existingSecret, or in up to two scim.tokenKeys. Read "People and groups over SCIM" in the README before.
+    providers: []
+    # Let MCP clients sign in at one of the providers, instead of using a personal token. See "MCP clients" in the README.
+    mcp:
+      # -- The id of the provider in providers. Empty turns it off.
+      provider: ""
+      # -- A scope that the provider only gives to tokens for Sartor. Not openid, profile, email or offline_access.
+      scope: ""
+      # -- Address of MCP, as clients know it. Empty uses publicURL with /mcp.
+      resource: ""
+      # -- What the provider writes in aud of these tokens. Empty uses resource.
+      audience: ""
+      # -- Address where clients sign in. Empty uses the issuer of the provider.
+      authorizationServer: ""
+
+  # Only used with mode=all-in-one and mode=server.
+  audit:
+    # -- How long audit events are kept (--audit-retention): days, such as 90d, or 0 for all. Empty uses the server's
+    # default, 400d.
+    retention: ""
 
   # -- Extra server arguments
   extraArgs: []
