@@ -1,0 +1,351 @@
+suite: Integrations and what the agent collects for alerts
+release:
+  name: sartor
+  namespace: sartor-system
+values:
+  - ../values/integrations.yaml
+tests:
+  - it: changes nothing by default
+    set: &off
+      server.publicUrl: ""
+      agent.record: {changes: false, config: false}
+      agent.logs: {enabled: false, namespaces: []}
+      agent.collectKargo.enabled: false
+    templates: [agent/deployment.yaml, agent/rbac.yaml, server/deployment.yaml]
+    asserts:
+      - hasDocuments: {count: 5}
+        template: agent/rbac.yaml
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi}
+        template: agent/deployment.yaml
+      - notMatchRegexRaw: &flags {pattern: "--(record|allow-pod|pod-log|collect|public-url)"}
+        template: agent/deployment.yaml
+      - notMatchRegexRaw: *flags
+        template: server/deployment.yaml
+  - it: passes everything on
+    template: agent/deployment.yaml
+    asserts:
+      - contains: &args {path: "spec.template.spec.containers[0].args", content: --record-changes=true}
+      - contains: {<<: *args, content: --record-config=true}
+      - contains: {<<: *args, content: --allow-pod-logs=true}
+      - contains: {<<: *args, content: "--pod-log-namespaces=shop,web"}
+      - contains: {<<: *args, content: --collect-kargo=true}
+  - it: gives the server the address of the UI
+    template: server/deployment.yaml
+    asserts:
+      - contains: {<<: *args, content: --public-url=https://sartor.example.com}
+
+  - it: only reads changes, and no ConfigMaps
+    set: {<<: *off, agent.record: {changes: true, config: false}}
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+      - equal: {path: metadata.name, value: sartor-agent-recorder}
+        documentIndex: 5
+      - isKind: {of: ClusterRole}
+        documentIndex: 5
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [apps], resources: [replicasets], verbs: [list]}
+            - {apiGroups: [apps], resources: [controllerrevisions], verbs: [list, watch]}
+            - {apiGroups: [""], resources: [events, nodes], verbs: [list, watch]}
+        documentIndex: 5
+      - isKind: {of: ClusterRoleBinding}
+        documentIndex: 6
+      - equal: {path: roleRef.name, value: sartor-agent-recorder}
+        documentIndex: 6
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: sartor-agent, namespace: sartor-system}]}
+        documentIndex: 6
+      - notMatchRegexRaw: {pattern: configmaps}
+  - it: reads ConfigMaps only when asked to
+    set: {<<: *off, agent.record: {changes: true, config: true}}
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 9}
+      - equal: {path: metadata.name, value: sartor-agent-config}
+        documentIndex: 7
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], verbs: [list, watch]}]}
+        documentIndex: 7
+  - it: reads Kargo without get
+    set: {<<: *off, agent.collectKargo.enabled: true}
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+      - equal: {path: metadata.name, value: sartor-agent-kargo}
+        documentIndex: 5
+      - equal: {path: rules, value: [{apiGroups: [kargo.akuity.io], resources: [stages, promotions], verbs: [list, watch]}]}
+        documentIndex: 5
+  - it: reads logs only in the named namespaces
+    set: {<<: *off, agent.logs: {enabled: true, namespaces: [shop, "1"]}}
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 9}
+      - isKind: {of: Role}
+        documentIndex: 5
+      - equal: {path: metadata.namespace, value: shop}
+        documentIndex: 5
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [pods/log], verbs: [get]}]}
+        documentIndex: 5
+      - isKind: {of: RoleBinding}
+        documentIndex: 6
+      - equal: {path: metadata.namespace, value: shop}
+        documentIndex: 6
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sartor-agent-logs}}
+        documentIndex: 6
+      - equal: {path: metadata.namespace, value: "1"}
+        documentIndex: 7
+  - it: reads logs everywhere only with a star, without the flag that names namespaces
+    set: {<<: *off, agent.logs: {enabled: true, namespaces: ["*"]}}
+    templates: [agent/deployment.yaml, agent/rbac.yaml]
+    asserts:
+      - hasDocuments: {count: 7}
+        template: agent/rbac.yaml
+      - isKind: {of: ClusterRole}
+        documentIndex: 5
+        template: agent/rbac.yaml
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [pods/log], verbs: [get]}]}
+        documentIndex: 5
+        template: agent/rbac.yaml
+      - notExists: {path: metadata.namespace}
+        documentIndex: 5
+        template: agent/rbac.yaml
+      - contains: {<<: *args, content: --allow-pod-logs=true}
+        template: agent/deployment.yaml
+      - notMatchRegexRaw: {pattern: pod-log-namespaces}
+        template: agent/deployment.yaml
+  - it: keeps the namespaces of logs while they are off
+    set: {agent.logs.enabled: false}
+    templates: [agent/deployment.yaml, agent/rbac.yaml]
+    asserts:
+      - notMatchRegexRaw: {pattern: pod-log}
+        template: agent/deployment.yaml
+      - notMatchRegexRaw: {pattern: pods/log}
+        template: agent/rbac.yaml
+  - it: grants nothing with rbac.create=false
+    set: {rbac.create: false}
+    template: agent/rbac.yaml
+    asserts: [{hasDocuments: {count: 1}}, {isKind: {of: ServiceAccount}}]
+  - it: works for an agent alone
+    set: &agent
+      mode: agent
+      integrations.existingSecret: ""
+      server.publicUrl: ""
+      atelier: {create: false}
+      agent.server.addresses: ["grpcs://sartor.example.com:8443"]
+    template: agent/deployment.yaml
+    asserts: [{contains: {<<: *args, content: "--pod-log-namespaces=shop,web"}}]
+  - it: keeps it all for later with mode=controller
+    set: {mode: controller, server.enabled: true, atelier.create: false}
+    templates: [agent/rbac.yaml, server/deployment.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: agent/rbac.yaml
+      - notMatchRegexRaw: *flags
+        template: server/deployment.yaml
+
+  - it: gives recording more memory
+    set: {agent.record.config: false}
+    template: agent/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources", value: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 512Mi}}}
+  - it: gives nothing else more memory
+    set: {agent.record: {changes: false, config: false}}
+    template: agent/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi}
+  - it: keeps your own resources
+    set: {agent.resources.requests.memory: 100Mi}
+    template: agent/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi}
+  - it: keeps your own limit
+    set: {agent.resources.limits.memory: 1Gi}
+    template: agent/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 1Gi}
+
+  - it: creates an Atelier with Datadog, whose Secret is in the namespace of Sartor
+    template: atelier.yaml
+    asserts:
+      - equal:
+          path: spec.metricsSource
+          value: {type: datadog, datadog: {site: datadoghq.eu, clusterTag: kube_cluster_name, secretRef: {name: datadog, namespace: sartor-system}}}
+      - notExists: {path: spec.prometheus}
+
+  - it: takes what the server needs from complete Secrets
+    kubernetesProvider: &cluster
+      scheme:
+        v1/Namespace: {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        v1/Secret: {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: shop}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: web}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: datadog, namespace: sartor-system}, data: {api-key: eA==, app-key: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: datadog-half, namespace: sartor-system}, data: {api-key: eA==}}
+        - apiVersion: v1
+          kind: Secret
+          metadata: {name: sartor-integrations, namespace: sartor-system}
+          data:
+            SARTOR_SLACK_BOT_TOKEN: eA==
+            SARTOR_TEAMS_WEBHOOK_URL: eA==
+            SARTOR_DATADOG_SITE: eA==
+            SARTOR_DATADOG_API_KEY_FILE: eA==
+            SARTOR_DATADOG_APP_KEY: eA==
+            SARTOR_ALERTMANAGER_TOKEN: eA==
+            SARTOR_ALERTMANAGER_CLUSTER: eA==
+            SARTOR_INCIDENTIO_SIGNING_SECRET: eA==
+            SARTOR_PAGERDUTY_SIGNING_SECRET: eA==
+            SARTOR_SOMETHING_NEW: eA==
+        - {apiVersion: v1, kind: Secret, metadata: {name: slack-half, namespace: sartor-system}, data: {SARTOR_SLACK_CHANNEL: aHVudGVyMg==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: slack-empty, namespace: sartor-system}, data: {SARTOR_SLACK_CHANNEL: eA==, SARTOR_SLACK_BOT_TOKEN: ""}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: teams-typo, namespace: sartor-system}, data: {SARTOR_TEAMS_URL: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: dd-half, namespace: sartor-system}, data: {SARTOR_DATADOG_SITE: eA==, SARTOR_DATADOG_API_KEY: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: am-half, namespace: sartor-system}, data: {SARTOR_ALERTMANAGER_CLUSTER: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-half, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-half, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_REGION: eA==}}
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: finds the other part in server.extraEnv
+    set: {integrations.existingSecret: slack-half, server.extraEnv: [{name: SARTOR_SLACK_BOT_TOKEN_FILE, value: /x}]}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: names the missing key without a value
+    set: {integrations.existingSecret: slack-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorMessage: "integrations.existingSecret: the Secret slack-half has SARTOR_SLACK_CHANNEL, but SARTOR_SLACK_BOT_TOKEN is missing or empty. Add it, or remove the other keys that start with SARTOR_SLACK_"}}]
+  - it: "refuses the incomplete Secret slack-empty"
+    set: {integrations.existingSecret: slack-empty}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_SLACK_BOT_TOKEN is missing or empty'}}]
+  - it: "refuses the incomplete Secret teams-typo"
+    set: {integrations.existingSecret: teams-typo}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_TEAMS_WEBHOOK_URL is missing or empty'}}]
+  - it: "refuses the incomplete Secret dd-half"
+    set: {integrations.existingSecret: dd-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_DATADOG_APP_KEY is missing or empty'}}]
+  - it: "refuses the incomplete Secret am-half"
+    set: {integrations.existingSecret: am-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_ALERTMANAGER_TOKEN is missing or empty'}}]
+  - it: "refuses the incomplete Secret io-half"
+    set: {integrations.existingSecret: io-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty'}}]
+  - it: "refuses the incomplete Secret pd-half"
+    set: {integrations.existingSecret: pd-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_PAGERDUTY_SIGNING_SECRET is missing or empty'}}]
+  - it: "refuses a missing Secret for Datadog"
+    set: {atelier.spec.metricsSource.datadog.secretRef.name: none}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'there is no Secret none in the namespace sartor-system. Create it with the keys api-key and app-key'}}]
+  - it: "refuses a Secret for Datadog without a key"
+    set: {atelier.spec.metricsSource.datadog.secretRef.name: datadog-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'the Secret datadog-half has no key app-key'}}]
+  - it: "refuses the Secret for Datadog in another namespace"
+    set: {atelier.spec.metricsSource.datadog.secretRef.namespace: other}
+    template: atelier.yaml
+    asserts: [{failedTemplate: {errorPattern: 'metricsSource.datadog.secretRef.namespace must be empty'}}]
+  - it: "refuses an address with Datadog"
+    set: {metrics.url: "http://prometheus.monitoring.svc:9090"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'For Datadog, remove metrics.url'}}]
+  - it: "refuses discovery with Datadog"
+    set: {server.autoDiscover.enabled: true}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'work with metrics from Datadog'}}]
+  - it: "refuses a namespace for logs that is missing"
+    set: {agent.logs.namespaces: [shop, shpo]}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'there is no namespace shpo'}}]
+  - it: "refuses logs without namespaces"
+    set: {agent.logs.namespaces: []}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'agent.logs.enabled needs agent.logs.namespaces'}}]
+  - it: "refuses a star together with names"
+    set: {agent.logs.namespaces: ["*", shop]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'together with names'}}]
+  - it: "refuses ConfigMaps without recording"
+    set: {agent.record.changes: false}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'agent.record.config needs agent.record.changes=true'}}]
+  - it: "refuses --record-changes as an argument"
+    set: {agent.extraArgs: [--record-changes]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'use agent.record.changes instead'}}]
+  - it: "refuses --record-config as an argument"
+    set: {agent.extraArgs: [--record-config]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'use agent.record.config instead'}}]
+  - it: "refuses --allow-pod-logs as an argument"
+    set: {agent.extraArgs: [--allow-pod-logs]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'use agent.logs.enabled instead'}}]
+  - it: "refuses --pod-log-namespaces=x as an argument"
+    set: {agent.extraArgs: [--pod-log-namespaces=x]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'use agent.logs.namespaces instead'}}]
+  - it: "refuses --collect-kargo as an argument"
+    set: {agent.extraArgs: [--collect-kargo]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'use agent.collectKargo.enabled instead'}}]
+  - it: "refuses --public-url as an argument"
+    set: {server.extraArgs: [--public-url=x]}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'use server.publicUrl instead'}}]
+  - it: "refuses the address sartor.example.com without repeating it"
+    set: {server.publicUrl: "sartor.example.com"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorMessage: "server.publicUrl must be the address of the UI, such as https://sartor.example.com, without a user, a query or a fragment"}}]
+  - it: "refuses the address https://me:hunter2@sartor.example.com without repeating it"
+    set: {server.publicUrl: "https://me:hunter2@sartor.example.com"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorMessage: "server.publicUrl must be the address of the UI, such as https://sartor.example.com, without a user, a query or a fragment"}}]
+  - it: "refuses the address https://sartor.example.com/?a=b without repeating it"
+    set: {server.publicUrl: "https://sartor.example.com/?a=b"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorMessage: "server.publicUrl must be the address of the UI, such as https://sartor.example.com, without a user, a query or a fragment"}}]
+  - it: "refuses the address https://sartor.example.com/#a without repeating it"
+    set: {server.publicUrl: "https://sartor.example.com/#a"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorMessage: "server.publicUrl must be the address of the UI, such as https://sartor.example.com, without a user, a query or a fragment"}}]
+  - it: "refuses the address of the UI with mode=agent"
+    set: {<<: *agent, server.publicUrl: "https://a"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'server.publicUrl belongs to the install of the server'}}]
+  - it: "accepts an address with a port and a path"
+    set: {server.publicUrl: "http://10.0.0.1:8080/sartor/"}
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: "refuses agent.record.changes without a mode"
+    set: {mode: "", integrations.existingSecret: "", atelier.create: false, server.webhooks.encryptionKey.existingSecret: "", agent.record: {changes: true, config: false}, agent.logs.enabled: false, agent.collectKargo.enabled: false, server.publicUrl: ""}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'agent.record.changes has no effect without mode'}}]
+  - it: "refuses agent.logs.enabled without a mode"
+    set: {mode: "", integrations.existingSecret: "", atelier.create: false, server.webhooks.encryptionKey.existingSecret: "", agent.record: {changes: false, config: false}, agent.logs: {enabled: true, namespaces: [a]}, agent.collectKargo.enabled: false, server.publicUrl: ""}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'agent.logs.enabled has no effect without mode'}}]
+  - it: "refuses agent.collectKargo.enabled without a mode"
+    set: {mode: "", integrations.existingSecret: "", atelier.create: false, server.webhooks.encryptionKey.existingSecret: "", agent.record: {changes: false, config: false}, agent.logs.enabled: false, agent.collectKargo.enabled: true, server.publicUrl: ""}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'agent.collectKargo.enabled has no effect without mode'}}]
+  - it: "refuses server.publicUrl without a mode"
+    set: {mode: "", integrations.existingSecret: "", atelier.create: false, server.webhooks.encryptionKey.existingSecret: "", agent.record: {changes: false, config: false}, agent.logs.enabled: false, agent.collectKargo.enabled: false, server.publicUrl: "https://a"}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'server.publicUrl has no effect without mode'}}]

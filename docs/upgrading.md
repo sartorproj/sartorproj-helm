@@ -1,5 +1,21 @@
 # Upgrading
 
+## From 0.3.13 to 0.3.14
+
+**For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels. `--reuse-values` works.
+
+**The exception: a Secret in `integrations.existingSecret` that has only some of the keys that a tool needs now stops the upgrade.** An example is `SARTOR_SLACK_CHANNEL` without `SARTOR_SLACK_BOT_TOKEN`. It worked before: the server left the tool out and only logged it. Helm says which key is missing. Add it, or remove the other keys of that tool, which was off anyway.
+
+New, and all off by default:
+
+- [Integrations](configuration.md#integrations): the keys for Slack, Microsoft Teams, Datadog, Alertmanager, incident.io and PagerDuty, and `server.publicUrl` for links in messages.
+- [What the agent can collect for alerts](server-and-agents.md#what-changed-and-logs-for-alerts): `agent.record`, `agent.logs` and `agent.collectKargo`.
+- [Metrics from Datadog](configuration.md#datadog).
+
+They need [newer images](server-and-agents.md#images). An older agent or server exits with `flag provided but not defined`.
+
+**To go back to chart 0.3.13 or older**, use `helm rollback`, or `helm upgrade` with your values without these.
+
 ## From 0.3.12 to 0.3.13
 
 **Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the CRD of the Tailoring, where `spec.autoscaling.forecast` can now be `write` and the status has new fields. `--reuse-values` works.

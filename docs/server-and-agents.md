@@ -28,6 +28,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | Sign-in with [SCIM](sign-in.md#people-and-groups-over-scim) or for [MCP clients](sign-in.md#mcp-clients) | `efe506e`. The chart checks it |
 | Sign-in with [SAML](sign-in.md#saml) | `6d8e6e5`. The chart checks it |
 | [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `TAG` |
+| [Integrations](configuration.md#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](configuration.md#datadog) | `TAG` |
 
 ```yaml
 mode: all-in-one
@@ -206,6 +207,39 @@ agent:
 - **When you turn it off**, the permissions are removed and the server deletes what the agent sent.
 
 [docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md#nodes-and-pods) in sartor has the details.
+
+## What changed, and logs for alerts
+
+When an alert comes in, Sartor looks for what happened around its start. By default it only knows its own changes. The agent can collect more, in each cluster separately. Everything is off by default, and the agent can only read with it.
+
+```yaml
+agent:
+  record:
+    changes: true
+    config: true              # Only if the agent may read all ConfigMaps
+  logs:
+    enabled: true
+    namespaces: [shop, web]
+  collectKargo:
+    enabled: true             # Only in the cluster that Kargo runs in
+```
+
+| Setting | What the server gets | What the agent may do then |
+|---|---|---|
+| `agent.record.changes` | Rollouts, scaling, changes of nodes and events, whoever caused them | `list` ReplicaSets, and `list` and `watch` ControllerRevisions, events and nodes, in the whole cluster |
+| `agent.record.config` | Which keys of a ConfigMap changed, and never the values | `list` and `watch` **all ConfigMaps in the cluster, with their content** |
+| `agent.logs.enabled` | The last lines of containers around the start of an alert | `get` logs of pods, only in `agent.logs.namespaces` |
+| `agent.collectKargo.enabled` | Stages and promotions of [Kargo](https://docs.kargo.io) | `list` and `watch` them in the whole cluster |
+
+- **Memory:** with `agent.record.changes`, the memory limit of the agent is 512Mi in place of 256Mi, unless you changed `agent.resources`. The database gets about 160 MB for a cluster with many changes.
+- **Logs can have secrets and personal data in them.** The agent removes what looks like it before anything leaves the cluster, but nothing finds everything. Name only namespaces whose programs don't log such data. They have to exist.
+- **Which pod?** The alert has to name it in the label `pod`. For alerts that only name a workload, also turn on [`agent.collectNodes`](#what-keeps-nodes-running), so that the server knows its pods.
+- **`namespaces: ["*"]` means every namespace**, also `kube-system` and those you create later. The agent can then read the logs of every pod in the cluster. Without `namespaces`, Helm refuses `agent.logs.enabled`, so that this never happens by accident.
+- **If you install Kargo later**, the agent finds it within about 5 minutes.
+- **With `rbac.create=false`**, grant the permissions above yourself.
+- **When you turn one off**, its permissions are removed.
+
+[docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md) in sartor has the details.
 
 ## Scaling on a forecast
 
@@ -579,7 +613,7 @@ externalDatabase:
 
 ## Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](configuration.md#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](configuration.md#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay. With [sign-in](sign-in.md#sign-in), they have no permissions, and neither has the Job `<fullname>-prepare-ui`, which checks the image of the UI.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.

@@ -31,8 +31,11 @@
 | `agent.forecast.address` | Address for the ScaledObjects, if it isn't that of the Service `sartor-forecast` | `""` |
 | `agent.forecast.kedaNamespace` | Namespace of KEDA, whose pods may read the forecasts | `keda` |
 | `agent.forecast.measurePodStarts` | Measure how long new pods take to be ready (`--measure-pod-starts`) | `false` |
+| `agent.record.changes` / `config` | `--record-changes` / `--record-config` of the agent, see [What changed, and logs for alerts](server-and-agents.md#what-changed-and-logs-for-alerts) | `false` / `false` |
+| `agent.logs.enabled` / `namespaces` | `--allow-pod-logs` / `--pod-log-namespaces`. Needs at least one namespace; `["*"]` means all | `false` / `[]` |
+| `agent.collectKargo.enabled` | `--collect-kargo` of the agent | `false` |
 | `agent.replicaCount` | Replicas; only one connects | `1` |
-| `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit |
+| `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit (`512Mi` with `agent.record.changes`) |
 | `namespaceOverride` | Namespace to deploy into | release namespace |
 | `clusterDomain` | Cluster DNS domain for fully qualified Service names | `cluster.local` |
 | `global.imagePullSecrets` | Pull secrets for all pods | `[]` |
@@ -69,6 +72,7 @@
 | `server.autoDiscover.namespaces` | `--auto-discover-namespaces`; empty scans all | `[]` |
 | `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](configuration.md#gpus) nodes | `false` |
+| `server.publicUrl` | `--public-url`: address of the UI for links in messages about alerts. Empty uses `server.auth.publicURL`, if set. Only with `mode=all-in-one` and `server` | `""` |
 | `server.analysisInterval` | `--analysis-interval` (Go duration), only with `mode=all-in-one` and `server` | `6h` |
 | `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](server-and-agents.md#pull-requests) for all clusters with an agent, only with `mode=all-in-one` and `server` | `false` |
 | `server.gitWriteback.prCheckInterval` | `--pr-check-interval` (Go duration, at least `1m`); empty uses the server's `5m` | `""` |

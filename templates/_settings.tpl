@@ -176,6 +176,9 @@ the value out when it can hold a password.
 {{- if or ($spec.prometheus).url ($source.clickhouse).url }}
 {{- fail "set the address of the metrics only once: remove metrics.url, or the url in atelier.spec.prometheus and atelier.spec.metricsSource.clickhouse" }}
 {{- end }}
+{{- if eq ($source.type | default "") "datadog" }}
+{{- fail "metrics.url is the address of Prometheus or ClickHouse, but atelier.spec.metricsSource.type is datadog. For Datadog, remove metrics.url and set atelier.create=true" }}
+{{- end }}
 {{- if and $source.type (ne $source.type (include "sartor.metrics.type" .)) }}
 {{- fail (printf "metrics.type is %s, but atelier.spec.metricsSource.type is %s. Set only metrics.type" (include "sartor.metrics.type" .) $source.type) }}
 {{- end }}
@@ -203,6 +206,28 @@ the value out when it can hold a password.
 {{- fail (printf "pull requests need a token of your Git provider, in the key \"token\" of the Secret %s: kubectl create secret generic %s -n %s --from-literal=token=TOKEN. Or name another Secret in atelier.spec.gitProvider.secretRef.name" $name $name $ns) }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- $datadog := (($spec.metricsSource).datadog).secretRef | default dict }}
+{{- if and $datadog.name (include "sartor.atelier.enabled" .) (include "sartor.hasCluster" .) }}
+{{- $secret := lookup "v1" "Secret" $ns $datadog.name }}
+{{- if not $secret }}
+{{- fail (printf "atelier.spec.metricsSource.datadog.secretRef: there is no Secret %s in the namespace %s. Create it with the keys api-key and app-key" $datadog.name $ns) }}
+{{- end }}
+{{- $data := $secret.data | default dict }}
+{{- range list "api-key" "app-key" }}
+{{- if not (get $data .) }}
+{{- fail (printf "atelier.spec.metricsSource.datadog.secretRef: the Secret %s has no key %s. It needs api-key and app-key" $datadog.name .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with (.Values.server).publicUrl }}
+{{- if eq $mode "agent" }}
+{{- fail "server.publicUrl belongs to the install of the server" }}
+{{- else if not $.Values.mode }}
+{{- fail "server.publicUrl has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- else if not (regexMatch "^https?://([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?(/[^\\s?#@]*)?$" .) }}
+{{- fail "server.publicUrl must be the address of the UI, such as https://sartor.example.com, without a user, a query or a fragment" }}
 {{- end }}
 {{- end }}
 {{- if (.Values.agent).token }}
@@ -234,11 +259,50 @@ the value out when it can hold a password.
 {{- fail (printf "integrations.existingSecret: the key %q isn't the name of a setting. Every key is an environment variable of the server and starts with SARTOR_" $key) }}
 {{- end }}
 {{- end }}
+{{- include "sartor.validateIntegrations" (dict "ctx" $ "secret" . "data" ($secret.data | default dict)) }}
 {{- end }}
 {{- else if eq $mode "agent" }}
 {{- fail "integrations.existingSecret belongs to the install of the server. An agent has no integrations" }}
 {{- else if not $.Values.mode }}
 {{- fail "integrations.existingSecret has no effect without mode=all-in-one or mode=server. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Finds integrations that are only half set. The server would leave them out and
+only say so in its log. Names are compared, and values never shown. A value can
+also be in a file, or in server.extraEnv.
+*/}}
+{{- define "sartor.validateIntegrations" -}}
+{{- $required := dict
+  "SLACK" (list "BOT_TOKEN")
+  "TEAMS" (list "WEBHOOK_URL")
+  "DATADOG" (list "SITE" "API_KEY" "APP_KEY")
+  "ALERTMANAGER" (list "TOKEN")
+  "INCIDENTIO" (list "SIGNING_SECRET")
+  "PAGERDUTY" (list "SIGNING_SECRET") }}
+{{- $names := list }}
+{{- range $key, $value := .data }}
+{{- if $value }}{{ $names = append $names (trimSuffix "_FILE" $key) }}{{ end }}
+{{- end }}
+{{- $all := $names }}
+{{- range .ctx.Values.server.extraEnv }}
+{{- $all = append $all (trimSuffix "_FILE" .name) }}
+{{- end }}
+{{- range $tool, $settings := $required }}
+{{- $prefix := printf "SARTOR_%s_" $tool }}
+{{- $used := "" }}
+{{- range $names }}
+{{- if hasPrefix $prefix . }}{{ $used = . }}{{ end }}
+{{- end }}
+{{- if $used }}
+{{- range $settings }}
+{{- $name := print $prefix . }}
+{{- if not (has $name $all) }}
+{{- fail (printf "integrations.existingSecret: the Secret %s has %s, but %s is missing or empty. Add it, or remove the other keys that start with %s" $.secret $used $name $prefix) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
