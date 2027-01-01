@@ -706,7 +706,7 @@ agent:
 Set it in the release that runs the agent of that cluster. It scales nothing by itself: a Tailoring or a [policy](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#forecasting-the-load) selects the workloads.
 
 1. **Look first.** With `forecast: show`, Sartor only shows what the forecast would have done last week. That needs no KEDA access, so `enabled` can stay `false`.
-2. **Then let KEDA use it.** With `forecast: write`, a [pull request](#pull-requests) adds the trigger `sartor-forecast` to the ScaledObject, once the forecast is good enough.
+2. **Then let KEDA use it.** With `forecast: write`, a [pull request](#pull-requests) adds the trigger `sartor-forecast` to the ScaledObject, once the forecast is good enough. Where a policy requires approvals, Sartor doesn't write it (`NeedsApproval`).
 
 | Value | What you get | What it adds |
 |---|---|---|
