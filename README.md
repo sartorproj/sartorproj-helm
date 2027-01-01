@@ -73,7 +73,7 @@ It needs no values of its own. Use the sync option `ServerSideApply=true`, becau
 
 ### Upgrading
 
-Read [what to do for each version](docs/upgrading.md) in between. From 0.3.17 to 0.3.18, [nothing has to be done](docs/upgrading.md#from-0317-to-0318). With 0.3.17, [the default images changed](docs/upgrading.md#from-0316-to-0317).
+Read [what to do for each version](docs/upgrading.md) in between. With 0.3.18, [update the agents of other clusters too](docs/upgrading.md#from-0317-to-0318), and alerts read logs from Datadog if it is connected. With 0.3.17, [the default images changed](docs/upgrading.md#from-0316-to-0317).
 
 ### Uninstall
 

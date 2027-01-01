@@ -5,7 +5,7 @@ type: application
 version: 0.3.18
 # The sartor commit in files/crds/SARTOR_COMMIT: the default tag of the controller, the server, the agent and the UI.
 # scripts/sync-crds.sh sets it.
-appVersion: "d8b924b"
+appVersion: "ca2e87f"
 keywords:
   - kubernetes
   - resource-optimization

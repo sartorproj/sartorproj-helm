@@ -57,7 +57,7 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 
 ### Loki and ClickHouse for logs
 
-**Alerts don't read these logs yet.** They only have those that the [agent reads](server-and-agents.md#what-changed-and-logs-for-alerts). Today you can connect Loki and ClickHouse, and test the connection in the UI under Integrations, Connections. With an [older image](server-and-agents.md#images) of your own choice, the server ignores the keys.
+**Alerts read these logs, and those of Datadog, when the [agent](server-and-agents.md#what-changed-and-logs-for-alerts) can't read a pod's logs itself**: there is no agent, its access to logs is off, or the pod is gone. The server then stores the lines for 7 days, encrypted if it has an encryption key. `agent.logs.namespaces` doesn't limit this: if the logs of a namespace must not be in Sartor, don't let the login for the service read them. You can test the connection in the UI under Integrations, Connections. With an [older image](server-and-agents.md#images) of your own choice, the server ignores the keys.
 
 ```bash
 kubectl create secret generic sartor-integrations -n sartor-system \
