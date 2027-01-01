@@ -40,6 +40,15 @@ Mode {{ $mode }}
                      To stop at once in a namespace, also without the server:
                        kubectl patch appliedresources applied -n NAMESPACE --type merge -p '{"stopped":true,"stoppedBy":null}'
 {{- end }}
+{{- if (.Values.agent.record).changes }}
+  change recording:  ENABLED - the agent sends what changed in the cluster{{ if .Values.agent.record.config }}, and which keys of ConfigMaps. It can read all ConfigMaps{{ end }}
+{{- end }}
+{{- if (.Values.agent.logs).enabled }}
+  logs of pods:      ENABLED - the server can read them in {{ if has "*" .Values.agent.logs.namespaces }}EVERY namespace{{ else }}{{ join ", " .Values.agent.logs.namespaces }}{{ end }}. They can have secrets and personal data in them
+{{- end }}
+{{- if (.Values.agent.collectKargo).enabled }}
+  Kargo:             ENABLED - the agent sends stages and promotions
+{{- end }}
   forecasts:         {{ if (.Values.agent.forecast).enabled }}ENABLED - KEDA in the namespace {{ .Values.agent.forecast.kedaNamespace | default "keda" }} can read how many pods workloads need soon{{ else }}disabled{{ end }}
 {{- end }}
 {{- end }}

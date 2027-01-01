@@ -103,6 +103,9 @@ spec:
             {{- if .Values.server.webhooks.deniedNetworks }}
             - --webhook-denied-networks=
             {{- end }}
+            {{- if .Values.server.publicUrl }}
+            - --public-url=
+            {{- end }}
             {{- if $signIn }}
             - --sign-in-config=
             - --sign-in-secrets=

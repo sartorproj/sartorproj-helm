@@ -905,6 +905,75 @@ quiet helm uninstall sartor -n "$ns" --wait
 quiet helm install sartor "$CHART" -n "$ns" "${start[@]}" --set ui.apiKey.generate=false --wait --timeout 4m
 expect "keys after a new install with the old database" "$(usable)" 0
 
+step "integrations: half a Secret, an alert with its logs, and what the agent may read"
+token=$(printf 'x%.0s' {1..32})
+quiet kubectl create secret generic half -n "$ns" --from-literal=SARTOR_SLACK_CHANNEL=C0123456789
+quiet kubectl create secret generic alerts -n "$ns" --from-literal=SARTOR_ALERTMANAGER_TOKEN="$token" --from-literal=SARTOR_ALERTMANAGER_CLUSTER=local
+collecting=(--set integrations.existingSecret=alerts --set server.publicUrl=https://sartor.example.com
+  --set agent.record.changes=true --set agent.logs.enabled=true --set 'agent.logs.namespaces={apps}' --set agent.collectKargo.enabled=true)
+refuses() { # <what> <message> <helm arguments>
+  if error=$(helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${@:3}" 2>&1); then expect "$1" accepted refused; fi
+  grep -qF "$2" <<<"$error" || expect "$1" "$error" "$2"
+  echo "ok   $1 is refused"
+}
+refuses "half a Secret" "SARTOR_SLACK_BOT_TOKEN is missing or empty" --set integrations.existingSecret=half
+older=(--set-string server.image.tag=169b3ff --set server.publicUrl=https://sartor.example.com) # doesn't know --public-url
+server_now() { kubectl get deploy sartor-server -n "$ns" -o 'jsonpath={.metadata.generation}/{.spec.template.spec.containers[0].image}'; }
+before=$(server_now)
+refuses "an older server with server.publicUrl" "pre-upgrade hooks failed" "${older[@]}" --timeout 2m
+grep -q "not defined: -public-url" <<<"$(kubectl logs -n "$ns" job/sartor-prepare -c check-image 2>/dev/null)" || expect "the log of the Job" "" "not defined: -public-url"
+expect "the server after the refused upgrade" "$(server_now)" "$before"
+refuses "a missing namespace for logs" "there is no namespace shpo" "${collecting[@]}" --set 'agent.logs.namespaces={shpo}'
+agent_reads() { # <logs in apps> <logs in default> <changes> <Kargo>
+  local user="system:serviceaccount:$ns:sartor-agent" log=(get pods --subresource=log)
+  expect "the agent reads logs in apps: $1" "$(kubectl auth can-i "${log[@]}" -n apps --as="$user" 2>/dev/null || true)" "$1"
+  expect "the agent reads logs in default: $2" "$(kubectl auth can-i "${log[@]}" -n default --as="$user" 2>/dev/null || true)" "$2"
+  expect "the agent watches events: $3" "$(allowed agent watch events.)" "$3"
+  expect "the agent watches stages of Kargo: $4" "$(allowed agent watch stages.kargo.akuity.io)" "$4"
+  expect "the agent reads no ConfigMaps" "$(allowed agent list configmaps.)" false
+}
+agent_reads no no false false
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${collecting[@]}" --wait --timeout 3m
+agent_reads yes no true true
+cluster_is connected
+for namespace in apps default; do
+  quiet kubectl create deployment talker -n "$namespace" --image="$(kubectl get statefulset sartor-postgresql -n "$ns" -o 'jsonpath={.spec.template.spec.containers[0].image}')" \
+    -- sh -c 'while true; do echo "talking password=hunter2"; sleep 1; done'
+  quiet kubectl rollout status deploy/talker -n "$namespace" --timeout=120s
+done
+sleep 5
+operator=$(server keys create --name alerts --role operator 2>/dev/null)
+kubectl port-forward -n "$ns" svc/sartor-server 18082:8080 >/dev/null 2>&1 &
+forward=$!
+receive() { # <token> <namespace>
+  jq -n --arg ns "$2" --arg pod "$(kubectl get pod -n "$2" -l app=talker -o 'jsonpath={.items[0].metadata.name}')" --arg now "$(date -u +%FT%TZ)" \
+    '{version: "4", groupKey: $ns, status: "firing", receiver: "sartor", alerts: [{status: "firing", fingerprint: $ns, startsAt: $now,
+      endsAt: "0001-01-01T00:00:00Z", labels: {alertname: "Talks in \($ns)", namespace: $ns, pod: $pod}, annotations: {}}]}' |
+    curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 1 --retry-connrefused -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+      -d @- http://127.0.0.1:18082/api/v2/alert-receivers/alertmanager || true
+}
+api() { curl -s -H "X-API-Key: $operator" "http://127.0.0.1:18082/api/v2/$1"; }
+logs_of() { # <namespace>, once they were asked for
+  for _ in $(seq 30); do
+    alert=$(api alerts | jq -r --arg title "Talks in $1" '[.items[] | select(.title == $title)][0].id // empty')
+    [ -z "$alert" ] || logs=$(api "alerts/$alert/logs")
+    [ "$(jq -r '.status // empty' <<<"${logs:-}")" != off ] && [ "$(jq '.items | length' <<<"${logs:-{\}}")" = 0 ] || break
+    sleep 2
+  done
+  jq -r '.status, (.items[0].lines[0].text // "")' <<<"$logs" | tr '\n' ' '
+}
+expect "an alert with a wrong token" "$(receive wrong apps)" 401
+expect "an alert in apps" "$(receive "$token" apps)" 202
+expect "an alert in default" "$(receive "$token" default)" 202
+expect "the logs in apps are read, without the password" "$(logs_of apps | grep -o 'talking password=REDACTED')" "talking password=REDACTED"
+expect "the logs in default are not" "$(logs_of default)" "off  "
+expect "the start of a workload is recorded" "$(api cluster-changes | jq '[.items[] | select(.object.name == "talker")] | length > 0')" true
+kill "$forward"
+quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" --wait --timeout 3m
+agent_reads no no false false
+for namespace in apps default; do quiet kubectl delete deploy/talker -n "$namespace"; done
+quiet kubectl delete secret/half secret/alerts -n "$ns"
+
 step "sign-in: refused values, and settings that the Job refuses before anything changes"
 cookie=$(openssl rand -hex 32)
 recovery=$(openssl rand -hex 32)

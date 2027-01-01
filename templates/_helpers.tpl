@@ -212,6 +212,9 @@ because an older server exits on an unknown flag.
 - --agent-addr=:8443
 - --enable-analysis=true
 - --analysis-interval={{ $s.analysisInterval }}
+{{- with $s.publicUrl }}
+- --public-url={{ . }}
+{{- end }}
 {{- if ($s.gitWriteback).enabled }}
 - --enable-git-writeback=true
 {{- end }}
@@ -262,7 +265,7 @@ flux.enabled grants the permission that spec.flux.enabled needs, so it sets both
 {{- define "sartor.atelier.spec" -}}
 {{- $ns := include "sartor.namespace" . }}
 {{- $spec := include "sartor.atelier.values" . | fromYaml }}
-{{- $credentials := dict "prometheus" $spec.prometheus "metricsSource.clickhouse" ($spec.metricsSource).clickhouse "gitProvider" $spec.gitProvider "argocd" $spec.argocd }}
+{{- $credentials := dict "prometheus" $spec.prometheus "metricsSource.clickhouse" ($spec.metricsSource).clickhouse "metricsSource.datadog" ($spec.metricsSource).datadog "gitProvider" $spec.gitProvider "argocd" $spec.argocd }}
 {{- range $path, $config := $credentials }}
 {{- with ($config).secretRef }}
 {{- if ne (.namespace | default $ns) $ns }}
@@ -482,6 +485,9 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- end }}
 {{- if $atelier.create }}
+{{- if eq (($atelier.spec.metricsSource).type | default "") "datadog" }}
+{{- fail "server.autoDiscover.enabled doesn't work with metrics from Datadog, which can't list workloads. Set it to false. Tailorings and policies work" }}
+{{- end }}
 {{- $labelPath := "prometheus.clusterLabel" }}
 {{- $label := ($atelier.spec.prometheus).clusterLabel }}
 {{- if eq (($atelier.spec.metricsSource).type | default "prometheus") "clickhouse" }}
@@ -534,7 +540,7 @@ Validate value combinations that the schema cannot express.
 {{- if $atelier.create }}
 {{- range $component := include "sartor.running" . | fromJsonArray }}
 {{- $require := dict "image" (index $.Values $component).image "ctx" $ "component" $component "effect" "ignores it" }}
-{{- if eq (($atelier.spec.metricsSource).type | default "prometheus") "clickhouse" }}
+{{- if ne (($atelier.spec.metricsSource).type | default "prometheus") "prometheus" }}
 {{- include "sartor.requireNewerImage" (merge (dict "feature" "atelier.spec.metricsSource") $require) }}
 {{- end }}
 {{- if $atelier.spec.pricing }}

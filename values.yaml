@@ -36,7 +36,8 @@ metrics:
 # Connections to other tools. Only used with mode=all-in-one and server.
 integrations:
   # -- Secret in the release namespace whose keys are the names of environment variables of the server, SARTOR_..., and
-  # whose values are their values. Restart the server after you change it.
+  # whose values are their values. Restart the server after you change it. The README lists the keys of Slack, Teams,
+  # Datadog, Alertmanager, incident.io and PagerDuty under "Integrations".
   # Alertmanager: for alerts without a label with the cluster, set SARTOR_ALERTMANAGER_CLUSTER to the name of their
   # cluster. If Alertmanager runs in this one and only has its alerts, that is cluster.name.
   # A service on a private address that Sartor calls also needs its network in server.webhooks.allowedNetworks.
@@ -399,6 +400,10 @@ server:
     # commit 77ff2dd, doesn't start.
     readNodes: false
 
+  # -- Address of the UI, such as https://sartor.example.com, for links in messages about alerts (--public-url). Empty
+  # uses auth.publicURL, and leaves the links out without that. Only used with mode=all-in-one and server.
+  publicUrl: ""
+
   # -- Interval between analyses of a Tailoring by the server (--analysis-interval). Go duration. Only used with
   # mode=all-in-one and server, where the server analyses instead of the controller.
   analysisInterval: 6h
@@ -667,6 +672,30 @@ agent:
     # running pods may not get more, and from Kubernetes 1.38 on their requests are never raised.
     readNodes: false
 
+  record:
+    # -- Record what changed in the cluster, whoever changed it (--record-changes): workloads, scaling, nodes and events.
+    # Also grants list on ReplicaSets, and list and watch on ControllerRevisions, events and nodes in the whole cluster.
+    # Unless you set agent.resources, the memory limit of the agent is 512Mi then.
+    changes: false
+    # -- Also record which keys of ConfigMaps changed (--record-config). Needs record.changes. Also grants list and watch on
+    # all ConfigMaps in the cluster: the agent can then read their content, but only sends names and keys.
+    config: false
+
+  # The last lines of containers around the start of an alert. The agent removes what looks like a secret, but nothing
+  # finds everything. See "Logs for alerts" in the README before you turn it on.
+  logs:
+    # -- Let the server read logs of pods through the agent (--allow-pod-logs). Needs logs.namespaces.
+    enabled: false
+    # -- Namespaces whose logs may be read (--pod-log-namespaces). They must exist: get on pods/log is granted only there.
+    # ["*"] means every namespace, also kube-system and those created later: the agent can then read the logs of every pod
+    # in the cluster. It can't be combined with names.
+    namespaces: []
+
+  collectKargo:
+    # -- Send the stages and promotions of Kargo (--collect-kargo). Only for the cluster that Kargo runs in. Also grants
+    # list and watch on them in the whole cluster.
+    enabled: false
+
   # Lets KEDA scale on a forecast of the load. Which workloads get one is up to their Tailorings and policies.
   # KEDA 2.17 or newer is recommended. See "Scaling on a forecast" in the README.
   forecast:
@@ -697,6 +726,7 @@ agent:
     # -- Service account annotations
     annotations: {}
 
+  # The memory limit is 512Mi with agent.record.changes, as long as these are the default values.
   resources:
     requests:
       cpu: 10m

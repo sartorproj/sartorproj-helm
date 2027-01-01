@@ -90,13 +90,46 @@ integrations:
   existingSecret: sartor-integrations
 ```
 
+| Tool | Keys it needs | Optional |
+|---|---|---|
+| Slack | `SARTOR_SLACK_BOT_TOKEN` | `SARTOR_SLACK_CHANNEL` |
+| Microsoft Teams | `SARTOR_TEAMS_WEBHOOK_URL` | |
+| Datadog, for logs. The application key needs the scope `logs_read_data` | `SARTOR_DATADOG_SITE`, `SARTOR_DATADOG_API_KEY`, `SARTOR_DATADOG_APP_KEY` | `SARTOR_DATADOG_CLUSTER_TAG` |
+| Alertmanager | `SARTOR_ALERTMANAGER_TOKEN`, 32 random characters or more | `SARTOR_ALERTMANAGER_TOKEN_PREVIOUS`, `SARTOR_ALERTMANAGER_CLUSTER_LABEL`, `SARTOR_ALERTMANAGER_CLUSTER` |
+| incident.io | `SARTOR_INCIDENTIO_SIGNING_SECRET` | `SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS`, `SARTOR_INCIDENTIO_API_KEY`, `SARTOR_INCIDENTIO_CLUSTER_LABEL`, `SARTOR_INCIDENTIO_CLUSTER` |
+| PagerDuty | `SARTOR_PAGERDUTY_SIGNING_SECRET` | `SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS`, `SARTOR_PAGERDUTY_API_KEY`, `SARTOR_PAGERDUTY_REGION` (`us` or `eu`) |
+
+A tool is on when its keys are there, and off without them. For metrics from Datadog, see [Datadog](#datadog).
+
 - Only with `mode=all-in-one` and `server`. The values aren't stored in the release.
-- Every key starts with `SARTOR_`. With access to the cluster, Helm refuses other keys, and those that the chart sets itself, such as `SARTOR_DATABASE_URL`.
+- Every key starts with `SARTOR_`. With access to the cluster, Helm refuses other keys, and those that the chart sets itself, such as `SARTOR_DATABASE_URL`. It also names a key that a tool needs and that is missing. Without access, as with Argo CD, the log of the server says so.
+- **Links in messages:** set `server.publicUrl` to the address of the UI, such as `https://sartor.example.com`. If it is empty, messages about alerts use `server.auth.publicURL` of [sign-in](#sign-in), and have no links without that either.
 - After you change the Secret, restart the server: `kubectl rollout restart -n sartor-system deploy/sartor-server`.
 - For several Secrets, or to use other names, use `server.extraEnv`.
 - The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md) lists the variables that your version knows. It ignores others.
 - **Alertmanager in this cluster:** set `SARTOR_ALERTMANAGER_CLUSTER` to the value of `cluster.name`, by default `local`. It is the cluster of alerts that have no label with one. Leave it out if Alertmanager gets alerts from several clusters, and give them that label instead.
 - **A service on a private address** that Sartor itself calls also needs its network in `server.webhooks.allowedNetworks`, for example `["10.20.0.0/16"]`.
+
+**Alertmanager, incident.io and PagerDuty send to the server**, to `/api/v2/alert-receivers/alertmanager`, `…/incidentio` and `…/pagerduty`. These paths need no API key, but check the token or the signature.
+
+- Alertmanager in the cluster uses the Service: `http://sartor-server.sartor-system.svc:8080/api/v2/alert-receivers/alertmanager`.
+- incident.io and PagerDuty send from the internet, so they need an address with a public certificate, such as with `server.ingress`. Expose only the path `/api/v2/alert-receivers/` there, and not the whole API.
+
+#### Your own NetworkPolicies
+
+The chart only has a NetworkPolicy for its PostgreSQL, and limits nothing else. If your namespace limits traffic, allow this for the pods of the server (`app.kubernetes.io/name: sartor-server`), next to what it needs already, such as DNS, the Kubernetes API, the database, the agents on port 8443 and your metrics:
+
+| Direction | For | Allow |
+|---|---|---|
+| In | Alertmanager, incident.io, PagerDuty | Port 8080, from Alertmanager and from your ingress controller |
+| Out | Slack | `slack.com`, port 443 |
+| Out | Microsoft Teams | The host in the URL of your workflow, port 443 |
+| Out | Datadog | `api.` and your site, such as `api.datadoghq.eu`, port 443 |
+| Out | incident.io, with an API key | `api.incident.io`, port 443 |
+| Out | PagerDuty, with an API key | `api.pagerduty.com`, or `api.eu.pagerduty.com` with the region `eu`, port 443 |
+| Out | Services in your network or cluster that Sartor calls, such as a webhook receiver or Prometheus | Their pods or addresses, and the port of the pod, not of the Service |
+
+A NetworkPolicy can't name hosts, and the addresses of these services change. Allow port 443 to all public addresses, or use a network plugin that knows host names. Sartor doesn't use a proxy for them. The agent needs none of this: it only connects to the server, the Kubernetes API and the metrics in its cluster.
 
 ### Argo CD
 
@@ -157,6 +190,22 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - New with `mode=all-in-one` and `agent`: [changes without Git](#changes-without-git), with `agent.apply`. They are off by default. An agent without them gets no new permission, and no admission policy is installed.
 
 **To go back to chart 0.3.14 or older**, [turn changes without Git off](#turning-changes-without-git-off) first. An older chart refuses the values in `agent.apply`.
+
+### From 0.3.13 to 0.3.14
+
+**For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels. `--reuse-values` works.
+
+**The exception: a Secret in `integrations.existingSecret` that has only some of the keys that a tool needs now stops the upgrade.** An example is `SARTOR_SLACK_CHANNEL` without `SARTOR_SLACK_BOT_TOKEN`. It worked before: the server left the tool out and only logged it. Helm says which key is missing. Add it, or remove the other keys of that tool, which was off anyway.
+
+New, and all off by default:
+
+- [Integrations](#integrations): the keys for Slack, Microsoft Teams, Datadog, Alertmanager, incident.io and PagerDuty, and `server.publicUrl` for links in messages.
+- [What the agent can collect for alerts](#what-changed-and-logs-for-alerts): `agent.record`, `agent.logs` and `agent.collectKargo`.
+- [Metrics from Datadog](#datadog).
+
+They need [newer images](#images). An older agent or server exits with `flag provided but not defined`.
+
+**To go back to chart 0.3.13 or older**, use `helm rollback`, or `helm upgrade` with your values without these.
 
 ### From 0.3.12 to 0.3.13
 
@@ -443,6 +492,29 @@ atelier:
 
 `region` needs a `provider`. A `provider` without a `region` uses us-east-1, eastus or us-central1. Without a `provider`, set `cpuPerCoreHour` and `memoryPerGiBHour`. Prices of [GPUs](#gpus) go in `gpus`.
 
+### Datadog
+
+```bash
+kubectl create secret generic datadog -n sartor-system --from-literal=api-key=API_KEY --from-literal=app-key=APP_KEY
+```
+
+```yaml
+atelier:
+  create: true
+  spec:
+    metricsSource:
+      type: datadog
+      datadog:
+        site: datadoghq.eu
+        secretRef: {name: datadog}
+        clusterTag: kube_cluster_name   # Recommended, and required for several clusters
+    gitProvider:
+      type: github
+      secretRef: {name: sartor-git}
+```
+
+The application key needs the scope `timeseries_query`. Leave `metrics.url` out, because the site is the address, and `server.autoDiscover.enabled` too: Datadog can't list workloads. Set `clusterTag` also with one cluster: without it, Sartor reads nothing as soon as metrics of a second cluster, or some without the name of a cluster, arrive. Every Tailoring then needs `spec.target.cluster`. All metrics need the tag `kube_cluster_name`, which `DD_CLUSTER_NAME` sets in the agents of Datadog. These keys are only for metrics; for the logs in Datadog, see [Integrations](#integrations). [docs/datadog.md](https://github.com/sartorproj/sartor/blob/main/docs/datadog.md) in sartor says what Datadog can't tell.
+
 ### What to know
 
 - **First install: use `--wait`.** Helm can't create an Atelier in the same step as its CRD, so on the first install it is a post-install hook. The API server needs a moment before it knows the new CRD, on any cluster, and without `--wait` Helm may be faster:
@@ -544,6 +616,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | Sign-in with [SCIM](#people-and-groups-over-scim) or for [MCP clients](#mcp-clients) | `efe506e`. The chart checks it |
 | Sign-in with [SAML](#saml) | `6d8e6e5`. The chart checks it |
 | [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `TAG` |
+| [Integrations](#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](#datadog) | `TAG` |
 
 ```yaml
 mode: all-in-one
@@ -789,6 +862,39 @@ agent:
 - **When you turn it off**, the permissions are removed and the server deletes what the agent sent.
 
 [docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md#nodes-and-pods) in sartor has the details.
+
+### What changed, and logs for alerts
+
+When an alert comes in, Sartor looks for what happened around its start. By default it only knows its own changes. The agent can collect more, in each cluster separately. Everything is off by default, and the agent can only read with it.
+
+```yaml
+agent:
+  record:
+    changes: true
+    config: true              # Only if the agent may read all ConfigMaps
+  logs:
+    enabled: true
+    namespaces: [shop, web]
+  collectKargo:
+    enabled: true             # Only in the cluster that Kargo runs in
+```
+
+| Setting | What the server gets | What the agent may do then |
+|---|---|---|
+| `agent.record.changes` | Rollouts, scaling, changes of nodes and events, whoever caused them | `list` ReplicaSets, and `list` and `watch` ControllerRevisions, events and nodes, in the whole cluster |
+| `agent.record.config` | Which keys of a ConfigMap changed, and never the values | `list` and `watch` **all ConfigMaps in the cluster, with their content** |
+| `agent.logs.enabled` | The last lines of containers around the start of an alert | `get` logs of pods, only in `agent.logs.namespaces` |
+| `agent.collectKargo.enabled` | Stages and promotions of [Kargo](https://docs.kargo.io) | `list` and `watch` them in the whole cluster |
+
+- **Memory:** with `agent.record.changes`, the memory limit of the agent is 512Mi in place of 256Mi, unless you changed `agent.resources`. The database gets about 160 MB for a cluster with many changes.
+- **Logs can have secrets and personal data in them.** The agent removes what looks like it before anything leaves the cluster, but nothing finds everything. Name only namespaces whose programs don't log such data. They have to exist.
+- **Which pod?** The alert has to name it in the label `pod`. For alerts that only name a workload, also turn on [`agent.collectNodes`](#what-keeps-nodes-running), so that the server knows its pods.
+- **`namespaces: ["*"]` means every namespace**, also `kube-system` and those you create later. The agent can then read the logs of every pod in the cluster. Without `namespaces`, Helm refuses `agent.logs.enabled`, so that this never happens by accident.
+- **If you install Kargo later**, the agent finds it within about 5 minutes.
+- **With `rbac.create=false`**, grant the permissions above yourself.
+- **When you turn one off**, its permissions are removed.
+
+[docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md) in sartor has the details.
 
 ### Scaling on a forecast
 
@@ -1424,7 +1530,7 @@ kubectl delete -n sartor-system --ignore-not-found configmap/sartor-agent-foreca
 
 ### Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.apply.enabled=true`, it can also change CPU and memory of pods in `agent.apply.namespaces`, with [these permissions](#changes-without-git), in the ClusterRoles `<fullname>-agent-apply` and `<fullname>-agent-apply-read`. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.apply.enabled=true`, it can also change CPU and memory of pods in `agent.apply.namespaces`, with [these permissions](#changes-without-git), in the ClusterRoles `<fullname>-agent-apply` and `<fullname>-agent-apply-read`. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay. With [sign-in](#sign-in), they have no permissions, and neither has the Job `<fullname>-prepare-ui`, which checks the image of the UI.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.
@@ -1617,8 +1723,11 @@ kubectl delete crd appliedresources.autoscaling.sartorproj.io ateliers.autoscali
 | `agent.forecast.address` | Address for the ScaledObjects, if it isn't that of the Service `sartor-forecast` | `""` |
 | `agent.forecast.kedaNamespace` | Namespace of KEDA, whose pods may read the forecasts | `keda` |
 | `agent.forecast.measurePodStarts` | Measure how long new pods take to be ready (`--measure-pod-starts`) | `false` |
+| `agent.record.changes` / `config` | `--record-changes` / `--record-config` of the agent, see [What changed, and logs for alerts](#what-changed-and-logs-for-alerts) | `false` / `false` |
+| `agent.logs.enabled` / `namespaces` | `--allow-pod-logs` / `--pod-log-namespaces`. Needs at least one namespace; `["*"]` means all | `false` / `[]` |
+| `agent.collectKargo.enabled` | `--collect-kargo` of the agent | `false` |
 | `agent.replicaCount` | Replicas; only one connects | `1` |
-| `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit |
+| `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit (`512Mi` with `agent.record.changes`) |
 | `namespaceOverride` | Namespace to deploy into | release namespace |
 | `clusterDomain` | Cluster DNS domain for fully qualified Service names | `cluster.local` |
 | `global.imagePullSecrets` | Pull secrets for all pods | `[]` |
@@ -1655,6 +1764,7 @@ kubectl delete crd appliedresources.autoscaling.sartorproj.io ateliers.autoscali
 | `server.autoDiscover.namespaces` | `--auto-discover-namespaces`; empty scans all | `[]` |
 | `server.autoDiscover.cluster` | `--auto-discover-cluster` | `""` |
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
+| `server.publicUrl` | `--public-url`: address of the UI for links in messages about alerts. Empty uses `server.auth.publicURL`, if set. Only with `mode=all-in-one` and `server` | `""` |
 | `server.analysisInterval` | `--analysis-interval` (Go duration), only with `mode=all-in-one` and `server` | `6h` |
 | `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](#pull-requests) for all clusters with an agent, and also needed for [changes without Git](#changes-without-git). Only with `mode=all-in-one` and `server` | `false` |
 | `server.gitWriteback.prCheckInterval` | `--pr-check-interval` (Go duration, at least `1m`); empty uses the server's `5m` | `""` |
