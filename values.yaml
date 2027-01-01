@@ -345,7 +345,8 @@ externalDatabase:
   caSecret: ""
 
 argocd:
-  # -- Grant read on argoproj.io Applications (and update/patch for refreshes) to the controller and server.
+  # -- Grant read on argoproj.io Applications to the controller, and read, update and patch to the server, to sync and
+  # refresh them through its API v1.
   # Only needed when an Atelier sets spec.argocd.enabled.
   enabled: false
 
@@ -383,7 +384,7 @@ server:
 
   autoDiscover:
     # -- Scan all workloads at start and on an interval, with or without a Tailoring, and serve the savings report on
-    # /api/v1/discovery/report (--auto-discover). Only reads. Grants the server list on workloads, autoscalers,
+    # /api/v2/discovery/workloads (--auto-discover). Only reads. Grants the server list on workloads, autoscalers,
     # resource quotas and limit ranges. Needs server.image.tag to be newer than 0.3.0.
     enabled: false
     # -- Time from the end of a scan to the next one (--auto-discover-interval), at least 5m

@@ -26,6 +26,7 @@ rules:
     resources: ["ateliers", "fitprofiles", "tailorings"]
     verbs: ["get", "list", "watch"]
   {{- if .Values.argocd.enabled }}
+  # The API v1 of the default image syncs and refreshes applications with this.
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
     verbs: ["get", "list", "watch", "update", "patch"]

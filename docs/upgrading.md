@@ -6,6 +6,7 @@
 
 - **Remove `ui.image.tag` from your values**, or set it to the tag of the server. Images of the UI from before it moved are no longer supported, and may be removed from the registry. That also applies to the UI in older charts.
 - **Without `mode`, and without tags of your own, the controller and the server move from 0.2.0 to this build.** Read [what changes with images newer than 0.3.0](#newer-images) first, above all with pull requests turned on or a Secret with API keys. The controller also gets `get` and `list` on the [target kinds](configuration.md#target-kinds); with `rbac.create=false`, grant them yourself.
+- **With `argocd.enabled=true`, the controller can only read Applications** from now on. It never used `update` and `patch`. The server keeps both, for its API v1.
 - **If you set the tags of the server and the agent before**, remove them too, or keep them on the same build. The chart refuses the UI with a server up to 0.3.0.
 
 To keep the old controller, set `controller.image.tag=0.2.0`, and without the UI also `server.image.tag=0.2.0`.

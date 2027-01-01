@@ -340,7 +340,7 @@ targetKinds:
 
 ## Discovery
 
-`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets, DaemonSets and [target kinds](#target-kinds), with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
+`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets, DaemonSets and [target kinds](#target-kinds), with or without a Tailoring, and serve what they could save on `/api/v2/discovery/workloads`. `/api/v2/discovery` has the totals, and `/api/v2/discovery/skipped` what it left out. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
 
 ```yaml
 server:
