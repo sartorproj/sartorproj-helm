@@ -11,7 +11,7 @@
 # the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
 # a network plugin with network policies. AGENT_IMAGE is the tag of server and agent
 # images that support mode=all-in-one, server and agent (defaults to SARTOR_COMMIT).
-# UI_IMAGE is the tag of a UI image for them.
+# UI_IMAGE is the tag of the UI image for them, with the same default.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,12 +20,12 @@ PREVIOUS=${PREVIOUS:-0.2.1}
 LAST=${LAST:-0.3.9}
 WITHOUT_MODES=${WITHOUT_MODES:-0.3.6}
 RELEASED=${RELEASED:-oci://ghcr.io/sartorproj/charts/sartor}
-# The new settings need images newer than the last release: those of the commit the CRDs come from.
+# The new settings need images newer than the last release: those of the commit the CRDs come from, which are the default.
 image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
 NETWORK_POLICIES=${NETWORK_POLICIES:-true}
 AGENT_IMAGE=${AGENT_IMAGE:-$image}
-UI_IMAGE=${UI_IMAGE:-6b90660}
+UI_IMAGE=${UI_IMAGE:-$image}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings appliedresources)
@@ -40,6 +40,7 @@ expect() { # <what> <actual> <expected>
 }
 atelier() { kubectl get atelier default -o "jsonpath=$1"; }
 deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
+with_new_images() { jq -cS --arg tag "$image" '.[].template.spec.containers[].image |= sub(":[^:]*$"; ":" + $tag)' <<<"$1"; } # <Deployments>
 quiet() { "$@" >/dev/null; }
 # Whether a component may do something, by group. Also answers for kinds that aren't installed, unlike kubectl auth can-i.
 allowed() { # <component> <verb> <resource.group> [namespace]
@@ -105,22 +106,25 @@ expect "metrics source" "$(atelier '{.spec.prometheus.url}')" http://prometheus.
 reset
 
 step "upgrade from $PREVIOUS without changing values"
-install_released "$PREVIOUS" \
-  --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
+# Without the UI: images of the UI from before it moved to the sartor repository may be gone.
+install_released "$PREVIOUS" --set server.enabled=true --set controller.gitWriteback.enabled=true
 quiet kubectl apply -f "$here/existing-resources.yaml"
-before=$(deployments)
+# Only the images change, to the new default.
+before=$(with_new_images "$(deployments)")
 own_uid=$(atelier '{.metadata.uid}')
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values
 expect "Deployments with --reuse-values" "$(deployments)" "$before"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reset-values \
   --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
-expect "Deployments with the same values" "$(deployments)" "$before"
+expect "Deployments with the UI too" "$(deployments | jq -cS 'del(.["sartor-ui"])')" "$before"
 expect "own Atelier" "$(atelier '{.metadata.uid}')" "$own_uid"
 expect "Tailoring" "$(kubectl get tailoring example-api -n apps -o jsonpath='{.spec.analysisWindow}')" 168h
 
-step "the default images start with the new chart, and get no access to target kinds"
+step "the default images start with the new chart, and the UI reaches the server"
 for component in controller server ui; do quiet kubectl rollout status "deploy/sartor-$component" -n "$ns" --timeout=120s; done
-expect "controller may not list Rollouts" "$(allowed controller list rollouts.argoproj.io)" false
+expect "controller may list Rollouts" "$(allowed controller list rollouts.argoproj.io)" true
+expect "the page of the UI" "$(kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -O- http://127.0.0.1:5173/ | grep -c '<div id="root">')" 1
+expect "the API v2 answers the UI" "$(kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -O- http://127.0.0.1:5173/api/v2/clusters | jq -r type)" object
 expect "ConfigMap for target kinds" "$(kubectl get configmap -n "$ns" -o name | grep -c target-kinds || true)" 0
 
 step "the new CRDs keep the new status fields and reject 7d"
@@ -160,10 +164,10 @@ install_released "$PREVIOUS"
 quiet helm upgrade sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.metricsSource.type}')" clickhouse
 
-step "install with the default values, and upgrade from $LAST without changing them"
+step "install with the default values, and upgrade from $LAST with its image, then without changing values"
 reset
 quiet helm install sartor "$CHART" -n "$ns" --wait
-expect "new install may not list Rollouts" "$(allowed controller list rollouts.argoproj.io)" false
+expect "new install may list Rollouts" "$(allowed controller list rollouts.argoproj.io)" true
 reset
 install_released "$LAST"
 quiet kubectl apply -f "$here/existing-resources.yaml"
@@ -171,13 +175,15 @@ before=$(deployments)
 permissions_before=$(permissions)
 pod() { kubectl get pods -n "$ns" -o 'jsonpath={.items[*].metadata.uid}/{.items[*].status.containerStatuses[0].restartCount}'; }
 pod_before=$(pod)
-quiet helm upgrade sartor "$CHART" -n "$ns" --wait
-expect "Deployments" "$(deployments)" "$before"
-expect "permissions" "$(permissions)" "$permissions_before"
+quiet helm upgrade sartor "$CHART" -n "$ns" --set-string controller.image.tag=0.2.0 --wait
+expect "Deployments with the image of $LAST" "$(deployments)" "$before"
+expect "permissions with the image of $LAST" "$(permissions)" "$permissions_before"
 expect "the pod keeps running" "$(pod)" "$pod_before"
+quiet helm upgrade sartor "$CHART" -n "$ns" --reset-values --wait
+expect "Deployments" "$(deployments)" "$(with_new_images "$before")"
+quiet helm rollback sartor 1 -n "$ns" --wait
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --wait
-expect "Deployments with --reuse-values" "$(deployments)" "$before"
-expect "permissions with --reuse-values" "$(permissions)" "$permissions_before"
+expect "Deployments with --reuse-values" "$(deployments)" "$(with_new_images "$before")"
 quiet kubectl delete atelier default
 
 step "upgrade from $LAST to new images with an existing Tailoring, and back"
@@ -469,7 +475,7 @@ status_of() { # <path> [key]
   curl -s -o /dev/null -w '%{http_code}' ${2:+-H "X-API-Key: $2"} "http://127.0.0.1:18080$1" || true
 }
 invalid "--reuse-values without the new defaults" "Use --reset-then-reuse-values instead" --set mode=all-in-one "${agent_images[@]}"
-invalid "the default image" "mode=all-in-one needs an image newer than" --reset-values --set mode=all-in-one
+invalid "a release without the agent" "mode=all-in-one needs an image newer than" --reset-values --set mode=all-in-one --set-string agent.image.tag=0.3.0
 modes
 expect "Deployments" "$(kubectl get deploy -n "$ns" -o name | tr '\n' ' ')" "deployment.apps/sartor-agent deployment.apps/sartor-server "
 generated=$(secret sartor-postgresql password)
@@ -510,7 +516,7 @@ expect "with a key" "$(status_of /api/v2/clusters "$key")" 200
 kill "$forward"
 
 quiet kubectl create secret generic ui-key -n "$ns" --from-literal=api-key=$'x\n'
-invalid "a key of the UI with a line break" "must not have a line break" --set ui.enabled=true --set ui.image.tag=main --set ui.apiKey.existingSecret=ui-key
+invalid "a key of the UI with a line break" "must not have a line break" --set ui.enabled=true --set ui.apiKey.existingSecret=ui-key
 quiet kubectl delete secret ui-key -n "$ns"
 
 step "all-in-one: a stored webhook"

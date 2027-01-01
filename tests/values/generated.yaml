@@ -8,4 +8,3 @@ agent:
   image: {tag: main}
 ui:
   enabled: true
-  image: {tag: main}

@@ -18,7 +18,6 @@ agent:
     credentialsSecret: clickhouse-auth
 ui:
   enabled: true
-  image: {tag: main}
   apiKey: {existingSecret: sartor-ui-api-key}
 postgresql:
   auth: {existingSecret: sartor-database}

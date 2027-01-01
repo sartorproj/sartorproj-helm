@@ -316,8 +316,8 @@ tests:
       - notEqual: {path: kind, value: Role}
       - notEqual: {path: kind, value: RoleBinding}
 
-  - it: "refuses the default image of the agent"
-    set: {agent.image.tag: null}
+  - it: "refuses a release without the agent"
+    set: {agent.image.tag: 0.2.0}
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-agent:"}
@@ -351,11 +351,6 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "the UI needs one: remove ui.apiKey.generate=false, or set ui.apiKey.existingSecret"}
-  - it: "refuses the default UI image with a database"
-    set: {ui.enabled: true, ui.apiKey.existingSecret: keys}
-    template: controller/deployment.yaml
-    asserts:
-      - failedTemplate: {errorPattern: "mode=all-in-one needs an image newer than 0.3.0, but ghcr.io/sartorproj/sartor-ui:"}
   - it: "refuses the UI with mode=agent"
     set: {<<: *agent, ui.enabled: true, ui.image.tag: main}
     template: controller/deployment.yaml

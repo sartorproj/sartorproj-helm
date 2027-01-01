@@ -108,7 +108,7 @@
 | `ui.apiKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_API_KEY` | `""` / `api-key` |
 | `ui.apiKey.value` | Chart-created Secret for `SARTOR_API_KEY` (prefer `existingSecret`) | `""` |
 | `ui.apiKey.generate` | [Create a key](sign-in.md#the-key-of-the-ui) and renew it, with `mode=all-in-one` and `server` and without the two above. `false` also revokes those created before | `true` |
-| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role. Older UI images ignore it, so the UI's key itself must be no stronger. Above `viewer`, it needs a key of your own. Not used with [sign-in](sign-in.md#sign-in) | `viewer` |
+| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role. Above `viewer`, it needs a key of your own. Not used with [sign-in](sign-in.md#sign-in) | `viewer` |
 | `ui.ingress.*` | UI Ingress | disabled |
 
 See [`values.yaml`](../values.yaml) for every option.

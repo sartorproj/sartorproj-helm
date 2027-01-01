@@ -10,7 +10,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name
 
 `/server keys list` and `/server keys revoke` manage them.
 
-**Keys in the Secret `server.apiKeySecretName` are different: every one of them has the role `admin`.** It can do everything and never expires, and there is no narrower role for a Secret key. Only the header `X-Sartor-Max-Role` (what `ui.maxRole` sets) can limit it, and only with a UI image that sends it. **So don't give the UI such a key.** With an older UI image, everyone who can open the UI would be an admin.
+**Keys in the Secret `server.apiKeySecretName` are different: every one of them has the role `admin`.** It can do everything and never expires, and there is no narrower role for a Secret key. Only the header `X-Sartor-Max-Role` (what `ui.maxRole` sets) can limit it. **So don't give the UI such a key.**
 
 Without a database (`mode=controller`), keys from `server.apiKeySecretName` are the only kind there is, and they are all `admin` there too.
 
@@ -45,7 +45,6 @@ kubectl create secret generic my-ui-key -n sartor-system \
 ```yaml
 ui:
   enabled: true
-  image: {tag: "6b90660"}
   apiKey: {existingSecret: my-ui-key, generate: false}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
@@ -53,12 +52,12 @@ ui:
 - It expires after 90 days (`--expires-in`), and nothing renews it. Restart the UI after you change the Secret.
 - The key in the Secret must not end in a line break. `--from-literal`, as above, creates it correctly.
 - `ui.maxRole` can only take rights away from the key, never add them.
-- `generate: false` revokes the key that the chart created before. It needs the newer server image too; without one, leave it out.
+- `generate: false` revokes the key that the chart created before.
 - If the UI has a key from `server.apiKeySecretName`, remove it from `ui.apiKey` and from that Secret. It can't be narrowed.
 
 ## Sign-in
 
-People can sign in to the UI with an identity provider that supports OpenID Connect (OIDC), such as Keycloak, Microsoft Entra ID or Okta, or [SAML](#saml). Then everybody has their own rights, and the UI sends no API key. It is off by default and works with `mode=all-in-one` and `server`. It needs images of the server and the UI [that have it](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md), and the chart tries both before it changes anything.
+People can sign in to the UI with an identity provider that supports OpenID Connect (OIDC), such as Keycloak, Microsoft Entra ID or Okta, or [SAML](#saml). Then everybody has their own rights, and the UI sends no API key. It is off by default and works with `mode=all-in-one` and `server`. The chart tries the image of the server and the settings before it changes anything.
 
 1. Give the UI a host name of its own with HTTPS, for example with `ui.ingress`. The UI passes `/api` on to the server, so it needs no other one.
 2. Register Sartor at the identity provider as a confidential web application with the authorization code flow:
@@ -101,7 +100,7 @@ People can sign in to the UI with an identity provider that supports OpenID Conn
 
 ```bash
 kubectl logs -n sartor-system job/sartor-prepare -c check-sign-in
-kubectl logs -n sartor-system job/sartor-prepare-ui   # the image of the UI, and server.auth.caSecret
+kubectl logs -n sartor-system job/sartor-prepare-ui   # only with server.auth.caSecret
 ```
 
 - A provider that doesn't answer doesn't stop the upgrade, so that you can upgrade while it is down. If network policies limit the namespace, the pods of the server and of this Job need access to the provider.

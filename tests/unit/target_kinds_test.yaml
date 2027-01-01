@@ -163,8 +163,8 @@ tests:
       - failedTemplate:
           errorPattern: ghcr.io/sartorproj/sartor-server:0.3.0 exits on the unknown flag
         template: controller/deployment.yaml
-  - it: installs with the default images, without access or settings
-    set: {controller.image.tag: "", server.image.tag: "", server.autoDiscover.enabled: false}
+  - it: installs with images of release 0.2.0, without access or settings
+    set: {controller.image.tag: 0.2.0, server.image.tag: 0.2.0, server.autoDiscover.enabled: false}
     asserts:
       - notContains:
           path: rules
@@ -182,8 +182,8 @@ tests:
           path: spec.template.spec.containers[0].args
           content: --target-kinds-config=/etc/sartor/target-kinds/config.yaml
         template: server/deployment.yaml
-  - it: accepts presets that are set to on with the default images
-    set: {controller.image.tag: "", server.image.tag: "", server.autoDiscover.enabled: false, targetKinds.presets.keda.enabled: true}
+  - it: accepts presets that are set to on with images of release 0.2.0
+    set: {controller.image.tag: 0.2.0, server.image.tag: 0.2.0, server.autoDiscover.enabled: false, targetKinds.presets.keda.enabled: true}
     asserts:
       - hasDocuments: {count: 0}
         template: target-kinds.yaml

@@ -15,16 +15,16 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ## Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `c1ff3ae` has all that these pages describe. With an older build, this is what works:
+**All images have the same build by default**, the one in `appVersion` of `Chart.yaml`, and it has all that these pages describe. No release of Sartor has the modes yet. With an older build of your own choice, this is what works:
 
 | You use | Server and agent from commit |
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
-| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `c1ff3ae`. To see, undo, pause and stop them in the UI, also the UI image `6b90660` |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `c1ff3ae` |
 | The [key of the UI](sign-in.md#the-key-of-the-ui) that the chart creates, or [Argo CD](installation.md#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
-| [Sign-in](sign-in.md#sign-in) with OIDC | `dc9580a`, and the UI image `96e1dfd`. The chart checks both |
+| [Sign-in](sign-in.md#sign-in) with OIDC | `dc9580a`. The chart checks it |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
 | Sign-in with [SCIM](sign-in.md#people-and-groups-over-scim) or for [MCP clients](sign-in.md#mcp-clients) | `efe506e`. The chart checks it |
 | Sign-in with [SAML](sign-in.md#saml) | `6d8e6e5`. The chart checks it |
@@ -35,13 +35,9 @@ If the controller runs in your cluster now, see [From the controller to the serv
 mode: all-in-one
 cluster:
   name: production   # how this cluster is called in the database
-server:
-  image: {tag: "c1ff3ae"}
-agent:
-  image: {tag: "c1ff3ae"}
 ```
 
-Keep the quotes: without them, a tag of only digits, as some commit ids are, becomes another number. The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
+To use another build, set `server.image.tag`, `agent.image.tag` and `ui.image.tag` to the same commit. The UI needs the API v2 of the server, which releases up to 0.3.0 don't have, so the chart refuses the two together. Keep quotes around the tags: without them, a tag of only digits, as some commit ids are, becomes another number. In these modes, the chart refuses release tags up to 0.3.0. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
 
 ```bash
 kubectl logs -n sartor-system job/sartor-prepare -c check-image
@@ -88,12 +84,11 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
-     --set metrics.url=http://prometheus.monitoring.svc:9090 \
-     --set-string agent.image.tag=c1ff3ae
+     --set metrics.url=http://prometheus.monitoring.svc:9090
    ```
 
    `metrics.url` is the Prometheus of that cluster. Leave it out if the server reads the metrics of all clusters in [one place](#where-the-metrics-come-from).
@@ -108,7 +103,6 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    ```yaml
    mode: agent
    agent:
-     image: {tag: "c1ff3ae"}
      server:
        addresses: ["grpcs://sartor.example.com:8443"]   # several are tried in this order
    ```
@@ -397,7 +391,7 @@ To repair it, turn `enabled` on again, or take the trigger out by hand, as in st
 
 The server takes over what the controller knows from the status of each Tailoring: the last recommendation, the daily history, open pull requests, `sartor-ignore` and cooldowns. **Open pull requests don't have to be merged or closed before.** The CRDs, the Tailorings and the Atelier stay.
 
-1. **Before.** Check that the controller of this release has `controller.leaderElection.enabled=true`, the default, and that [no other controller](#never-a-controller-and-an-agent-in-the-same-cluster) runs. If the UI is on, set `ui.image.tag` to a newer image in step 2, and remove a key from `server.apiKeySecretName` from `ui.apiKey`, so that the UI gets [its own](sign-in.md#the-key-of-the-ui).
+1. **Before.** Check that the controller of this release has `controller.leaderElection.enabled=true`, the default, and that [no other controller](#never-a-controller-and-an-agent-in-the-same-cluster) runs. If the UI is on, remove a key from `server.apiKeySecretName` from `ui.apiKey`, so that the UI gets [its own](sign-in.md#the-key-of-the-ui).
 
 2. **Change the mode, still without pull requests:**
 
@@ -408,17 +402,14 @@ The server takes over what the controller knows from the status of each Tailorin
    controller:
      gitWriteback: {enabled: false}
      oomPatching: {enabled: false}
-   server:
-     image: {tag: "c1ff3ae"}
    agent:
-     image: {tag: "c1ff3ae"}
      oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
    postgresql:
      backup: {enabled: true}
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.

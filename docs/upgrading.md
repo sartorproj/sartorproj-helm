@@ -1,5 +1,17 @@
 # Upgrading
 
+## From 0.3.16 to 0.3.17
+
+**The default images change**: the controller, the server, the agent and the UI now all have the same build of Sartor, for amd64 and arm64. Until now, the default was release 0.2.0. The UI comes from the [sartor repository](https://github.com/sartorproj/sartor/tree/main/ui) now, and needs the API v2, which that server doesn't have. `--reuse-values` works.
+
+- **Remove `ui.image.tag` from your values**, or set it to the tag of the server. Images of the UI from before it moved are no longer supported, and may be removed from the registry. That also applies to the UI in older charts.
+- **Without `mode`, and without tags of your own, the controller and the server move from 0.2.0 to this build.** Read [what changes with images newer than 0.3.0](#newer-images) first, above all with pull requests turned on or a Secret with API keys. The controller also gets `get` and `list` on the [target kinds](configuration.md#target-kinds); with `rbac.create=false`, grant them yourself.
+- **If you set the tags of the server and the agent before**, remove them too, or keep them on the same build. The chart refuses the UI with a server up to 0.3.0.
+
+To keep the old controller, set `controller.image.tag=0.2.0`, and without the UI also `server.image.tag=0.2.0`.
+
+**To go back to chart 0.3.16 or older**, use `helm rollback`. With release 0.2.0, [some status is lost](#from-02x-to-03x). The older default image of the UI may be gone: then turn the UI off, or set `ui.image.tag` and `server.image.tag` to a newer build.
+
 ## From 0.3.12 to 0.3.16
 
 There are no published 0.3.13, 0.3.14 and 0.3.15.
@@ -16,7 +28,7 @@ New, and all off by default:
 - [Scaling on a forecast](server-and-agents.md#scaling-on-a-forecast) with KEDA, preferably 2.17 or newer: `agent.forecast`.
 - [Changes without Git](server-and-agents.md#changes-without-git), on Kubernetes 1.36 or newer: `agent.apply`. Without it, the agent gets no new permission and no admission policy is installed.
 
-**They need [newer images](server-and-agents.md#images)** of the server and the agent, so set the new tags in the same upgrade. An older agent or server exits with `flag provided but not defined`. For changes without Git, take the newer UI too.
+**They need [newer images](server-and-agents.md#images)** of the server and the agent, so set the new tags in the same upgrade. An older agent or server exits with `flag provided but not defined`.
 
 **With the new images, pull requests leave some values alone:** a request or limit that is higher in Git than what is running isn't lowered any more. [Turn that off](configuration.md#higher-values-in-git) where the cluster never follows Git.
 
@@ -166,7 +178,7 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 
 **With `crds.install=false`, apply the CRDs in `files/crds` yourself.** The API server drops status fields that the CRDs don't have, without an error: the recommendation history (`status.recommendationHistory`) and the pull request changes (`status.changes`) would be missing, and with them the fleet charts and verified savings. They can't be recovered later.
 
-**The new features need images newer than 0.3.0, and the default image tag of charts 0.3.x is 0.2.0.** The chart refuses these settings while a component they concern has a release tag up to 0.3.0:
+**The new features need images newer than 0.3.0, and the default image tag of charts up to 0.3.16 is 0.2.0.** The chart refuses these settings while a component they concern has a release tag up to 0.3.0:
 
 | Setting | Component | What an older image does with it |
 |---------|-----------|----------------------------------|
@@ -182,11 +194,13 @@ kubectl get ateliers -o custom-columns=NAME:.metadata.name,WINDOW:.spec.defaultA
 
 Set `controller.image.tag` and `server.image.tag` to a newer version to use them. The chart can't tell what other tags (`main`, a commit, `latest`) and digests contain, so it accepts them, and it doesn't check an Atelier that you create yourself.
 
-**It can't check Tailorings either.** The CRDs accept `spec.writeBack.type: flux-helmrelease` and `flux-kustomization` and `spec.writeBack.containers` whatever the image, but images up to 0.3.0, and so the default one, can't write them. With write-back on, such a Tailoring gets its recommendation, but no pull request: it shows `WriteBackFailed`, with `unsupported writeBack type` or `helmValuePath is required`. Others are not affected.
+**It can't check Tailorings either.** The CRDs accept `spec.writeBack.type: flux-helmrelease` and `flux-kustomization` and `spec.writeBack.containers` whatever the image, but images up to 0.3.0 can't write them. With write-back on, such a Tailoring gets its recommendation, but no pull request: it shows `WriteBackFailed`, with `unsupported writeBack type` or `helmValuePath is required`. Others are not affected.
 
 `helm rollback` also puts the older CRDs back, and the API server then drops the status fields that they don't have. After going back to a chart 0.2.x or to images up to 0.3.0, the recommendation history and the pull request changes are lost. Tailorings and their recommendations stay.
 
-When you move to sartor images newer than 0.3.0:
+### Newer images
+
+When you move to sartor images newer than 0.3.0, as chart 0.3.17 does by default:
 
 - Upgrade the controller and the server together, with the same tag. While they differ, for example after a rollback of only one, the MCP tool `apply_recommendations` can refuse workloads with sidecars or init containers until the controller has analysed them again. It never writes a wrong container.
 - With `controller.gitWriteback.enabled=true` the controller also tracks its pull requests, with one request to the git provider per open pull request every 5 minutes. `controller.gitWriteback.trackPullRequests=false` turns this off, and with it verified savings.
