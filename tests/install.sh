@@ -769,6 +769,59 @@ expect "the Secret is gone without the token" "$(kubectl get secret -n "$other" 
 cluster_is connected remote
 quiet helm uninstall other -n "$other" --wait
 quiet kubectl delete namespace "$other"
+
+step "all-in-one: forecasts for KEDA"
+# Fails while files/crds is older than the setting, which the check of the CRDs in CI can't notice.
+if error=$(kubectl apply -f - 2>&1 <<<'{"apiVersion": "autoscaling.sartorproj.io/v1alpha1", "kind": "Tailoring",
+  "metadata": {"name": "forecast", "namespace": "apps"}, "spec": {"target": {"kind": "Deployment", "name": "forecast"},
+  "fitProfileRef": {"name": "balanced"}, "autoscaling": {"forecast": "write"},
+  "writeBack": {"repository": "example/platform", "path": "apps/forecast.yaml", "type": "raw"}}}'); then error=accepted; fi
+expect "a Tailoring with forecast: write" "$error" accepted
+expect "its forecast" "$(kubectl get tailoring forecast -n apps -o 'jsonpath={.spec.autoscaling.forecast}')" write
+quiet kubectl delete tailoring forecast -n apps
+forecast=("${external[@]}" --set agent.forecast.enabled=true --set 'agent.extraArgs={--metrics-bind-address=:9095,--metrics-secure=false}')
+modes "${forecast[@]}" --set agent.forecast.measurePodStarts=true
+expect "agent may list pods" "$(allowed agent list pods.)" true
+expect "agent may create ConfigMaps" "$(allowed agent create configmaps. "$ns")" true
+expect "agent may not get ConfigMaps" "$(allowed agent get configmaps. "$ns")" false
+forecasts=(-n "$ns" --as="system:serviceaccount:$ns:sartor-agent")
+expect "agent may update its forecasts" "$(kubectl auth can-i update configmaps/sartor-agent-forecasts-7 "${forecasts[@]}" 2>/dev/null || true)" yes
+if second=$(helm install other "$CHART" -n "$ns" --set mode=agent --set crds.install=false --set-string "agent.image.tag=$AGENT_IMAGE" \
+  --set 'agent.server.addresses={wss://sartor.example.com}' 2>&1); then expect "a second agent" installed refused; fi
+grep -q "already has the Service sartor-forecast of another install" <<<"$second" || expect "a second agent" "$second" refused
+echo "ok   a second agent is refused"
+if [ "$NETWORK_POLICIES" = true ]; then
+  image=$(helm get values sartor -n "$ns" --all -o json | jq -r '.postgresql.image | "\(.repository):\(.tag)"')
+  answer() { # <namespace> <app> <host> <port> <path>, prints what the agent answers a pod with this label
+    # The image has no HTTP client, and a network plugin can need a moment to know a new pod.
+    kubectl run asks -n "$1" --image="$image" --labels="app=$2" --restart=Never --command -- bash -c '
+      for _ in 1 2 3 4 5 6; do
+        timeout 3 bash -c "exec 3<>/dev/tcp/$0/$1; printf \"GET $2 HTTP/1.0\r\n\r\n\" >&3; tail -n 1 <&3" 2>/dev/null && exit
+        sleep 3
+      done
+      echo nothing' "$3" "$4" "$5" >/dev/null
+    kubectl wait pod/asks -n "$1" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s >/dev/null || true
+    kubectl logs -n "$1" asks 2>/dev/null | tail -1
+    kubectl delete pod asks -n "$1" --wait >/dev/null
+  }
+  forecast_of=("sartor-forecast.$ns.svc" 8082 /v1/shop/web)
+  kubectl create namespace keda --dry-run=client -o yaml | quiet kubectl apply -f -
+  expect "KEDA's answer" "$(answer keda keda-operator "${forecast_of[@]}" | jq -c '[.pods, .reason]')" '[1,"NotReceived"]'
+  expect "another pod in the namespace of KEDA" "$(answer keda other "${forecast_of[@]}")" nothing
+  expect "a pod with the label of KEDA elsewhere" "$(answer default keda-operator "${forecast_of[@]}")" nothing
+  agent=$(kubectl get pod -n "$ns" -l app.kubernetes.io/name=sartor-agent -o 'jsonpath={.items[0].status.podIP}')
+  expect "the health port of the agent" "$(answer default other "$agent" 8081 /healthz)" ok
+  kubectl port-forward -n "$ns" deploy/sartor-agent 19095:9095 >/dev/null 2>&1 &
+  forward=$!
+  expect "the agent has a port for metrics" "$(curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:19095/metrics || true)" 200
+  kill "$forward"
+  expect "the port for metrics from another pod" "$(answer default other "$agent" 9095 /metrics)" nothing
+  quiet kubectl delete namespace keda
+fi
+modes "${external[@]}"
+expect "the Service after turning it off" "$(kubectl get service,networkpolicy,role -n "$ns" -o name | grep -c forecast || true)" 0
+expect "agent may not list pods" "$(allowed agent list pods.)" false
+
 quiet kubectl delete -n "$ns" -f "$here/external-database.yaml"
 quiet helm uninstall sartor -n "$ns" --wait
 quiet kubectl delete pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/own secret/external secret/webhook-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
