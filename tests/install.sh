@@ -105,7 +105,7 @@ state() {
     "${look[@]}" get pods,jobs -n "$namespace" -o wide
     printf '\n-- %s: last events\n' "$namespace"
     "${look[@]}" get events -n "$namespace" --sort-by=.lastTimestamp | tail -n 25
-    for pod in $("${look[@]}" get pods -n "$namespace" -l app.kubernetes.io/part-of=sartor -o name); do
+    for pod in $("${look[@]}" get pods -n "$namespace" -o name); do
       printf '\n-- %s: log of %s\n' "$namespace" "$pod"
       "${look[@]}" logs -n "$namespace" "$pod" --all-containers --prefix --tail=15
     done
