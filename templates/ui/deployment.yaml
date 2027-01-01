@@ -5,8 +5,16 @@
 {{- $withDatabase := include "sartor.withDatabase" . }}
 {{- $liveness := deepCopy ($u.livenessProbe | default dict) }}
 {{- /* After a failed upgrade, Helm 3 doesn't remove what that added. So with a database, the Deployment always has the same
-kind of probe, init container, variables and volumes, with and without sign-in. Only their contents differ. */}}
-{{- if $withDatabase }}
+kind of probe, init container, variables and volumes, with and without sign-in. Only their contents differ. Without a
+database, it has them only when a change of the mode left them in the cluster. */}}
+{{- $fixed := $withDatabase }}
+{{- if not $fixed }}
+{{- $live := lookup "apps/v1" "Deployment" (include "sartor.namespace" .) (include "sartor.ui.fullname" .) | default dict }}
+{{- range ((($live.spec).template).spec).volumes }}
+{{- if eq .name "api-key" }}{{ $fixed = "true" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if $fixed }}
 {{- $check := printf `wget -q -T 3 -O /dev/null 'http://127.0.0.1:5173%s'` (($liveness.httpGet).path | default "/") }}
 {{- if $generated }}
 {{- /* The UI reads its key only when it starts, so it restarts when the Secret has another one. */}}
@@ -60,7 +68,7 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if $withDatabase }}
+      {{- if $fixed }}
       initContainers:
         {{- include "sartor.signIn.wait" (dict "ctx" . "ui" true) | nindent 8 }}
       {{- end }}
@@ -71,7 +79,7 @@ spec:
           env:
             - name: SARTOR_API_URL
               value: {{ include "sartor.ui.apiUrl" . | quote }}
-            {{- if $signIn }}
+            {{- if or $signIn (and $fixed (not (include "sartor.ui.apiKeySecretName" .))) }}
             # Stays empty: no Secret has this key.
             - name: SARTOR_API_KEY
               valueFrom:
@@ -86,16 +94,16 @@ spec:
                 secretKeyRef:
                   name: {{ . }}
                   key: {{ include "sartor.ui.apiKeySecretKey" $ }}
-                  {{- if $withDatabase }}
+                  {{- if $fixed }}
                   optional: false
                   {{- end }}
             {{- end }}
             {{- end }}
-            {{- if $withDatabase }}
+            {{- if $fixed }}
             - name: SARTOR_SIGN_IN
               value: {{ ternary "true" "false" (eq $signIn "true") | quote }}
             {{- end }}
-            {{- if and $withDatabase (not $signIn) }}
+            {{- if and $fixed (not $signIn) }}
             - name: SARTOR_MAX_ROLE
               value: {{ $u.maxRole | quote }}
             {{- end }}
@@ -125,7 +133,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            {{- if $withDatabase }}
+            {{- if $fixed }}
             - name: api-key
               mountPath: /etc/sartor/api-key
               readOnly: true
@@ -134,7 +142,7 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
-        {{- if $withDatabase }}
+        {{- if $fixed }}
         - name: api-key
           secret:
             secretName: {{ include "sartor.ui.generatedKeySecretName" . }}

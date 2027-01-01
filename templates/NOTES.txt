@@ -44,9 +44,16 @@ Mode {{ $mode }}
   The server is ready once it reached the database. If it doesn't get ready, its log says why:
     kubectl logs -n {{ $ns }} deploy/{{ include "sartor.server.fullname" . }}
 {{- if include "sartor.signIn" . }}
-  People sign in at {{ .Values.server.auth.publicURL }}. The redirect URI of each identity provider:
+  People sign in at {{ .Values.server.auth.publicURL }}. What each identity provider needs:
+  {{- $oidc := false }}
   {{- range .Values.server.auth.providers }}
-    {{ $.Values.server.auth.publicURL }}/api/v2/auth/callback/{{ .id }}
+  {{- if include "sartor.signIn.isSAML" . }}
+    {{ .id }}: entity ID and metadata {{ $.Values.server.auth.publicURL }}/api/v2/saml/{{ .id }}/metadata
+    {{ .id }}: address for answers (ACS) {{ $.Values.server.auth.publicURL }}/api/v2/saml/{{ .id }}/acs
+  {{- else }}
+  {{- $oidc = true }}
+    {{ .id }}: redirect URI {{ $.Values.server.auth.publicURL }}/api/v2/auth/callback/{{ .id }}
+  {{- end }}
   {{- end }}
   {{- range .Values.server.auth.providers }}
   {{- if (.scim).enabled }}
@@ -57,7 +64,7 @@ Mode {{ $mode }}
   {{- if include "sartor.signIn.mcp" . }}
   MCP clients sign in at {{ .Values.server.auth.mcp.provider }}. Their address: {{ .Values.server.auth.mcp.resource | default (printf "%s/mcp" .Values.server.auth.publicURL) }}
   {{- end }}
-  The chart can't check the client ID and the client secret, so sign in as a member of {{ .Values.server.auth.adminGroup.id }} now. If nobody can,
+  The chart can't check {{ ternary "the client ID and the client secret" "what is set at the identity provider" $oidc }}, so sign in as a member of {{ .Values.server.auth.adminGroup.id }} now. If nobody can,
   see "When nobody can sign in as admin" in the README.
   {{- $secret := lookup "v1" "Secret" $ns .Values.server.auth.existingSecret | default dict }}
   {{- if hasKey ($secret.data | default dict) "recovery-key" }}
