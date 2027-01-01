@@ -711,6 +711,16 @@
             }
           }
         },
+        "forecast": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "address": { "type": "string", "pattern": "^$|^https?://[^@?#\\s]*[^/@?#\\s]$" },
+            "kedaNamespace": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+            "measurePodStarts": { "type": "boolean" }
+          }
+        },
         "extraArgs": { "type": "array", "items": { "type": "string" } },
         "extraEnv": true,
         "serviceAccount": { "$ref": "#/definitions/serviceAccount" },

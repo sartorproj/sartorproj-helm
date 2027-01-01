@@ -337,9 +337,44 @@ securityContext:
 {{- if ($a.collectNodes).enabled }}
 - --collect-nodes=true
 {{- end }}
+{{- with $a.forecast }}
+{{- if .measurePodStarts }}
+- --measure-pod-starts=true
+{{- end }}
+{{- if .enabled }}
+- --forecast-bind-address=:8082
+{{- with .address }}
+- --forecast-address={{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- include "sartor.targetKinds.args" . }}
 {{- with $a.extraArgs }}
 {{ toYaml . }}
+{{- end }}
+{{- end }}
+
+{{/*
+The forecast Service has the same name for every release, so a namespace can
+only have one agent when forecasts are on. Without access to the cluster, Helm
+and Argo CD still notice when two releases have that Service.
+*/}}
+{{- define "sartor.validateForecast" -}}
+{{- $ns := include "sartor.namespace" . }}
+{{- $other := "" }}
+{{- $service := lookup "v1" "Service" $ns "sartor-forecast" | default dict }}
+{{- if and $service.metadata (ne (dig "labels" "app.kubernetes.io/instance" "" $service.metadata) .Release.Name) }}
+{{- $other = "the Service sartor-forecast of another install" }}
+{{- else if (.Values.agent.forecast).enabled }}
+{{- range (lookup "apps/v1" "Deployment" $ns "").items }}
+{{- $labels := .metadata.labels | default dict }}
+{{- if and (eq (get $labels "app.kubernetes.io/name") "sartor-agent") (ne (get $labels "app.kubernetes.io/instance") $.Release.Name) }}
+{{- $other = printf "another agent, the Deployment %s" .metadata.name }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $other }}
+{{- fail (printf "the namespace %s already has %s. With agent.forecast.enabled, a namespace can only have one agent, because KEDA finds it under a fixed name. A cluster needs only one agent: remove the other one, or use another namespace" $ns $other) }}
 {{- end }}
 {{- end }}
 
@@ -374,10 +409,17 @@ the other modes, so that going back only needs that one value.
 {{- if eq $flagName "collect-nodes" }}
 {{- fail "agent.extraArgs must not set --collect-nodes; use agent.collectNodes.enabled instead, which also grants the permissions" }}
 {{- end }}
+{{- if has $flagName (list "forecast-bind-address" "forecast-address" "measure-pod-starts") }}
+{{- fail (printf "agent.extraArgs must not set --%s; use agent.forecast instead, which also adds the Service and the permissions" $flagName) }}
+{{- end }}
+{{- if and ($.Values.agent.forecast).enabled (regexMatch ":8082$" .) }}
+{{- fail "agent.forecast.enabled uses the port 8082 of the agent. Give the other address in agent.extraArgs another port" }}
+{{- end }}
 {{- if has $flagName (list "server" "server-ca-hash" "server-ca-hash-file" "server-ca-file" "token-file" "identity-secret" "prometheus-url" "prometheus-credentials-dir" "prometheus-insecure-skip-verify" "clickhouse-config" "clickhouse-credentials-dir" "target-kinds-config" "health-probe-bind-address") }}
 {{- fail (printf "agent.extraArgs must not set --%s; use the dedicated chart value instead" $flagName) }}
 {{- end }}
 {{- end }}
+{{- include "sartor.validateForecast" . }}
 {{- $clickhouse := .Values.agent.clickhouse | default dict }}
 {{- with $clickhouse.config }}
 {{- if $.Values.agent.prometheus.url }}
@@ -506,6 +548,10 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ((.Values.agent).collectNodes).enabled }}
 {{- fail "agent.collectNodes.enabled has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- $forecast := (.Values.agent).forecast | default dict }}
+{{- if or $forecast.enabled $forecast.measurePodStarts }}
+{{- fail "agent.forecast has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- $wh := (.Values.server).webhooks | default dict }}
 {{- if or (($wh.encryptionKey).existingSecret) $wh.allowedNetworks $wh.deniedNetworks }}
