@@ -15,7 +15,7 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n s
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
   --set ui.enabled=true \
-  --set-string server.image.tag=8ef4733 --set-string agent.image.tag=8ef4733 --set-string ui.image.tag=6b90660
+  --set-string server.image.tag=c1ff3ae --set-string agent.image.tag=c1ff3ae --set-string ui.image.tag=6b90660
 ```
 
 The image tags are only needed until there is a [release of Sartor](docs/server-and-agents.md#images) with these modes. **This image of the UI is only for amd64 nodes**, while the server and the agent also run on arm64. In a cluster with both, add `--set ui.nodeSelector."kubernetes\.io/arch"=amd64`.
@@ -55,7 +55,7 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n s
 
 ### Images
 
-The other modes, and many settings of the controller, need newer images than that, and no release of Sartor has them yet. Set the tags of the server and the agent to the same build, such as `8ef4733`, always with quotes in YAML. [Which build has what](docs/server-and-agents.md#images).
+The other modes, and many settings of the controller, need newer images than that, and no release of Sartor has them yet. Set the tags of the server and the agent to the same build, such as `c1ff3ae`, always with quotes in YAML. [Which build has what](docs/server-and-agents.md#images).
 
 ## Common tasks
 
