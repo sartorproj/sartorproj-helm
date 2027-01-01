@@ -2,15 +2,16 @@
 
 ## From 0.3.17 to 0.3.18
 
-The default images move from `a059f07` to `ca2e87f`, for all four components, so their pods restart. The CRDs, the values and the permissions stay the same.
+The default images move from `a059f07` to `13a4efd`, for all four components, so their pods restart. The CRDs, the values and the permissions stay the same.
 
 - **Update the agents too, in every cluster.** An agent in [another cluster](server-and-agents.md#another-cluster) is a release of its own, and doesn't change with the one of the server. Update the server first. Until an agent has the new build, it analyzes as before: queries over the memory limit of the metrics still fail there, and a workload without pods is still reported as one that wasn't found.
 - **If Datadog is connected for logs, Sartor starts to read and store log lines from it**, without another setting. Before, it only tested the connection. Alerts read them when the agent can't read a pod's logs itself, also for alerts that are firing and began less than 6 hours ago. The server keeps them for 7 days, encrypted if it has an encryption key. `agent.logs.namespaces` doesn't limit this. To prevent it, remove the `SARTOR_DATADOG_` keys from the Secret in [`integrations.existingSecret`](configuration.md#integrations) before the upgrade.
 - New, and off until you add their keys: [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs), for the same alerts.
 - **Alerts get a likely cause sooner.** The server now collects what explains an alert again after 15 seconds, and not only after 2 minutes. The agent can send a warning of Kubernetes, such as `BackOff`, a few seconds after the alert arrives.
+- **A pull request with too little memory is closed again**, also when a request for approval of the higher values was already waiting. Before, it could stay open.
 - **Queries that are too large** for Prometheus are read in shorter parts. The result is never lower than that of the whole window, so a recommendation can be a little higher than before.
 - **With several clusters, the UI shows more of what is wrong:** deleted workloads, clusters that don't report, and missing FitProfiles. Deleted workloads no longer count in the savings that are still possible, so totals can change.
-- **If you set the image tags yourself**, or upgrade with `--reuse-values` from values that have them, they stay as they are. Set all of them to `ca2e87f`, or remove them.
+- **If you set the image tags yourself**, or upgrade with `--reuse-values` from values that have them, they stay as they are. Set all of them to `13a4efd`, or remove them.
 
 **To go back to chart 0.3.17**, use `helm rollback`, for each release. Log lines that were stored from Datadog, Loki or ClickHouse are deleted after 7 days by either version.
 
