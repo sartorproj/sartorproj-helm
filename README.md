@@ -730,6 +730,8 @@ The server takes over what the controller knows from the status of each Tailorin
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
 
+   If the upgrade fails, go back with `helm rollback`. An upgrade with the values from before works too, but Helm 3 can then leave the settings of the database in the server, and the API answers `API key required` without a key. `kubectl delete deploy/sartor-server -n sartor-system` and the same upgrade once more put that right.
+
 3. **Wait until the server has taken over**, about three minutes after the controller is gone. Every Tailoring that the controller had analysed then has the condition `HistoryImported`:
 
    ```bash
