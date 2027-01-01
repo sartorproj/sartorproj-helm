@@ -1,0 +1,44 @@
+name: Upgrades and features
+
+# The parts of tests/install.sh that take too long for every pull request. Publishing doesn't wait for them.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.part }} (Kubernetes ${{ matrix.kubernetes }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        kubernetes: [1.29.14, 1.37.0] # as in ci.yml
+        part: [controller, all-in-one, ui, sign-in, sign-in-failures]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.14.0
+
+      - name: Create cluster
+        run: kind create cluster --image "kindest/node:v${{ matrix.kubernetes }}" --wait 120s
+
+      - name: Install and upgrade
+        run: tests/install.sh
+        env:
+          PARTS: ${{ matrix.part }}

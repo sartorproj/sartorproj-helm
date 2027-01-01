@@ -1,6 +1,7 @@
 # Sartor Helm Chart
 
 [![CI](https://github.com/sartorproj/sartorproj-helm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sartorproj/sartorproj-helm/actions/workflows/ci.yml)
+[![Upgrades and features](https://github.com/sartorproj/sartorproj-helm/actions/workflows/install.yml/badge.svg?branch=main)](https://github.com/sartorproj/sartorproj-helm/actions/workflows/install.yml)
 [![License](https://img.shields.io/github/license/sartorproj/sartorproj-helm)](LICENSE)
 
 Helm chart for [Sartor](https://github.com/sartorproj/sartor), which recommends CPU and memory requests for Kubernetes workloads from their real usage, and can open pull requests with them on GitHub or GitLab. The chart installs it for one cluster, or as a server with agents in many clusters. **A default install only recommends:** it changes no workload and writes nothing to Git. [Each of these is a value of its own](docs/installation.md#safe-defaults).
