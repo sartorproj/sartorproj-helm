@@ -452,8 +452,9 @@ server:
     enabled: false
     # -- Address where people open the UI, with https and without a path, such as https://sartor.example.com
     publicURL: ""
-    # -- Secret in the release namespace with the client secret of each provider, cookie-key with at least 32 random
-    # characters, and recovery-key only while nobody can sign in as admin. The server reads changes without a restart.
+    # -- Secret in the release namespace with the client secret or SAML metadata of each provider, cookie-key with at least
+    # 32 random characters, and recovery-key only while nobody can sign in as admin. The server reads changes without a
+    # restart.
     existingSecret: ""
     # -- Secret with the key ca.crt, when a private certificate authority signed the certificate of an identity provider
     caSecret: ""
@@ -469,8 +470,10 @@ server:
       provider: ""
       # -- What the provider writes for the group in groupsClaim
       id: ""
-    # -- Identity providers: id, name, type (oidc), issuer, clientID, clientSecretKey (key in existingSecret, by default
+    # -- Identity providers: id, name, type (oidc or saml), issuer, clientID, clientSecretKey (key in existingSecret, by default
     # <id>-client-secret), scopes, subjectClaim and groupsClaim. The redirect URI is <publicURL>/api/v2/auth/callback/<id>.
+    # With type: saml, the issuer is the entity ID, and only name, groupsClaim, scim, saml.metadataKey (key in
+    # existingSecret, by default <id>-saml-metadata.xml) and saml.subjectAttribute are allowed. See "SAML" in the README.
     # With scim: {enabled: true}, the provider sends people and groups, with the token in the key <id>-scim-token of
     # existingSecret, or in up to two scim.tokenKeys. Read "People and groups over SCIM" in the README before.
     providers: []
@@ -489,7 +492,8 @@ server:
 
   # Only used with mode=all-in-one and mode=server.
   audit:
-    # -- How long audit events are kept (--audit-retention), such as 400d. Empty uses the server's default, 400d.
+    # -- How long audit events are kept (--audit-retention): days, such as 90d, or 0 for all. Empty uses the server's
+    # default, 400d.
     retention: ""
 
   # -- Extra server arguments

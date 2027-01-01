@@ -45,28 +45,53 @@ tests:
       - contains: {path: "spec.template.spec.containers[0].args", content: --audit-log-stdout=true}
       - contains: {path: "spec.template.spec.containers[0].args", content: --audit-retention=90d}
       - contains: {path: "spec.template.spec.containers[0].env", content: {name: SSL_CERT_DIR, value: /etc/sartor/sign-in-ca}}
-      - contains: {path: spec.template.spec.volumes, content: {name: sign-in, configMap: {name: sartor-sign-in}}}
-      - contains: {path: spec.template.spec.volumes, content: {name: sign-in-secrets, secret: {secretName: sartor-auth}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in, configMap: {name: sartor-sign-in, optional: true}}}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in-secrets, secret: {secretName: sartor-auth, optional: true}}}
       - exists: {path: 'spec.template.metadata.annotations["checksum/sign-in"]'}
   - it: tells the UI in the same step, which waits for the server and sends no key
     template: ui/deployment.yaml
     asserts:
-      - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-sign-in}
+      - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-server}
       - equal: {path: "spec.template.spec.initContainers[0].env[0].value", value: "http://sartor-server.sartor-system.svc.cluster.local.:8080"}
       - equal:
           path: spec.template.spec.containers[0].env
           value:
             - {name: SARTOR_API_URL, value: "http://sartor-server.sartor-system.svc.cluster.local:8080"}
+            - {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: none-with-sign-in, optional: true}}}
             - {name: SARTOR_SIGN_IN, value: "true"}
-      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+      - exists: {path: "spec.template.spec.containers[0].livenessProbe.exec"}
+      - contains: {path: spec.template.spec.volumes, content: {name: api-key, secret: {secretName: sartor-ui-api-key, optional: true}}}
   - it: revokes the key of the UI after the server has changed, and creates none
     template: ui/api-key.yaml
     asserts:
-      - hasDocuments: {count: 1}
-      - isKind: {of: Job}
-      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-install,post-upgrade,post-rollback"}
-      - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-sign-in}
-      - equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}
+      - hasDocuments: {count: 4}
+      - {documentIndex: 0, isKind: {of: Secret}}
+      - {documentIndex: 0, notExists: {path: data}}
+      - {documentIndex: 1, isKind: {of: Job}}
+      - {documentIndex: 1, notExists: {path: metadata.annotations}}
+      - {documentIndex: 1, equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-server}}
+      - {documentIndex: 1, equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}}
+      - {documentIndex: 3, equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-install,post-upgrade,post-rollback"}}
+      - {documentIndex: 3, equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-server}}
+      - {documentIndex: 3, equal: {path: "spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}}
+  - it: replaces the CronJob that renews the key with one that revokes
+    template: ui/api-key.yaml
+    documentIndex: 2
+    asserts:
+      - isKind: {of: CronJob}
+      - equal: {path: metadata.name, value: sartor-ui-key}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].args", value: [keys, setup, --revoke, --timeout=4m]}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: default}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+  - it: makes no key while people sign in
+    set: {server.auth.enabled: false}
+    template: ui/api-key.yaml
+    documentIndex: 5
+    asserts:
+      - isKind: {of: CronJob}
+      - matchRegex: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].command[2]", pattern: "none lets people sign in"}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: sartor-ui-key}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: true}
   - it: doesn't wait for the server without the UI
     set: {ui.enabled: false}
     template: ui/api-key.yaml
@@ -74,7 +99,7 @@ tests:
       - notExists: {path: spec.template.spec.initContainers}
   - it: checks the images and the settings before anything changes
     template: server/prepare.yaml
-    documentSelector: {path: kind, value: Job}
+    documentSelector: {path: "spec.template.spec.initContainers[1].name", value: check-sign-in}
     asserts:
       - contains: {path: "spec.template.spec.initContainers[0].args", content: --sign-in-config=}
       - contains: {path: "spec.template.spec.initContainers[0].args", content: --audit-retention=400d}
@@ -83,9 +108,24 @@ tests:
           path: spec.template.spec.initContainers[1].args
           value: [sign-in, check, --sign-in-config=/etc/sartor/sign-in/config.yaml, --sign-in-secrets=/etc/sartor/sign-in-secrets]
       - contains: {path: "spec.template.spec.initContainers[1].env", content: {name: SSL_CERT_DIR, value: /etc/sartor/sign-in-ca}}
-      - equal: {path: "spec.template.spec.initContainers[2].name", value: check-ui-image}
-      - contains: {path: spec.template.spec.volumes, content: {name: sign-in, configMap: {name: sartor-prepare}}}
+      - equal: {path: spec.activeDeadlineSeconds, value: 600}
+      - contains: {path: spec.template.spec.volumes, content: {name: sign-in, configMap: {name: sartor-prepare, optional: true}}}
       - contains: {path: spec.template.spec.volumes, content: {name: sign-in-secrets, secret: {secretName: sartor-auth, optional: true}}}
+  - it: checks the image of the UI without a token for the cluster
+    template: server/prepare.yaml
+    documentSelector: {path: metadata.name, value: sartor-prepare-ui}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].name", value: check-ui-image}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - notExists: {path: spec.template.spec.serviceAccountName}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: "there is no Secret idp-ca with the key ca.crt"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook-weight"]', value: "-1"}
+  - it: gives the check the variables of the server, such as a proxy
+    template: server/prepare.yaml
+    documentSelector: {path: "spec.template.spec.initContainers[1].name", value: check-sign-in}
+    set: {server.extraEnv: [{name: HTTPS_PROXY, value: "http://proxy:3128"}]}
+    asserts:
+      - contains: {path: "spec.template.spec.initContainers[1].env", content: {name: HTTPS_PROXY, value: "http://proxy:3128"}}
   - it: gives the check the new settings before the upgrade
     template: server/prepare.yaml
     documentSelector: {path: kind, value: ConfigMap}
@@ -104,11 +144,13 @@ tests:
     set: {server.auth.enabled: false}
     template: ui/deployment.yaml
     asserts:
-      - notExists: {path: spec.template.spec.initContainers}
+      - equal: {path: "spec.template.spec.initContainers[0].name", value: wait-for-server}
+      - matchRegex: {path: "spec.template.spec.initContainers[0].command[2]", pattern: "none lets people sign in"}
       - contains:
           path: spec.template.spec.containers[0].env
-          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: api-key}}}
-      - notContains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_SIGN_IN, value: "true"}}
+          content: {name: SARTOR_API_KEY, valueFrom: {secretKeyRef: {name: sartor-ui-api-key, key: api-key, optional: false}}}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: SARTOR_SIGN_IN, value: "false"}}
+      - exists: {path: "spec.template.spec.containers[0].livenessProbe.exec"}
 
   - it: refuses it without a database
     set: {mode: "", server.enabled: true, metrics: null, server.audit.retention: "", server.image.tag: "", ui.image.tag: "", agent.image.tag: ""}
@@ -315,15 +357,15 @@ tests:
       - notMatchRegex: {path: 'data["config.yaml"]', pattern: "unused|tokenKeys|enabled: false"}
   - it: checks that the UI passes SCIM on
     template: server/prepare.yaml
-    documentSelector: {path: kind, value: Job}
+    documentSelector: {path: metadata.name, value: sartor-prepare-ui}
     set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true}}]}
     asserts:
-      - matchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: "grep -rqs scim /etc/nginx"}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: "grep -rqs scim /etc/nginx"}
   - it: doesn't check that without SCIM
     template: server/prepare.yaml
-    documentSelector: {path: kind, value: Job}
+    documentSelector: {path: metadata.name, value: sartor-prepare-ui}
     asserts:
-      - notMatchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: /scim/}
+      - notMatchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: /scim/}
   - it: refuses a SCIM token that is something else too
     template: controller/deployment.yaml
     set: {server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: sartor, scim: {enabled: true, tokenKeys: [main-client-secret]}}]}
@@ -346,10 +388,10 @@ tests:
       - notMatchRegex: {path: 'data["config.yaml"]', pattern: "mcp"}
   - it: checks that the UI passes MCP on
     template: server/prepare.yaml
-    documentSelector: {path: kind, value: Job}
+    documentSelector: {path: metadata.name, value: sartor-prepare-ui}
     set: {server.auth.mcp: {provider: main, scope: sartor}}
     asserts:
-      - matchRegex: {path: "spec.template.spec.initContainers[2].command[2]", pattern: "oauth-protected-resource /etc/nginx"}
+      - matchRegex: {path: "spec.template.spec.containers[0].command[2]", pattern: "oauth-protected-resource /etc/nginx"}
   - it: refuses an unknown provider for MCP clients
     template: controller/deployment.yaml
     set: {server.auth.mcp: {provider: other, scope: sartor}}
@@ -370,3 +412,89 @@ tests:
     set: {server.auth.mcp: {scope: sartor}}
     asserts:
       - failedTemplate: {errorPattern: "server.auth.mcp.provider is missing"}
+  - it: writes the settings of a SAML provider, without a client secret
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: "urn:example:idp"}]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "- id: main\n +issuer: urn:example:idp\n +saml:\n +metadataFile: main-saml-metadata.xml\n +type: saml\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "clientSecret|subjectAttribute"}
+  - it: passes the settings of a SAML provider on
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: "urn:example:idp", groupsClaim: roles, saml: {metadataKey: idp.xml, subjectAttribute: uid}, scim: {enabled: true}}]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "saml:\n +metadataFile: idp.xml\n +subjectAttribute: uid\n"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "- main-scim-token\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: metadataKey}
+  - it: refuses a client ID for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, clientID: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "main has type saml, so it can't have clientID"}
+  - it: refuses a client secret for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, clientSecretKey: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "can't have clientSecretKey"}
+  - it: refuses scopes for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, scopes: [a]}]
+    asserts:
+      - failedTemplate: {errorPattern: "can't have scopes"}
+  - it: refuses a subject claim for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, subjectClaim: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "Use saml.subjectAttribute"}
+  - it: refuses SAML settings for OIDC
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: a, saml: {subjectAttribute: uid}}]
+    asserts:
+      - failedTemplate: {errorPattern: "but not type: saml"}
+  - it: refuses metadata in the key for cookies
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, saml: {metadataKey: cookie-key}}]
+    asserts:
+      - failedTemplate: {errorPattern: "metadataKey can't be cookie-key"}
+  - it: refuses a SCIM token in the key of the metadata
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, scim: {enabled: true, tokenKeys: [main-saml-metadata.xml]}}]
+    asserts:
+      - failedTemplate: {errorPattern: "main-saml-metadata.xml has another purpose too"}
+  - it: refuses OIDC without a client ID
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, issuer: "https://idp.example.com"}]
+    asserts:
+      - failedTemplate: {errorPattern: "main needs clientID"}
+  - it: refuses an issuer for OIDC that is no address
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, issuer: "urn:example:idp", clientID: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "has to be an address"}
+  - it: refuses MCP clients at a SAML provider
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x}]
+      server.auth.mcp: {provider: main, scope: sartor}
+    asserts:
+      - failedTemplate: {errorPattern: "MCP clients can only sign in with oidc"}
+  - it: refuses to keep audit events for less than a day
+    template: controller/deployment.yaml
+    set: {server.audit.retention: 1h}
+    asserts:
+      - failedTemplate: {errorPattern: "retention"}
+  - it: refuses settings for MCP when that is off
+    template: controller/deployment.yaml
+    set: {server.auth.mcp: {provider: main, scope: sartor}, server.extraArgs: ["--enable-mcp=false"]}
+    asserts:
+      - failedTemplate: {errorPattern: "no effect with --enable-mcp=false"}

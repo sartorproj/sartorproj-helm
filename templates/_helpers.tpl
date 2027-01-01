@@ -144,16 +144,16 @@ so the default upstream is the fully qualified server Service.
 {{- .Values.ui.apiUrl | default (printf "http://%s.%s.svc.%s:%d" (include "sartor.server.fullname" .) (include "sartor.namespace" .) .Values.clusterDomain (int .Values.server.service.port)) }}
 {{- end }}
 
+{{- define "sartor.ui.generatedKeySecretName" -}}
+{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
+{{- end }}
+
 {{- define "sartor.ui.apiKeySecretName" -}}
 {{- if .Values.ui.apiKey.existingSecret }}
 {{- .Values.ui.apiKey.existingSecret }}
 {{- else if or .Values.ui.apiKey.value (include "sartor.ui.generatesKey" .) }}
 {{- include "sartor.ui.generatedKeySecretName" . }}
 {{- end }}
-{{- end }}
-
-{{- define "sartor.ui.generatedKeySecretName" -}}
-{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
 {{- end }}
 
 {{- define "sartor.ui.apiKeySecretKey" -}}

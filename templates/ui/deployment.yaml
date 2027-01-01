@@ -1,10 +1,25 @@
 {{- if .Values.ui.enabled }}
 {{- $u := .Values.ui }}
 {{- $generated := include "sartor.ui.generatesKey" . }}
+{{- $signIn := include "sartor.signIn" . }}
+{{- $withDatabase := include "sartor.withDatabase" . }}
 {{- $liveness := deepCopy ($u.livenessProbe | default dict) }}
+{{- /* After a failed upgrade, Helm 3 doesn't remove what that added. So with a database, the Deployment always has the same
+kind of probe, init container, variables and volumes, with and without sign-in. Only their contents differ. Without a
+database, it has them only when a change of the mode left them in the cluster. */}}
+{{- $fixed := $withDatabase }}
+{{- if not $fixed }}
+{{- $live := lookup "apps/v1" "Deployment" (include "sartor.namespace" .) (include "sartor.ui.fullname" .) | default dict }}
+{{- range ((($live.spec).template).spec).volumes }}
+{{- if eq .name "api-key" }}{{ $fixed = "true" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if $fixed }}
+{{- $check := printf `wget -q -T 3 -O /dev/null 'http://127.0.0.1:5173%s'` (($liveness.httpGet).path | default "/") }}
 {{- if $generated }}
 {{- /* The UI reads its key only when it starts, so it restarts when the Secret has another one. */}}
-{{- $check := printf `k=$(cat /etc/sartor/api-key/api-key 2>/dev/null); [ -z "$k" ] || [ "$k" = "$SARTOR_API_KEY" ] || { echo "there is a new API key"; exit 1; }; wget -q -T 3 -O /dev/null 'http://127.0.0.1:5173%s'` (($liveness.httpGet).path | default "/") }}
+{{- $check = printf `k=$(cat /etc/sartor/api-key/api-key 2>/dev/null); [ -z "$k" ] || [ "$k" = "$SARTOR_API_KEY" ] || { echo "there is a new API key"; exit 1; }; %s` $check }}
+{{- end }}
 {{- $liveness = merge (dict "exec" (dict "command" (list "sh" "-c" $check))) (omit $liveness "httpGet" "tcpSocket" "grpc" "exec") }}
 {{- if not $u.livenessProbe }}
 {{- $_ := set $liveness "periodSeconds" 30 }}
@@ -53,10 +68,9 @@ spec:
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- $signIn := include "sartor.signIn" . }}
-      {{- if $signIn }}
+      {{- if $fixed }}
       initContainers:
-        {{- include "sartor.signIn.wait" . | nindent 8 }}
+        {{- include "sartor.signIn.wait" (dict "ctx" . "ui" true) | nindent 8 }}
       {{- end }}
       containers:
         - name: ui
@@ -65,17 +79,31 @@ spec:
           env:
             - name: SARTOR_API_URL
               value: {{ include "sartor.ui.apiUrl" . | quote }}
+            {{- if or $signIn (and $fixed (not (include "sartor.ui.apiKeySecretName" .))) }}
+            # Stays empty: no Secret has this key.
+            - name: SARTOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sartor.ui.generatedKeySecretName" . }}
+                  key: none-with-sign-in
+                  optional: true
+            {{- else }}
             {{- with include "sartor.ui.apiKeySecretName" . }}
             - name: SARTOR_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ . }}
                   key: {{ include "sartor.ui.apiKeySecretKey" $ }}
+                  {{- if $fixed }}
+                  optional: false
+                  {{- end }}
             {{- end }}
-            {{- if $signIn }}
+            {{- end }}
+            {{- if $fixed }}
             - name: SARTOR_SIGN_IN
-              value: "true"
-            {{- else if include "sartor.withDatabase" . }}
+              value: {{ ternary "true" "false" (eq $signIn "true") | quote }}
+            {{- end }}
+            {{- if and $fixed (not $signIn) }}
             - name: SARTOR_MAX_ROLE
               value: {{ $u.maxRole | quote }}
             {{- end }}
@@ -105,7 +133,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            {{- if $generated }}
+            {{- if $fixed }}
             - name: api-key
               mountPath: /etc/sartor/api-key
               readOnly: true
@@ -114,10 +142,11 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 16Mi
-        {{- if $generated }}
+        {{- if $fixed }}
         - name: api-key
           secret:
-            secretName: {{ include "sartor.ui.apiKeySecretName" . }}
+            secretName: {{ include "sartor.ui.generatedKeySecretName" . }}
+            optional: {{ ne $generated "true" }}
         {{- end }}
       {{- with $u.nodeSelector }}
       nodeSelector:

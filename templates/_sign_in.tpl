@@ -14,6 +14,17 @@ Signing in with an identity provider, from server.auth.
 {{- end }}
 
 {{/*
+"true" for a provider that speaks SAML.
+*/}}
+{{- define "sartor.signIn.isSAML" -}}
+{{- if eq (.type | default "oidc") "saml" }}true{{ end }}
+{{- end }}
+
+{{- define "sartor.signIn.metadataKey" -}}
+{{- (.saml).metadataKey | default (printf "%s-saml-metadata.xml" .id) }}
+{{- end }}
+
+{{/*
 As JSON, the keys of the Secret with the SCIM tokens of a provider.
 */}}
 {{- define "sartor.signIn.scimTokenKeys" -}}
@@ -54,7 +65,16 @@ The file for --sign-in-config.
 {{- end }}
 {{- $providers := list }}
 {{- range $a.providers }}
-{{- $provider := merge (dict "type" (.type | default "oidc") "clientSecretFile" (include "sartor.signIn.clientSecretKey" .)) (omit . "clientSecretKey" "scim") }}
+{{- $provider := merge (dict "type" (.type | default "oidc")) (omit . "clientSecretKey" "scim" "saml") }}
+{{- if include "sartor.signIn.isSAML" . }}
+{{- $saml := dict "metadataFile" (include "sartor.signIn.metadataKey" .) }}
+{{- with (.saml).subjectAttribute }}
+{{- $_ := set $saml "subjectAttribute" . }}
+{{- end }}
+{{- $_ := set $provider "saml" $saml }}
+{{- else }}
+{{- $_ := set $provider "clientSecretFile" (include "sartor.signIn.clientSecretKey" .) }}
+{{- end }}
 {{- if (.scim).enabled }}
 {{- $_ := set $provider "scim" (dict "enabled" true "tokenFiles" (include "sartor.signIn.scimTokenKeys" . | fromJsonArray)) }}
 {{- end }}
@@ -114,24 +134,26 @@ Go reads this directory besides the authorities in the image.
 {{- end }}
 
 {{/*
-include with (dict "ctx" $ "configMap" "x"). With "check", a missing Secret is left to the check, which says so. Without it,
-the pod would only wait.
+include with (dict "ctx" $ "configMap" "x"). A missing Secret is left to the server and to the check, which say so; the pod
+would only wait. And when Helm 3 leaves these volumes behind after a failed upgrade, they can't keep the server from starting.
+With "check", the pod does wait for caSecret, because the check would only warn that the provider can't be reached.
 */}}
 {{- define "sartor.signIn.volumes" -}}
 {{- if include "sartor.signIn" .ctx }}
 - name: sign-in
   configMap:
     name: {{ .configMap }}
+    optional: true
 - name: sign-in-secrets
   secret:
     secretName: {{ .ctx.Values.server.auth.existingSecret }}
-    {{- if .check }}
     optional: true
-    {{- end }}
+{{- $check := .check | default false }}
 {{- with .ctx.Values.server.auth.caSecret }}
 - name: sign-in-ca
   secret:
     secretName: {{ . }}
+    optional: {{ not $check }}
     items:
       - {key: ca.crt, path: ca.crt}
 {{- end }}
@@ -139,16 +161,23 @@ the pod would only wait.
 {{- end }}
 
 {{/*
-Container with the image of the UI that ends when every server lets people sign in. A server refuses the UI
-from before, which sends a key, and one from before refuses the UI that sends none. So the UI only changes after the
-server did. While servers are replaced, both can answer, so it asks several times.
+Container with the image of the UI that ends when every server lets people sign in, or with sign-in off, when none does. A
+server that lets people sign in refuses the UI that sends a key, and one that doesn't refuses the UI that sends none. So the UI
+only changes after the server did, and no key is made while people sign in. While servers are replaced, both can answer, so it
+asks several times. Include with (dict "ctx" $ "ui" true) in the pod of the UI, which also waits for its key.
 */}}
 {{- define "sartor.signIn.wait" -}}
-- name: wait-for-sign-in
+{{- $ctx := .ctx -}}
+- name: wait-for-server
   command:
     - sh
     - -c
     - |
+      {{- if $ctx.Values.ui.apiUrl }}
+      echo "the server isn't part of this release"
+      {{- else if not (include "sartor.withDatabase" $ctx) }}
+      echo "nobody can sign in without a database"
+      {{- else if include "sartor.signIn" $ctx }}
       echo "waiting until every server lets people sign in"
       n=0
       while [ $n -lt 10 ]; do
@@ -156,11 +185,42 @@ server did. While servers are replaced, both can answer, so it asks several time
         wget -q -T 3 -O - "$SARTOR_API_URL/api/v2/auth/session" 2>/dev/null | grep -q '"enabled": *true' || n=0
         sleep 1
       done
+      {{- else }}
+      echo "waiting until the server answers, and none lets people sign in"
+      n=0
+      while [ $n -lt 10 ]; do
+        n=$((n + 1))
+        answer=$(wget -q -S -T 3 -O - "$SARTOR_API_URL/api/v2/auth/session" 2>&1)
+        # A server that doesn't know sign-in answers 401 or 404.
+        if echo "$answer" | grep -q '"enabled": *true' || ! echo "$answer" | grep -Eq '^ *HTTP/[0-9.]+ (200|401|403|404)'; then
+          n=0
+          sleep 1
+        fi
+      done
+      {{- if and .ui (include "sartor.ui.generatesKey" $ctx) }}
+      # Signing in revoked the one from before.
+      echo "waiting for a key that the server accepts"
+      while :; do
+        key=$(cat /etc/sartor/api-key/api-key 2>/dev/null)
+        answer=$(wget -q -S -T 3 -O /dev/null --header "Authorization: Bearer $key" "$SARTOR_API_URL/api/v2/clusters" 2>&1)
+        if [ -n "$key" ] && echo "$answer" | grep -q '^ *HTTP/' && ! echo "$answer" | grep -q '^ *HTTP/[0-9.]* 401'; then
+          break
+        fi
+        sleep 2
+      done
+      {{- end }}
+      {{- end }}
   env:
     # With a dot at the end of the name, because wget tries the search domains first, and one of them can answer everything.
     - name: SARTOR_API_URL
-      value: {{ regexReplaceAll "(:[0-9]+)$" (include "sartor.ui.apiUrl" .) ".${1}" | quote }}
-  {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
+      value: {{ regexReplaceAll "(:[0-9]+)$" (include "sartor.ui.apiUrl" $ctx) ".${1}" | quote }}
+  {{- include "sartor.signIn.uiContainer" $ctx | nindent 2 }}
+  {{- if .ui }}
+  volumeMounts:
+    - name: api-key
+      mountPath: /etc/sartor/api-key
+      readOnly: true
+  {{- end }}
 {{- end }}
 
 {{/*
@@ -172,6 +232,12 @@ An older image of the UI has no page for signing in, and hides that it needs one
     - sh
     - -c
     - |
+      {{- with .Values.server.auth.caSecret }}
+      if [ ! -s /etc/sartor/sign-in-ca/ca.crt ]; then
+        echo "server.auth.caSecret: there is no Secret {{ . }} with the key ca.crt in this namespace"
+        exit 1
+      fi
+      {{- end }}
       if ! grep -rqs SARTOR_SIGN_IN /docker-entrypoint.d /etc/nginx; then
         echo "this image of the UI is too old for signing in: set ui.image.tag to a newer version"
         exit 1
@@ -189,6 +255,12 @@ An older image of the UI has no page for signing in, and hides that it needs one
       fi
       {{- end }}
   {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
+  {{- if .Values.server.auth.caSecret }}
+  volumeMounts:
+    - name: sign-in-ca
+      mountPath: /etc/sartor/sign-in-ca
+      readOnly: true
+  {{- end }}
 {{- end }}
 
 {{- define "sartor.signIn.uiContainer" -}}
@@ -224,6 +296,9 @@ Refuse what would stop the server, or keep everybody out.
 {{- if has $flagName (list "sign-in-config" "sign-in-secrets") }}
 {{- fail (printf "server.extraArgs must not set --%s; use server.auth instead, which changes the UI too" $flagName) }}
 {{- end }}
+{{- if and (regexMatch "^-+enable-mcp=(0|f|F|false|FALSE|False)$" .) (include "sartor.signIn.mcp" $) }}
+{{- fail "server.auth.mcp has no effect with --enable-mcp=false in server.extraArgs: remove one of them" }}
+{{- end }}
 {{- if and (eq $flagName "audit-log-stdout") (include "sartor.signIn" $) }}
 {{- fail "server.extraArgs must not set --audit-log-stdout with server.auth.enabled, which always sets it" }}
 {{- end }}
@@ -248,22 +323,45 @@ Refuse what would stop the server, or keep everybody out.
 {{- end }}
 {{- $ids := list }}
 {{- $keys := list }}
+{{- $metadata := list }}
 {{- $tokens := list }}
 {{- range $a.providers }}
 {{- if has .id $ids }}
 {{- fail (printf "server.auth.providers has two with the id %q" .id) }}
 {{- end }}
 {{- $ids = append $ids .id }}
+{{- if include "sartor.signIn.isSAML" . }}
+{{- $provider := . }}
+{{- range list "clientID" "clientSecretKey" "scopes" "subjectClaim" }}
+{{- if get $provider . }}
+{{- fail (printf "server.auth.providers: %s has type saml, so it can't have %s, which is for oidc%s" $provider.id . (ternary ". Use saml.subjectAttribute" "" (eq . "subjectClaim"))) }}
+{{- end }}
+{{- end }}
+{{- if has (.saml).metadataKey (list "cookie-key" "recovery-key") }}
+{{- fail (printf "server.auth.providers: saml.metadataKey can't be %s, which has another purpose" .saml.metadataKey) }}
+{{- end }}
+{{- $metadata = append $metadata (include "sartor.signIn.metadataKey" .) }}
+{{- else }}
+{{- if or (.saml).metadataKey (.saml).subjectAttribute }}
+{{- fail (printf "server.auth.providers: %s has settings for saml, but not type: saml" .id) }}
+{{- end }}
+{{- if not .clientID }}
+{{- fail (printf "server.auth.providers: %s needs clientID" .id) }}
+{{- end }}
+{{- if not (regexMatch "^https?://[^?#\\s]+$" .issuer) }}
+{{- fail (printf "server.auth.providers: the issuer of %s is %q, but it has to be an address such as https://idp.example.com" .id .issuer) }}
+{{- end }}
 {{- if has .clientSecretKey (list "cookie-key" "recovery-key") }}
 {{- fail (printf "server.auth.providers: clientSecretKey can't be %s, which has another purpose" .clientSecretKey) }}
 {{- end }}
 {{- $keys = append $keys (include "sartor.signIn.clientSecretKey" .) }}
+{{- end }}
 {{- if (.scim).enabled }}
 {{- $tokens = concat $tokens (include "sartor.signIn.scimTokenKeys" . | fromJsonArray) }}
 {{- end }}
 {{- end }}
 {{- range $i, $token := $tokens }}
-{{- if or (has $token (list "cookie-key" "recovery-key")) (has $token $keys) (has $token (slice $tokens 0 $i)) }}
+{{- if or (has $token (list "cookie-key" "recovery-key")) (has $token (concat $keys $metadata)) (has $token (slice $tokens 0 $i)) }}
 {{- fail (printf "server.auth.providers: each SCIM token needs a key of its own in the Secret, but %s has another purpose too" $token) }}
 {{- end }}
 {{- end }}
@@ -278,6 +376,11 @@ Refuse what would stop the server, or keep everybody out.
 {{- if $mcp.provider }}
 {{- if not (has $mcp.provider $ids) }}
 {{- fail (printf "server.auth.mcp.provider is %q, but it has to be the id of one in server.auth.providers: %s" $mcp.provider (join ", " $ids)) }}
+{{- end }}
+{{- range $a.providers }}
+{{- if and (eq .id $mcp.provider) (include "sartor.signIn.isSAML" .) }}
+{{- fail (printf "server.auth.mcp.provider is %q, which has type saml, but MCP clients can only sign in with oidc" .id) }}
+{{- end }}
 {{- end }}
 {{- if has ($mcp.scope | default "") (list "" "openid" "profile" "email" "offline_access") }}
 {{- fail (printf "server.auth.mcp.scope is %q, but it has to be a scope that the identity provider only gives to tokens for Sartor" ($mcp.scope | default "")) }}
@@ -324,12 +427,17 @@ Refuse what would stop the server, or keep everybody out.
 {{- $ns := include "sartor.namespace" . }}
 {{- $secret := lookup "v1" "Secret" $ns $a.existingSecret }}
 {{- if not $secret }}
-{{- fail (printf "server.auth.existingSecret: there is no Secret %s in the namespace %s. Create it with the keys cookie-key and %s" $a.existingSecret $ns (join ", " $keys)) }}
+{{- fail (printf "server.auth.existingSecret: there is no Secret %s in the namespace %s. Create it with the keys cookie-key and %s" $a.existingSecret $ns (join ", " (concat $keys $metadata))) }}
 {{- end }}
 {{- $data := $secret.data | default dict }}
 {{- range $keys }}
 {{- if not (get $data . | b64dec | trim) }}
 {{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the client secret of the identity provider" $a.existingSecret .) }}
+{{- end }}
+{{- end }}
+{{- range $metadata }}
+{{- if not (get $data . | b64dec | trim) }}
+{{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the SAML metadata of the identity provider, as XML" $a.existingSecret .) }}
 {{- end }}
 {{- end }}
 {{- range $tokens }}

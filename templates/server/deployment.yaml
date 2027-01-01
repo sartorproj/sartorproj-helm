@@ -92,6 +92,13 @@ spec:
               containerPort: 8443
               protocol: TCP
             {{- end }}
+          {{- /* The image has no program that waits, and before 1.30 Kubernetes can't do it itself. */}}
+          {{- if and $agents (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
+          lifecycle:
+            preStop:
+              # The nodes still send new requests here until they know that this pod stops.
+              sleep: {seconds: 5}
+          {{- end }}
           {{- with $s.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}
