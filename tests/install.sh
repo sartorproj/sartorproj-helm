@@ -630,7 +630,12 @@ if helm upgrade sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@
 fi
 quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
 quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
-expect "the UI after a failed change of the mode" "$(kubectl get deploy -n "$ns" -o name | tr '\n' ' ')" \
+expect "the UI after a failed change of the mode" \
+  "$(kubectl get deploy sartor-ui -n "$ns" -o 'jsonpath={.status.updatedReplicas}/{.status.availableReplicas}')" 1/1
+# As the README says: Helm 3 leaves what the failed upgrade added.
+quiet kubectl delete -n "$ns" --ignore-not-found deploy/sartor-agent deploy/sartor-server statefulset/sartor-postgresql
+quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
+expect "Deployments after it" "$(kubectl get deploy,statefulset -n "$ns" -o name | tr '\n' ' ')" \
   "deployment.apps/sartor-controller deployment.apps/sartor-server deployment.apps/sartor-ui "
 quiet kubectl delete secret own-ui-key -n "$ns"
 modes
