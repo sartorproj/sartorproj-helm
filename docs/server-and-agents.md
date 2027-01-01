@@ -15,30 +15,30 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ## Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `6d8e6e5` has all that these pages describe, except the rows of this table with a newer commit:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `af24c98` has all that these pages describe. With an older build, this is what works:
 
 | You use | Server and agent from commit |
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
-| [Changes without Git](#changes-without-git), `agent.apply.enabled` | the one in `files/crds/SARTOR_COMMIT`. To see, undo, pause and stop them in the UI, also the UI from commit `6b90660` |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `af24c98`. To see, undo, pause and stop them in the UI, also the UI from commit `6b90660` |
 | The [key of the UI](sign-in.md#the-key-of-the-ui) that the chart creates, or [Argo CD](installation.md#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 | [Sign-in](sign-in.md#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
 | Sign-in with [SCIM](sign-in.md#people-and-groups-over-scim) or for [MCP clients](sign-in.md#mcp-clients) | `efe506e`. The chart checks it |
 | Sign-in with [SAML](sign-in.md#saml) | `6d8e6e5`. The chart checks it |
-| [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `TAG` |
-| [Integrations](configuration.md#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](configuration.md#datadog) | `TAG` |
+| [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `af24c98` |
+| [Integrations](configuration.md#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](configuration.md#datadog) | `af24c98` |
 
 ```yaml
 mode: all-in-one
 cluster:
   name: production   # how this cluster is called in the database
 server:
-  image: {tag: "6d8e6e5"}
+  image: {tag: "af24c98"}
 agent:
-  image: {tag: "6d8e6e5"}
+  image: {tag: "af24c98"}
 ```
 
 Keep the quotes: without them, a tag of only digits, as some commit ids are, becomes another number. The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
@@ -88,12 +88,12 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
      --set metrics.url=http://prometheus.monitoring.svc:9090 \
-     --set-string agent.image.tag=6d8e6e5
+     --set-string agent.image.tag=af24c98
    ```
 
    `metrics.url` is the Prometheus of that cluster. Leave it out if the server reads the metrics of all clusters in [one place](#where-the-metrics-come-from).
@@ -108,7 +108,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    ```yaml
    mode: agent
    agent:
-     image: {tag: "6d8e6e5"}
+     image: {tag: "af24c98"}
      server:
        addresses: ["grpcs://sartor.example.com:8443"]   # several are tried in this order
    ```
@@ -409,16 +409,16 @@ The server takes over what the controller knows from the status of each Tailorin
      gitWriteback: {enabled: false}
      oomPatching: {enabled: false}
    server:
-     image: {tag: "6d8e6e5"}
+     image: {tag: "af24c98"}
    agent:
-     image: {tag: "6d8e6e5"}
+     image: {tag: "af24c98"}
      oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
    postgresql:
      backup: {enabled: true}
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.

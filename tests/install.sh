@@ -25,7 +25,7 @@ image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
 NETWORK_POLICIES=${NETWORK_POLICIES:-true}
 AGENT_IMAGE=${AGENT_IMAGE:-$image}
-UI_IMAGE=${UI_IMAGE:-96e1dfd}
+UI_IMAGE=${UI_IMAGE:-6b90660}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings appliedresources)

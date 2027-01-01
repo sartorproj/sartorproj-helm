@@ -10,12 +10,12 @@ Helm chart for [Sartor](https://github.com/sartorproj/sartor), which recommends 
 You need Helm 3.8 or later and the address of your metrics, in Prometheus or VictoriaMetrics. This installs the server, a database, the agent for this cluster and the UI, and shows what every workload could save. It only reads:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait \
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait \
   --set mode=all-in-one \
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
   --set ui.enabled=true \
-  --set-string server.image.tag=6d8e6e5 --set-string agent.image.tag=6d8e6e5 --set-string ui.image.tag=96e1dfd
+  --set-string server.image.tag=af24c98 --set-string agent.image.tag=af24c98 --set-string ui.image.tag=6b90660
 ```
 
 The image tags are only needed until there is a [release of Sartor](docs/server-and-agents.md#images) with these modes. **This image of the UI is only for amd64 nodes**, while the server and the agent also run on arm64. In a cluster with both, add `--set ui.nodeSelector."kubernetes\.io/arch"=amd64`.
@@ -50,12 +50,12 @@ curl -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
 Without `mode`, the chart installs the controller with the released image 0.2.0. It sizes the workloads that have a Tailoring:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait
 ```
 
 ### Images
 
-The other modes, and many settings of the controller, need newer images than that, and no release of Sartor has them yet. Set the tags of the server and the agent to the same build, such as `6d8e6e5`, always with quotes in YAML. [Which build has what](docs/server-and-agents.md#images).
+The other modes, and many settings of the controller, need newer images than that, and no release of Sartor has them yet. Set the tags of the server and the agent to the same build, such as `af24c98`, always with quotes in YAML. [Which build has what](docs/server-and-agents.md#images).
 
 ## Common tasks
 
@@ -73,7 +73,7 @@ It needs no values of its own. Use the sync option `ServerSideApply=true`, becau
 
 ### Upgrading
 
-Read [what to do for each version](docs/upgrading.md) in between. From 0.3.10 to 0.3.12, [nothing has to be done in most cases](docs/upgrading.md#from-0310-to-0312).
+Read [what to do for each version](docs/upgrading.md) in between. From 0.3.12 to 0.3.16, [nothing has to be done in most cases](docs/upgrading.md#from-0312-to-0316).
 
 ### Uninstall
 

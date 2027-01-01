@@ -45,7 +45,7 @@ kubectl create secret generic my-ui-key -n sartor-system \
 ```yaml
 ui:
   enabled: true
-  image: {tag: "6d8e6e5"}
+  image: {tag: "6b90660"}
   apiKey: {existingSecret: my-ui-key, generate: false}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
