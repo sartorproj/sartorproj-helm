@@ -1,0 +1,19 @@
+# The agent changes pods without Git. It needs people who can sign in and approve, and Kubernetes 1.36 or newer.
+mode: all-in-one
+metrics: {url: "http://prometheus.monitoring.svc:9090"}
+server:
+  image: {tag: main}
+  gitWriteback: {enabled: true}
+  auth:
+    enabled: true
+    publicURL: https://sartor.example.com
+    existingSecret: sartor-auth
+    adminGroup: {provider: main, id: platform-admins}
+    providers:
+      - {id: main, name: Example SSO, issuer: "https://idp.example.com", clientID: sartor}
+agent:
+  image: {tag: main}
+  apply:
+    enabled: true
+    namespaces: [shop, checkout]
+    ceiling: {cpu: 8, memory: 32Gi}

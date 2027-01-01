@@ -301,6 +301,43 @@ securityContext:
 {{- end }}
 {{- end }}
 
+{{/*
+CPU and memory as in cpu=10m,memory=32Mi.
+*/}}
+{{- define "sartor.agent.amounts" -}}
+{{- $amounts := list }}
+{{- range $resource, $amount := . }}
+{{- if not (kindIs "invalid" $amount) }}{{ $amounts = append $amounts (printf "%s=%v" $resource $amount) }}{{ end }}
+{{- end }}
+{{- join "," $amounts }}
+{{- end }}
+
+{{/*
+What agent.apply needs. The agent and the server check it themselves too.
+*/}}
+{{- define "sartor.agent.validateApply" -}}
+{{- $apply := .Values.agent.apply }}
+{{- if not $apply.namespaces }}
+{{- fail "agent.apply.enabled needs agent.apply.namespaces, the namespaces in which the agent may change pods. See \"Changes without Git\" in the README" }}
+{{- end }}
+{{- range $apply.namespaces }}
+{{- if or (hasPrefix "kube-" .) (eq . (include "sartor.namespace" $)) }}
+{{- fail (printf "agent.apply.namespaces must not have %s: the agent never changes pods in kube-* or in its own namespace" .) }}
+{{- end }}
+{{- end }}
+{{- if semverCompare "<1.36.0-0" .Capabilities.KubeVersion.Version }}
+{{- fail (printf "agent.apply.enabled needs Kubernetes 1.36 or newer, and this is %s. If you render the chart without a cluster, pass its version with --kube-version" .Capabilities.KubeVersion.Version) }}
+{{- end }}
+{{- if include "sartor.withDatabase" . }}
+{{- if not (include "sartor.signIn" .) }}
+{{- fail "agent.apply.enabled needs server.auth.enabled=true: somebody has to approve every change, and only people who sign in can do that. See \"Sign-in\" in the README" }}
+{{- end }}
+{{- if not (.Values.server.gitWriteback).enabled }}
+{{- fail "agent.apply.enabled needs server.gitWriteback.enabled=true, which lets the server make changes at all, also those without Git" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
 {{- define "sartor.agent.args" -}}
 {{- $a := .Values.agent -}}
 {{- if eq (include "sartor.mode" .) "agent" }}
@@ -336,6 +373,18 @@ securityContext:
 {{- end }}
 {{- if ($a.collectNodes).enabled }}
 - --collect-nodes=true
+{{- end }}
+{{- if ($a.apply).enabled }}
+- --apply-namespaces={{ join "," $a.apply.namespaces }}
+{{- if hasKey $a.apply "maxDecreasePercent" }}
+- --apply-max-decrease-percent={{ $a.apply.maxDecreasePercent }}
+{{- end }}
+{{- with include "sartor.agent.amounts" $a.apply.floor }}
+- --apply-floor={{ . }}
+{{- end }}
+{{- with include "sartor.agent.amounts" $a.apply.ceiling }}
+- --apply-ceiling={{ . }}
+{{- end }}
 {{- end }}
 {{- if ($a.record).changes }}
 - --record-changes=true
@@ -471,6 +520,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- end }}
 {{- if include "sartor.agentEnabled" . }}
+{{- if (.Values.agent.apply).enabled }}
+{{- include "sartor.agent.validateApply" . }}
+{{- end }}
 {{- range .Values.agent.extraArgs }}
 {{- $flagName := include "sartor.flagName" . }}
 {{- if eq $flagName "enable-oom-patching" }}
@@ -478,6 +530,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if eq $flagName "collect-nodes" }}
 {{- fail "agent.extraArgs must not set --collect-nodes; use agent.collectNodes.enabled instead, which also grants the permissions" }}
+{{- end }}
+{{- if hasPrefix "apply-" $flagName }}
+{{- fail (printf "agent.extraArgs must not set --%s; use agent.apply instead, which also grants the permissions" $flagName) }}
 {{- end }}
 {{- $granting := dict "record-changes" "agent.record.changes" "record-config" "agent.record.config" "allow-pod-logs" "agent.logs.enabled" "pod-log-namespaces" "agent.logs.namespaces" "collect-kargo" "agent.collectKargo.enabled" }}
 {{- with get $granting $flagName }}
@@ -644,6 +699,9 @@ the other modes, so that going back only needs that one value.
 {{- end }}
 {{- if ((.Values.agent).collectNodes).enabled }}
 {{- fail "agent.collectNodes.enabled has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
+{{- end }}
+{{- if ((.Values.agent).apply).enabled }}
+{{- fail "agent.apply.enabled has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
 {{- range $path, $on := dict "agent.record.changes" ((.Values.agent).record).changes "agent.record.config" ((.Values.agent).record).config "agent.logs.enabled" ((.Values.agent).logs).enabled "agent.collectKargo.enabled" ((.Values.agent).collectKargo).enabled }}
 {{- if $on }}

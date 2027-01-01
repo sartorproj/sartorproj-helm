@@ -2,7 +2,7 @@
 
 The chart installs:
 
-- **CRDs**: Atelier (cluster-scoped), FitProfile and Tailoring, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`; `files/crds/SARTOR_COMMIT` names the commit).
+- **CRDs**: Atelier (cluster-scoped), FitProfile, Tailoring and AppliedResources, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`; `files/crds/SARTOR_COMMIT` names the commit).
 - **Read access to [target kinds](configuration.md#target-kinds)**, such as Argo Rollouts, CronJobs and the resources of common operators.
 - **Controller** (`ghcr.io/sartorproj/sartor`): on, except with the modes below.
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
@@ -21,7 +21,7 @@ A default install is **recommend-only**: the controller analyses workloads and r
 | `controller.gitWriteback.trackPullRequests` | `--track-pull-requests` | same as `gitWriteback.enabled` | Read from the git provider whether Sartor's pull requests were merged or closed | none |
 | `controller.analysisInterval` | `--analysis-interval` | `6h` | How often a Tailoring is re-analysed | - |
 
-The modes with a [server and agents](server-and-agents.md) only recommend by default too, and have their own values: `server.gitWriteback.enabled` and `agent.oomPatching.enabled`.
+The modes with a [server and agents](server-and-agents.md) only recommend by default too, and have their own values: `server.gitWriteback.enabled`, `agent.oomPatching.enabled` and, for [changes without Git](server-and-agents.md#changes-without-git), `agent.apply.enabled`.
 
 The flags are always rendered explicitly, except `--track-pull-requests`, which is only passed when its value is set. `controller.extraArgs` cannot override them; the chart fails to render instead.
 
@@ -108,10 +108,12 @@ CRDs are rendered as templates rather than from `crds/`, so `helm upgrade` updat
 A later reinstall must use the same release name and namespace to adopt the kept CRDs. Otherwise delete them first:
 
 ```bash
-kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sartorproj.io tailorings.autoscaling.sartorproj.io
+kubectl delete crd appliedresources.autoscaling.sartorproj.io ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sartorproj.io tailorings.autoscaling.sartorproj.io
 ```
 
 ## Uninstall
+
+**With [changes without Git](server-and-agents.md#changes-without-git), undo them before you uninstall,** and wait until that has finished. Afterwards nobody can: running pods keep the changed values until they are replaced, and new pods get those of their workload.
 
 An uninstall and [going back to the controller](server-and-agents.md#back-to-the-controller) both keep the database volume, its generated password, the volume with the backups, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
 

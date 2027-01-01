@@ -28,7 +28,7 @@ AGENT_IMAGE=${AGENT_IMAGE:-$image}
 UI_IMAGE=${UI_IMAGE:-96e1dfd}
 ns=sartor-system
 group=autoscaling.sartorproj.io
-crds=(ateliers fitprofiles tailorings)
+crds=(ateliers fitprofiles tailorings appliedresources)
 
 step() { printf '\n== %s\n' "$*"; }
 expect() { # <what> <actual> <expected>
@@ -45,7 +45,8 @@ quiet() { "$@" >/dev/null; }
 allowed() { # <component> <verb> <resource.group> [namespace]
   jq -n --arg user "system:serviceaccount:$ns:sartor-$1" --arg verb "$2" --arg resource "${3%%.*}" --arg group "${3#*.}" --arg ns "${4:-}" \
     '{apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview",
-      spec: {user: $user, resourceAttributes: {verb: $verb, resource: $resource, group: $group, namespace: $ns}}}' |
+      spec: {user: $user, resourceAttributes: ({verb: $verb, group: $group, namespace: $ns} +
+        ($resource | split("/") | {resource: .[0], subresource: (.[1] // "")}))}}' |
     kubectl create -f - -o 'jsonpath={.status.allowed}'
 }
 # Waits, because the API server needs a moment to serve new CRDs.
@@ -54,6 +55,7 @@ reset() {
   helm uninstall sartor -n "$ns" --ignore-not-found >/dev/null 2>&1 || true
   # The API server starts to serve a CRD with its first request, and can't delete it cleanly before that.
   kubectl get ateliers,fitprofiles,tailorings -A >/dev/null 2>&1 || true
+  kubectl get appliedresources -A >/dev/null 2>&1 || true
   sleep 2
   kubectl delete crd "${crds[@]/%/.$group}" --ignore-not-found --timeout=120s >/dev/null
 }
@@ -96,7 +98,7 @@ expect "changed value" "$(atelier '{.spec.pricing.region}')" us-east-2
 
 step "uninstall keeps the CRDs, and a new install adopts them"
 quiet helm uninstall sartor -n "$ns"
-expect "CRDs" "$(kubectl get crd "${crds[@]/%/.$group}" -o name | wc -l | tr -d ' ')" 3
+expect "CRDs" "$(kubectl get crd "${crds[@]/%/.$group}" -o name | wc -l | tr -d ' ')" ${#crds[@]}
 expect "Atelier" "$(kubectl get atelier -o name)" ""
 quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/prometheus.yaml" "${new_images[@]}"
 expect "metrics source" "$(atelier '{.spec.prometheus.url}')" http://prometheus.monitoring:9090
@@ -1065,6 +1067,57 @@ sign_in_with "${ui[@]}"
 quiet helm uninstall sartor -n "$ns" --wait
 sign_in_with "${sign_in[@]}"
 signed_out "a new install with the old database"
+
+step "changes without Git"
+policies() { kubectl get mutatingadmissionpolicies,mutatingadmissionpolicybindings -l app.kubernetes.io/part-of=sartor -o name | wc -l | tr -d ' '; }
+apply=("${sign_in[@]}" --set server.gitWriteback.enabled=true --set agent.apply.enabled=true --set 'agent.apply.namespaces={shop,checkout}'
+  --set 'agent.extraArgs={--metrics-bind-address=:8080,--metrics-secure=false}')
+if [ "$(kubectl version -o json | jq '.serverVersion.minor | gsub("[^0-9]"; "") | tonumber')" -lt 36 ]; then
+  invalid "an older Kubernetes" "agent.apply.enabled needs Kubernetes 1.36 or newer" "${apply[@]}"
+else
+  invalid "a server where nobody can sign in" "agent.apply.enabled needs server.auth.enabled=true" "${apply[@]}" --set server.auth.enabled=false
+  for namespace in shop checkout; do quiet kubectl create namespace "$namespace"; done
+  expect "off: agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  sign_in_with "${apply[@]}"
+  expect "on: the admission policy and its binding" "$(policies)" 2
+  for namespace in shop checkout; do expect "on: agent may resize pods in $namespace" "$(allowed agent patch pods/resize. "$namespace")" true; done
+  expect "on: agent may not resize pods in apps" "$(allowed agent patch pods/resize. apps)" false
+  expect "on: agent may not patch pods in shop" "$(allowed agent patch pods. shop)" false
+  expect "on: agent may not patch Deployments in shop" "$(allowed agent patch deployments.apps shop)" false
+  expect "on: agent may not list nodes" "$(allowed agent list nodes.)" false
+  expect "on: agent may not change the policy" "$(allowed agent update mutatingadmissionpolicies.admissionregistration.k8s.io)" false
+  accepted() { # <0 or 1>, whether the agent finds the policy as its own version needs it
+    for _ in $(seq 60); do
+      pod=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=sartor-agent --field-selector status.phase=Running -o 'jsonpath={.items[0].metadata.name}')
+      found=$(kubectl get --raw "/api/v1/namespaces/$ns/pods/$pod:8080/proxy/metrics" 2>/dev/null | sed -n 's/^sartor_agent_apply_policy_installed //p' || true)
+      [ "$found" != "$1" ] || break
+      sleep 2
+    done
+    echo "$found"
+  }
+  expect "on: the agent accepts the policy" "$(accepted 1)" 1
+  sign_in_with "${apply[@]}" --set 'agent.apply.namespaces={shop}' --set agent.apply.readNodes=true
+  expect "one namespace: the agent accepts the policy" "$(accepted 1)" 1
+  expect "one namespace: agent may not resize pods in checkout" "$(allowed agent patch pods/resize. checkout)" false
+  expect "one namespace: agent may list nodes" "$(allowed agent list nodes.)" true
+  # An upgrade doesn't have to repair an edited object, but it creates a deleted one again.
+  quiet kubectl patch mutatingadmissionpolicybinding sartor-applied-resources --type json \
+    -p '[{"op": "add", "path": "/spec/matchResources/namespaceSelector/matchExpressions/0/values/-", "value": "apps"}]'
+  expect "an edited binding: the agent refuses it" "$(accepted 0)" 0
+  quiet kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding sartor-applied-resources
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --wait --timeout 4m
+  expect "after deleting both and an upgrade: the agent accepts the policy" "$(accepted 1)" 1
+  # As in "Turning changes without Git off" in the README. There is no token of a Git provider here.
+  invalid "turning it off and leaving server.gitWriteback on" "set server.gitWriteback.enabled=false too" --set agent.apply.enabled=false
+  expect "refused: the admission policy and its binding" "$(policies)" 2
+  expect "refused: agent may still resize pods in shop" "$(allowed agent patch pods/resize. shop)" true
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set agent.apply.enabled=false --set server.gitWriteback.enabled=false --wait --timeout 4m
+  expect "off again: no admission policy" "$(policies)" 0
+  expect "off again: agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  expect "off again: agent may not list nodes" "$(allowed agent list nodes.)" false
+  cluster_is connected
+  quiet kubectl delete namespace shop checkout
+fi
 
 step "without access to the cluster, as with Argo CD: a Job creates the Secrets"
 quiet helm uninstall sartor -n "$ns" --wait

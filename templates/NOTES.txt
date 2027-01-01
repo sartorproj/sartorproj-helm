@@ -25,11 +25,21 @@ Controller ({{ include "sartor.image" (dict "image" $c.image "ctx" $) }})
 
 Mode {{ $mode }}
 {{- if include "sartor.withDatabase" . }}
-  git write-back:    {{ if (.Values.server.gitWriteback).enabled }}ENABLED - the server opens pull requests (merge requests on GitLab) for all clusters with an agent{{ else }}disabled (recommend-only){{ end }}
+  git write-back:    {{ if (.Values.server.gitWriteback).enabled }}ENABLED - the server opens pull requests (merge requests on GitLab) for all clusters with an agent, and may let agents apply changes{{ else }}disabled (recommend-only){{ end }}
 {{- end }}
 {{- if include "sartor.agentEnabled" . }}
   OOM patching:      {{ if (.Values.agent.oomPatching).enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
   node collection:   {{ if (.Values.agent.collectNodes).enabled }}ENABLED - the agent sends nodes, pods, disruption budgets and volumes to the server, and changes nothing{{ else }}disabled{{ end }}
+  changes to pods:   {{ if (.Values.agent.apply).enabled }}ENABLED - after an approval, the agent changes CPU and memory of pods in {{ join ", " .Values.agent.apply.namespaces }}{{ else }}disabled{{ end }}
+{{- if (.Values.agent.apply).enabled }}
+                     A policy with applyWith: agent says for which workloads.
+{{- if eq $mode "agent" }} The server needs sign-in and --enable-git-writeback.{{ end }}
+{{- if not (or .Values.agent.apply.readNodes (.Values.agent.collectNodes).enabled) }}
+                     The agent can't see if a node has room, so running pods may not get more. See agent.apply.readNodes.
+{{- end }}
+                     To stop at once in a namespace, also without the server:
+                       kubectl patch appliedresources applied -n NAMESPACE --type merge -p '{"stopped":true,"stoppedBy":null}'
+{{- end }}
 {{- if (.Values.agent.record).changes }}
   change recording:  ENABLED - the agent sends what changed in the cluster{{ if .Values.agent.record.config }}, and which keys of ConfigMaps. It can read all ConfigMaps{{ end }}
 {{- end }}

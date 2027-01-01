@@ -199,11 +199,17 @@ the value out when it can hold a password.
 {{- fail (printf "metrics.credentialsSecret: the Secret %s needs the keys %s" . $keys) }}
 {{- end }}
 {{- end }}
-{{- $writes := or (and (include "sartor.controllerEnabled" .) .Values.controller.gitWriteback.enabled) (and (include "sartor.withDatabase" .) (.Values.server.gitWriteback).enabled) }}
-{{- if and $writes (not (($spec.gitProvider).secretRef).name) }}
+{{- /* Changes without Git need the flag of the server too, but no token. */}}
+{{- $applies := and (include "sartor.agentEnabled" .) (.Values.agent.apply).enabled }}
+{{- $server := and (include "sartor.withDatabase" .) (.Values.server.gitWriteback).enabled (not $applies) }}
+{{- if and (or $server (and (include "sartor.controllerEnabled" .) .Values.controller.gitWriteback.enabled)) (not (($spec.gitProvider).secretRef).name) }}
 {{- $name := include "sartor.git.secretName" . }}
 {{- if not ((lookup "v1" "Secret" $ns $name).data | default dict).token }}
-{{- fail (printf "pull requests need a token of your Git provider, in the key \"token\" of the Secret %s: kubectl create secret generic %s -n %s --from-literal=token=TOKEN. Or name another Secret in atelier.spec.gitProvider.secretRef.name" $name $name $ns) }}
+{{- $orOff := "" }}
+{{- if $server }}
+{{- $orOff = ". If you have no Git provider, for example because you are turning agent.apply off, set server.gitWriteback.enabled=false too, once every undo has finished" }}
+{{- end }}
+{{- fail (printf "pull requests need a token of your Git provider, in the key \"token\" of the Secret %s: kubectl create secret generic %s -n %s --from-literal=token=TOKEN. Or name another Secret in atelier.spec.gitProvider.secretRef.name%s" $name $name $ns $orOff) }}
 {{- end }}
 {{- end }}
 {{- end }}

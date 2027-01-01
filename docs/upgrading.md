@@ -1,5 +1,13 @@
 # Upgrading
 
+## From 0.3.14 to 0.3.15
+
+**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels, new optional fields in the CRDs, and the new CRD `appliedresources`. `--reuse-values` works.
+
+- New with `mode=all-in-one` and `agent`: [changes without Git](server-and-agents.md#changes-without-git), with `agent.apply`. They are off by default. An agent without them gets no new permission, and no admission policy is installed.
+
+**To go back to chart 0.3.14 or older**, [turn changes without Git off](server-and-agents.md#turning-changes-without-git-off) first. An older chart refuses the values in `agent.apply`.
+
 ## From 0.3.13 to 0.3.14
 
 **For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels. `--reuse-values` works.

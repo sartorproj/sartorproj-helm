@@ -27,6 +27,11 @@
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
 | `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](server-and-agents.md#what-keeps-nodes-running) | `false` |
 | `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
+| `agent.apply.enabled` | [Changes without Git](server-and-agents.md#changes-without-git), after an approval. Needs Kubernetes 1.36 or newer | `false` |
+| `agent.apply.namespaces` | `--apply-namespaces`: the only namespaces where the agent may change pods | `[]` |
+| `agent.apply.maxDecreasePercent` | `--apply-max-decrease-percent`: how much less one change can give a container, from `0` to `90` | `50` |
+| `agent.apply.floor` / `ceiling` | `--apply-floor` / `--apply-ceiling`: the least and the most a change can give a container, as `cpu` and `memory` | `{cpu: 10m, memory: 32Mi}` / `{}` |
+| `agent.apply.readNodes` | Let the agent `list` all nodes and pods, to see if a node has room | `false` |
 | `agent.forecast.enabled` | Lets KEDA [scale on a forecast](server-and-agents.md#scaling-on-a-forecast) (`--forecast-bind-address`) | `false` |
 | `agent.forecast.address` | Address for the ScaledObjects, if it isn't that of the Service `sartor-forecast` | `""` |
 | `agent.forecast.kedaNamespace` | Namespace of KEDA, whose pods may read the forecasts | `keda` |
@@ -74,7 +79,7 @@
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](configuration.md#gpus) nodes | `false` |
 | `server.publicUrl` | `--public-url`: address of the UI for links in messages about alerts. Empty uses `server.auth.publicURL`, if set. Only with `mode=all-in-one` and `server` | `""` |
 | `server.analysisInterval` | `--analysis-interval` (Go duration), only with `mode=all-in-one` and `server` | `6h` |
-| `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](server-and-agents.md#pull-requests) for all clusters with an agent, only with `mode=all-in-one` and `server` | `false` |
+| `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](server-and-agents.md#pull-requests) for all clusters with an agent, and also needed for [changes without Git](server-and-agents.md#changes-without-git). Only with `mode=all-in-one` and `server` | `false` |
 | `server.gitWriteback.prCheckInterval` | `--pr-check-interval` (Go duration, at least `1m`); empty uses the server's `5m` | `""` |
 | `server.agents.addresses` | `--agent-server-addresses`: shown to those who add a cluster with the API | `[]` |
 | `server.agents.caSecret` | Your own [certificate authority](server-and-agents.md#the-certificate-authority) for agents | `""` |
