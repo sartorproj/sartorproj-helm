@@ -672,7 +672,7 @@ It also needs:
 
 | Permission of the agent | Where |
 |---|---|
-| `list` pods, and `patch` `pods/resize`, which accepts nothing but CPU and memory | only `agent.apply.namespaces` |
+| `list` pods and events, and `patch` `pods/resize`, which accepts nothing but CPU and memory | only `agent.apply.namespaces` |
 | `create`, `get` and `update` its `AppliedResources` | only `agent.apply.namespaces` |
 | `list` and `watch` `AppliedResources`, and `get` the admission policy and its binding | the whole cluster |
 | `list` nodes and pods, only with `agent.apply.readNodes=true` | the whole cluster |

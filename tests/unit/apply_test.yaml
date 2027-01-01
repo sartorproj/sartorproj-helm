@@ -55,6 +55,7 @@ tests:
           path: rules
           value:
             - {apiGroups: [""], resources: [pods], verbs: [list]}
+            - {apiGroups: [""], resources: [events], verbs: [list]}
             - {apiGroups: [""], resources: [pods/resize], verbs: [patch]}
             - {apiGroups: [autoscaling.sartorproj.io], resources: [appliedresources], resourceNames: [applied], verbs: [get, update]}
             - {apiGroups: [autoscaling.sartorproj.io], resources: [appliedresources], verbs: [create]}
