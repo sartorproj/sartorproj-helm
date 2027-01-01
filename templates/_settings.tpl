@@ -196,7 +196,8 @@ the value out when it can hold a password.
 {{- fail (printf "metrics.credentialsSecret: the Secret %s needs the keys %s" . $keys) }}
 {{- end }}
 {{- end }}
-{{- $writes := or (and (include "sartor.controllerEnabled" .) .Values.controller.gitWriteback.enabled) (and (include "sartor.withDatabase" .) (.Values.server.gitWriteback).enabled) }}
+{{- /* Changes without Git need the flag of the server too, but no token. */}}
+{{- $writes := or (and (include "sartor.controllerEnabled" .) .Values.controller.gitWriteback.enabled) (and (include "sartor.withDatabase" .) (.Values.server.gitWriteback).enabled (not (.Values.agent.apply).enabled)) }}
 {{- if and $writes (not (($spec.gitProvider).secretRef).name) }}
 {{- $name := include "sartor.git.secretName" . }}
 {{- if not ((lookup "v1" "Secret" $ns $name).data | default dict).token }}
