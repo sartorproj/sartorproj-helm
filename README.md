@@ -34,7 +34,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 Sartor needs one thing from you: the address of your metrics. This installs the server, a database, the agent for this cluster and the UI, and shows what every workload could save. It only reads:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system --create-namespace --wait \
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait \
   --set mode=all-in-one \
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
@@ -139,7 +139,7 @@ With an [external database](#external-database), you only need the second one.
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -150,7 +150,9 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ## Upgrading
 
-### From 0.3.10 to 0.3.11
+### From 0.3.10 to 0.3.12
+
+There is no published 0.3.11.
 
 **Nothing has to be done**, except with `crds.install=false`: then apply `files/crds` yourself. `--reuse-values` works. With `mode=all-in-one` or `server`, the server (on Kubernetes 1.30 and later) and the UI restart once, and the new pods of the UI wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels, new optional fields in the CRDs, and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
 
@@ -159,7 +161,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
 - With these modes, the liveness probe of the UI is now a command of the chart. From `ui.livenessProbe`, only `httpGet.path` and the times still count. A `tcpSocket`, `exec` or `grpc` of your own is replaced.
 
-**To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`. If the upgrade to 0.3.11 itself fails, only use `helm rollback`, not an upgrade with the older chart.
+**To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`. If the upgrade to 0.3.12 itself fails, only use `helm rollback`, not an upgrade with the older chart.
 
 ### From 0.3.9 to 0.3.10
 
@@ -579,7 +581,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
@@ -725,7 +727,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
