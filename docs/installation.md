@@ -86,7 +86,7 @@ There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets any
 
 Workload `update`/`patch` and `pods` read are granted only when `controller.oomPatching.enabled=true`. `get`/`list`/`watch` on the Applications of `argoproj.io` are granted only when `argocd.enabled=true`, and `get` on the HelmReleases and Kustomizations of Flux only when `flux.enabled=true`, in the ClusterRole `<fullname>-flux-reader`.
 
-The server, when enabled, gets read-only access to Sartor CRs, `get` on Secrets in the release namespace, and get/list/watch/update/patch on Applications only when `argocd.enabled=true`, to sync and refresh them through its API v1.
+The server, when enabled, gets read-only access to Sartor CRs and `get` on Secrets in the release namespace.
 
 `server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, target kinds, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set. `server.autoDiscover.readNodes=true` adds `list` on nodes, always cluster-wide, in the ClusterRole `<fullname>-server-discovery-nodes`.
 

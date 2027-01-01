@@ -67,7 +67,7 @@
 | `atelier.name` / `atelier.spec` | Its name and spec | `default` / `{}` |
 | `targetKinds.presets.<name>.enabled` | Use a preset of [target kinds](configuration.md#target-kinds), and grant read access to its kinds | `true` |
 | `targetKinds.definitions` | Your own definitions (`--target-kinds-config`) | `[]` |
-| `argocd.enabled` | Let the controller read Argo CD Applications, and the server read, sync and refresh them | `false` |
+| `argocd.enabled` | Let the controller read Argo CD Applications | `false` |
 | `flux.enabled` | Read the HelmReleases and Kustomizations of [Flux](configuration.md#flux): grants `get`, and sets `spec.flux.enabled` in the Atelier | `false` |
 | `server.enabled` | Deploy the API server. Always on with `mode=all-in-one` and `server` | `false` |
 | `server.apiKeySecretName` | Secret with API keys (release namespace), in entries named `api-key` or `key-*`. Every key in it has the role `admin` and never expires. Without it the API is unauthenticated; `""` turns authentication off. See [API keys](sign-in.md#api-keys). | `sartor-api-keys` |

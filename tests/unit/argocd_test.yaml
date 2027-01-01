@@ -6,8 +6,9 @@ tests:
     documentIndex: 1 # the ClusterRole
     asserts:
       - contains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch]}}
-  - it: lets the server sync and refresh Applications, which its API v1 does
+  - it: gives the server no access to Applications
     template: server/rbac.yaml
     documentSelector: {path: kind, value: ClusterRole}
     asserts:
-      - contains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch, update, patch]}}
+      - notContains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch, update, patch]}}
+      - notContains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch]}}

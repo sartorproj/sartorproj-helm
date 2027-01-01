@@ -345,8 +345,7 @@ externalDatabase:
   caSecret: ""
 
 argocd:
-  # -- Grant read on argoproj.io Applications to the controller, and read, update and patch to the server, to sync and
-  # refresh them through its API v1.
+  # -- Grant read on argoproj.io Applications to the controller.
   # Only needed when an Atelier sets spec.argocd.enabled.
   enabled: false
 
