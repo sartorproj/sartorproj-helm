@@ -22,9 +22,9 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
-| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `af24c98`. To see, undo, pause and stop them in the UI, also the UI from commit `6b90660` |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `af24c98`. To see, undo, pause and stop them in the UI, also the UI image `6b90660` |
 | The [key of the UI](sign-in.md#the-key-of-the-ui) that the chart creates, or [Argo CD](installation.md#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
-| [Sign-in](sign-in.md#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
+| [Sign-in](sign-in.md#sign-in) with OIDC | `dc9580a`, and the UI image `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
 | Sign-in with [SCIM](sign-in.md#people-and-groups-over-scim) or for [MCP clients](sign-in.md#mcp-clients) | `efe506e`. The chart checks it |
 | Sign-in with [SAML](sign-in.md#saml) | `6d8e6e5`. The chart checks it |

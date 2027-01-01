@@ -778,7 +778,7 @@ agent:
   podLabels: {}
 
 ui:
-  # -- Deploy the web UI (github.com/sartorproj/sartor-ui). Requires the server.
+  # -- Deploy the web UI (github.com/sartorproj/sartor/tree/main/ui). Requires the server.
   enabled: false
   # -- Number of replicas
   replicaCount: 1
