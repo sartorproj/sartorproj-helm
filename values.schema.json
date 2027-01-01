@@ -726,6 +726,7 @@
           }
         },
         "collectKargo": { "$ref": "#/definitions/toggle" },
+        "drainNodes": { "$ref": "#/definitions/toggle" },
         "collectNodes": {
           "type": "object",
           "additionalProperties": false,

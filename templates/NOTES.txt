@@ -30,6 +30,7 @@ Mode {{ $mode }}
 {{- if include "sartor.agentEnabled" . }}
   OOM patching:      {{ if (.Values.agent.oomPatching).enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
   node collection:   {{ if (.Values.agent.collectNodes).enabled }}ENABLED - the agent sends nodes, pods, disruption budgets and volumes to the server, and changes nothing{{ else }}disabled{{ end }}
+  emptying nodes:    {{ if (.Values.agent.drainNodes).enabled }}ENABLED - the agent can cordon nodes and evict pods, once an admin turns it on for the cluster and somebody approves a plan{{ else }}disabled{{ end }}
   changes to pods:   {{ if (.Values.agent.apply).enabled }}ENABLED - after an approval, the agent changes CPU and memory of pods in {{ join ", " .Values.agent.apply.namespaces }}{{ else }}disabled{{ end }}
 {{- if (.Values.agent.apply).enabled }}
                      A policy with applyWith: agent says for which workloads.

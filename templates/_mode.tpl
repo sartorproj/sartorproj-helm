@@ -374,6 +374,9 @@ What agent.apply needs. The agent and the server check it themselves too.
 {{- if ($a.collectNodes).enabled }}
 - --collect-nodes=true
 {{- end }}
+{{- if ($a.drainNodes).enabled }}
+- --drain-nodes=true
+{{- end }}
 {{- if ($a.apply).enabled }}
 - --apply-namespaces={{ join "," $a.apply.namespaces }}
 {{- if hasKey $a.apply "maxDecreasePercent" }}
@@ -523,6 +526,9 @@ the other modes, so that going back only needs that one value.
 {{- if (.Values.agent.apply).enabled }}
 {{- include "sartor.agent.validateApply" . }}
 {{- end }}
+{{- if and (.Values.agent.drainNodes).enabled (not (.Values.agent.collectNodes).enabled) }}
+{{- fail "agent.drainNodes.enabled needs agent.collectNodes.enabled=true" }}
+{{- end }}
 {{- range .Values.agent.extraArgs }}
 {{- $flagName := include "sartor.flagName" . }}
 {{- if eq $flagName "enable-oom-patching" }}
@@ -534,7 +540,7 @@ the other modes, so that going back only needs that one value.
 {{- if hasPrefix "apply-" $flagName }}
 {{- fail (printf "agent.extraArgs must not set --%s; use agent.apply instead, which also grants the permissions" $flagName) }}
 {{- end }}
-{{- $granting := dict "record-changes" "agent.record.changes" "record-config" "agent.record.config" "allow-pod-logs" "agent.logs.enabled" "pod-log-namespaces" "agent.logs.namespaces" "collect-kargo" "agent.collectKargo.enabled" }}
+{{- $granting := dict "drain-nodes" "agent.drainNodes.enabled" "record-changes" "agent.record.changes" "record-config" "agent.record.config" "allow-pod-logs" "agent.logs.enabled" "pod-log-namespaces" "agent.logs.namespaces" "collect-kargo" "agent.collectKargo.enabled" }}
 {{- with get $granting $flagName }}
 {{- fail (printf "agent.extraArgs must not set --%s; use %s instead, which also grants the permissions" $flagName .) }}
 {{- end }}
@@ -702,7 +708,7 @@ the other modes, so that going back only needs that one value.
 {{- if ((.Values.agent).apply).enabled }}
 {{- fail "agent.apply.enabled has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" }}
 {{- end }}
-{{- range $path, $on := dict "agent.record.changes" ((.Values.agent).record).changes "agent.record.config" ((.Values.agent).record).config "agent.logs.enabled" ((.Values.agent).logs).enabled "agent.collectKargo.enabled" ((.Values.agent).collectKargo).enabled }}
+{{- range $path, $on := dict "agent.drainNodes.enabled" ((.Values.agent).drainNodes).enabled "agent.record.changes" ((.Values.agent).record).changes "agent.record.config" ((.Values.agent).record).config "agent.logs.enabled" ((.Values.agent).logs).enabled "agent.collectKargo.enabled" ((.Values.agent).collectKargo).enabled }}
 {{- if $on }}
 {{- fail (printf "%s has no effect without mode=all-in-one or mode=agent. Set the mode, or mode=controller to keep the setting without using it" $path) }}
 {{- end }}

@@ -654,6 +654,13 @@ agent:
       # -- Name of the Cluster Autoscaler's status, its --status-config-map-name
       name: cluster-autoscaler-status
 
+  drainNodes:
+    # -- Let the agent empty nodes, so that their autoscaler removes them (--drain-nodes). It still does nothing until an
+    # admin turns it on for the cluster in the API or the UI, and somebody approves each plan. Needs collectNodes.enabled.
+    # Also grants patch on nodes and create on pods/eviction in the whole cluster, and a Lease in kube-system. See
+    # "Emptying nodes" in the README before you turn this on or off.
+    enabled: false
+
   # Changes without Git. See "Changes without Git" in the README before you turn this on.
   apply:
     # -- Let the agent change the CPU and memory of running and new pods, after somebody has approved the change

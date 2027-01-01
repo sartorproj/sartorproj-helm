@@ -40,6 +40,7 @@ tests:
       postgresql.backup.enabled: true
       agent.oomPatching.enabled: true
       agent.collectNodes.enabled: true
+      agent.drainNodes.enabled: true
       agent.forecast: {enabled: true, measurePodStarts: true}
       agent.clickhouse.config: {url: "http://clickhouse:8123", preset: otel}
     templates: *new
@@ -695,6 +696,58 @@ tests:
       - hasDocuments: {count: 1}
       - isKind: {of: ServiceAccount}
 
+  - it: "can't empty nodes by default, also not when it collects them"
+    set: {agent.collectNodes.enabled: true}
+    templates: [agent/deployment.yaml, agent/rbac.yaml]
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --drain-nodes=true}
+        template: agent/deployment.yaml
+      - hasDocuments: {count: 9}
+        template: agent/rbac.yaml
+      - notContains: {path: rules, content: {apiGroups: [""], resources: [nodes], verbs: [patch]}, any: true}
+        template: agent/rbac.yaml
+        documentSelector: {path: metadata.name, value: sartor-agent, matchMany: true, skipEmptyTemplates: true}
+  - it: "empties nodes"
+    set: &drain {agent.collectNodes.enabled: true, agent.drainNodes.enabled: true}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --drain-nodes=true}
+      - contains: {path: "spec.template.spec.containers[0].env", content: {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}}
+  - it: "only lets the agent cordon and evict for it"
+    set: *drain
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 13}
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [nodes], verbs: [patch]}, {apiGroups: [""], resources: [pods/eviction], verbs: [create]}]}
+        documentIndex: 9
+      - equal: {path: roleRef.name, value: sartor-agent-drain}
+        documentIndex: 10
+      - equal: {path: metadata.namespace, value: kube-system}
+        documentIndex: 11
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [sartor-consolidation], verbs: [get, update]}
+            - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
+        documentIndex: 11
+      - equal: {path: metadata.namespace, value: kube-system}
+        documentIndex: 12
+  - it: "grants nothing for emptying nodes with rbac.create=false"
+    set: {agent.collectNodes.enabled: true, agent.drainNodes.enabled: true, rbac.create: false}
+    template: agent/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+  - it: "refuses to empty nodes without collecting them"
+    set: {agent.drainNodes.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.drainNodes.enabled needs agent.collectNodes.enabled"}
+  - it: "refuses the flag that empties nodes"
+    set: {agent.extraArgs: [--drain-nodes]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use agent.drainNodes.enabled instead"}
+
   - it: "serves no forecasts by default"
     template: agent/forecast.yaml
     asserts:
@@ -948,13 +1001,18 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "agent.collectNodes.enabled has no effect without mode"}
+  - it: "refuses to empty nodes without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", agent.drainNodes.enabled: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.drainNodes.enabled has no effect without mode"}
   - it: "refuses forecasts without a mode"
     set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", agent.forecast.measurePodStarts: true}
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "agent.forecast has no effect without mode"}
   - it: "works with the values of 0.3.7, as with --reuse-values"
-    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null, agent.apply: null, agent.forecast: null}
+    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null, agent.drainNodes: null, agent.apply: null, agent.forecast: null}
     templates: [server/deployment.yaml, agent/deployment.yaml, postgresql/statefulset.yaml]
     asserts:
       - hasDocuments: {count: 1}
