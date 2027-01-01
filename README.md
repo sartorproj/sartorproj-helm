@@ -185,10 +185,9 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.13 to 0.3.14
 
-**For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels and the CRD of the Atelier, which gets the optional `metricsSource.datadog`. `--reuse-values` works. There are two exceptions:
+**For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels. `--reuse-values` works.
 
-- **With `crds.install=false`:** apply `files/crds` yourself.
-- **A Secret in `integrations.existingSecret` that has only some of the keys that a tool needs now stops the upgrade.** An example is `SARTOR_SLACK_CHANNEL` without `SARTOR_SLACK_BOT_TOKEN`. It worked before: the server left the tool out and only logged it. Helm says which key is missing. Add it, or remove the other keys of that tool, which was off anyway.
+**The exception: a Secret in `integrations.existingSecret` that has only some of the keys that a tool needs now stops the upgrade.** An example is `SARTOR_SLACK_CHANNEL` without `SARTOR_SLACK_BOT_TOKEN`. It worked before: the server left the tool out and only logged it. Helm says which key is missing. Add it, or remove the other keys of that tool, which was off anyway.
 
 New, and all off by default:
 
@@ -208,6 +207,7 @@ There is no published 0.3.11.
 
 - New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, over OpenID Connect or [SAML](#saml), with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
 - With these modes, a pod of the server now waits five seconds before it stops, so that a restart loses no requests. That needs Kubernetes 1.30 or later. The restart of this upgrade can still lose some, because the old pods don't wait yet.
+- **If you use `helm template | kubectl apply`,** pass the version of your cluster, such as `--kube-version 1.29`. Without it, Helm renders for the version that it was built for. With a newer Helm on Kubernetes 1.29 or older, the API then refuses the Deployment of the server because of `preStop.sleep`. With an older Helm, such as 3.14, the server doesn't wait before it stops.
 - With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
 - With these modes, the liveness probe of the UI is now a command of the chart. From `ui.livenessProbe`, only `httpGet.path` and the times still count. A `tcpSocket`, `exec` or `grpc` of your own is replaced.
 
@@ -980,7 +980,8 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
    ```bash
    kubectl create job sartor-restore -n sartor-system --from=cronjob/sartor-postgresql-backup --dry-run=client -o yaml |
      kubectl set env --local -f - RESTORE=sartor-20261231T021700Z.dump -o yaml | kubectl create -f -
-   kubectl logs -n sartor-system job/sartor-restore -f --pod-running-timeout=5m   # ends with "Restored"
+   until [ -n "$(kubectl get -n sartor-system job/sartor-restore -o jsonpath='{.status.succeeded}{.status.failed}')" ]; do sleep 2; done
+   kubectl logs -n sartor-system job/sartor-restore   # says "Restored", or why it failed
    kubectl delete -n sartor-system job/sartor-restore
    ```
 
@@ -1330,7 +1331,11 @@ Set `server.auth.enabled=false`, or use `helm rollback`. The UI gets [a new key]
 
 #### When turning it on or off fails
 
-Until a new server is ready, the old one and the old UI go on as before: people can still sign in, or the UI still has its key. No new key is made while a server lets people sign in. Then do one of these:
+Until a new server is ready, the old one and the old UI go on as before: people can still sign in, or the UI still has its key. No new key is made while a server lets people sign in.
+
+**But the old servers already use changed settings.** They read the providers, the `adminGroup` and the other settings of sign-in again while they run. So if an upgrade fails that changes them, the new ones count within about two minutes, and a new `adminGroup` already makes its members admins. If you don't want that, go back at once.
+
+Do one of these:
 
 - **Upgrade again**, with the values from before or with corrected ones.
 - **Go back** with `helm rollback`. `helm upgrade --atomic` does that by itself.
