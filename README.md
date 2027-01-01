@@ -33,7 +33,7 @@ The UI has its own [API key](docs/sign-in.md#the-key-of-the-ui), which can only 
 ```bash
 KEY=$(kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name me --role viewer)
 kubectl port-forward -n sartor-system svc/sartor-server 8080 &
-curl -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
+curl --retry 5 --retry-connrefused -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
 ```
 
 **Then, as you need it:** [more clusters](docs/server-and-agents.md#another-cluster), [pull requests](docs/server-and-agents.md#pull-requests), [sign-in](docs/sign-in.md#sign-in), [integrations](docs/configuration.md#integrations), [Argo CD](docs/installation.md#argo-cd).
