@@ -92,12 +92,13 @@ jobs:
   install:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include: # the oldest and the newest Kubernetes version the chart is tested with
-          - {name: Install and upgrade on kind (Kubernetes 1.29), node: v1.29.14}
-          - {name: Install and upgrade on kind, node: v1.37.0}
+          - {name: Install on kind (Kubernetes 1.29), node: v1.29.14}
+          - {name: Install on kind (Kubernetes 1.37), node: v1.37.0}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -110,8 +111,11 @@ jobs:
       - name: Create cluster
         run: kind create cluster --image "kindest/node:${{ matrix.node }}" --wait 120s
 
-      - name: Install and upgrade
+      # The other parts take about an hour together, so install.yml runs them every night.
+      - name: Install, and check that it works
         run: tests/install.sh
+        env:
+          PARTS: smoke
 
   package:
     name: Test Chart Packaging

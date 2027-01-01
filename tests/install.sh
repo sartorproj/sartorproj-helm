@@ -11,7 +11,11 @@
 # the chart they are pulled from. NETWORK_POLICIES=false skips the check that needs
 # a network plugin with network policies. AGENT_IMAGE is the tag of server and agent
 # images that support mode=all-in-one, server and agent (defaults to SARTOR_COMMIT).
-# UI_IMAGE is the tag of the UI image for them, with the same default.
+# UI_IMAGE is the tag of the UI image for them, with the same default. CHECK_IMAGES=false
+# skips the check that the registry has these images, for images that you loaded into the cluster.
+#
+# PARTS are the parts to run, all by default: smoke is the short check of every pull request, and the
+# others run every night. Needs jq and GNU timeout, and docker for the check of the images.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,11 +30,37 @@ new_images=(--set-string "controller.image.tag=$image" --set-string "server.imag
 NETWORK_POLICIES=${NETWORK_POLICIES:-true}
 AGENT_IMAGE=${AGENT_IMAGE:-$image}
 UI_IMAGE=${UI_IMAGE:-$image}
+PARTS=${PARTS:-smoke controller all-in-one ui sign-in sign-in-failures}
+CHECK_IMAGES=${CHECK_IMAGES:-true}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings appliedresources)
 
-step() { printf '\n== %s\n' "$*"; }
+# Commands that never end would hide which check hangs, so each gets a limit that it doesn't reach
+# otherwise. Reaching it ends the test, also where a failure of the command is fine.
+limited() { # <seconds> <command>
+  local code=0
+  timeout --foreground "$@" || code=$?
+  [ "$code" != 124 ] || { echo "FAIL no end after $1 s: ${*:2}" | cut -c1-300 >&9; kill -TERM $$; exit 124; }
+  return "$code"
+}
+kubectl() {
+  case $1 in
+    delete | rollout | run | wait) limited 300 kubectl "$@" ;;
+    *) limited 60 kubectl "$@" ;;
+  esac
+}
+helm() { limited 900 helm "$@"; } # more than one --timeout: each hook has its own
+curl() { command curl --max-time 10 --retry-max-time 60 "$@"; }
+port_forward() { exec timeout --foreground 300 kubectl port-forward -n "$ns" "$@" >/dev/null 2>&1; } # for the background
+exec 9>&2
+
+section=
+step() {
+  [ -z "$section" ] || echo "     took $((SECONDS - section)) s"
+  section=$SECONDS
+  printf '\n== %s %s\n' "$(date -u +%T)" "$*"
+}
 expect() { # <what> <actual> <expected>
   if [ "$2" != "$3" ]; then
     printf 'FAIL %s\n  got:  %s\n  want: %s\n' "$1" "$2" "$3" >&2
@@ -66,9 +96,154 @@ permissions() {
     jq -cS '[.items[] | {kind, name: .metadata.name, rules, roleRef, subjects}]'
 }
 
+# What the cluster looks like when a check fails.
+state() {
+  local look=(timeout --foreground 20 kubectl) namespace pod
+  set +e
+  for namespace in "$ns" sartor-other apps; do
+    "${look[@]}" get namespace "$namespace" >/dev/null 2>&1 || continue
+    printf '\n-- %s: pods and Jobs\n' "$namespace"
+    "${look[@]}" get pods,jobs -n "$namespace" -o wide
+    printf '\n-- %s: last events\n' "$namespace"
+    "${look[@]}" get events -n "$namespace" --sort-by=.lastTimestamp | tail -n 25
+    for pod in $("${look[@]}" get pods -n "$namespace" -o name); do
+      printf '\n-- %s: log of %s\n' "$namespace" "$pod"
+      "${look[@]}" logs -n "$namespace" "$pod" --all-containers --prefix --tail=15
+    done
+  done
+  printf '\n-- releases\n'
+  timeout --foreground 20 helm list -a -A
+}
+failed() {
+  local line=${BASH_LINENO[-2]} # where the script called the function that failed
+  [ "$BASH_SUBSHELL" != 0 ] || echo "FAIL line $line: $(sed -n "${line}p" "$0" | cut -c1-300)" >&9
+}
+finish() {
+  local code=$?
+  trap - EXIT ERR
+  trap '' TERM
+  [ -z "${forward:-}" ] || kill "$forward" 2>/dev/null || true
+  rm -rf "$tmp"
+  [ "$code" = 0 ] || { printf '\nFAIL after %s s, at %s\n' "$((SECONDS - ${section:-0}))" "$(date -u +%T)"; state; } >&9 2>&1
+  exit "$code"
+}
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap finish EXIT
+trap 'exit 143' TERM
+set -E
+trap failed ERR
+
+if [ "$CHECK_IMAGES" = true ]; then
+  # Without it, Helm waits for pods that can't start, and then doesn't say why.
+  step "the registry has the images"
+  has_image() {
+    for _ in 1 2 3; do
+      if error=$(limited 60 docker manifest inspect "$1" 2>&1); then return; fi
+      sleep 2
+    done
+    return 1
+  }
+  for name in $(printf '%s\n' "sartor:$image" "sartor-server:$image" "sartor-server:$AGENT_IMAGE" "sartor-agent:$AGENT_IMAGE" "sartor-ui:$UI_IMAGE" | sort -u); do
+    has_image "ghcr.io/sartorproj/$name" || expect "ghcr.io/sartorproj/$name" "$error" "an image"
+    echo "ok   ghcr.io/sartorproj/$name"
+  done
+fi
 kubectl create namespace apps --dry-run=client -o yaml | quiet kubectl apply -f -
+
+revision() { helm list -n "$ns" -o json | jq -r '.[0].revision'; }
+invalid() { # <what> <message> <helm arguments>
+  if error=$(helm upgrade sartor "$CHART" -n "$ns" --reuse-values "${@:3}" 2>&1); then expect "$1" accepted refused; fi
+  grep -qF "$2" <<<"$error" || expect "$1" "$error" "$2"
+  echo "ok   $1 is refused"
+}
+fluxes=(helmreleases.helm.toolkit.fluxcd.io kustomizations.kustomize.toolkit.fluxcd.io)
+agent_images=(--set-string "server.image.tag=$AGENT_IMAGE" --set-string "agent.image.tag=$AGENT_IMAGE")
+secret() { kubectl get secret "$1" -n "$ns" -o "jsonpath={.data.$2}"; }
+sql() { kubectl exec -n "$ns" sartor-postgresql-0 -- psql -U sartor -d sartor -Atc "$1"; }
+server() { kubectl exec -n "$ns" deploy/sartor-server -- /server "$@"; }
+cluster_is() { # <state> [cluster]
+  for _ in $(seq 120); do
+    clusters=$(server clusters list 2>&1 || true)
+    if awk -v name="${2:-local}" -v state="$1" '$1 == name && $2 == state {found = 1} END {exit !found}' <<<"$clusters"; then
+      echo "ok   the cluster ${2:-local} is $1"
+      return
+    fi
+    sleep 2
+  done
+  kubectl logs -n "$ns" -l app.kubernetes.io/name=sartor-agent --tail=5 >&2 || true
+  expect "state of the cluster ${2:-local}" "$clusters" "$1"
+}
+running() { kubectl get pods -n "$ns" -l app.kubernetes.io/part-of=sartor -o name; kubectl get deploy -n "$ns" -o json | jq -r '.items[].spec.template.spec.containers[0].image'; }
+start=(--set mode=all-in-one --set metrics.url=http://metrics.apps.svc:9090 --set integrations.existingSecret=integrations "${agent_images[@]}")
+ui=(--set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE")
+usable() { sql "SELECT count(*) FROM api_keys WHERE name = 'ui' AND revoked_at IS NULL AND expires_at > now()"; }
+ui_answers() {
+  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
+  kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -O- http://127.0.0.1:5173/api/v2/clusters | jq -r '[.. | .name? | strings] | index("local") != null'
+}
+cookie=$(openssl rand -hex 32)
+recovery=$(openssl rand -hex 32)
+# Nothing answers there, which doesn't stop an upgrade. The recovery key begins a session without a provider.
+sign_in=("${ui[@]}" --set server.auth.enabled=true --set server.auth.publicURL=https://sartor.example.com --set server.auth.existingSecret=sign-in
+  --set server.auth.adminGroup.provider=main --set server.auth.adminGroup.id=admins
+  --set 'server.auth.providers[0].id=main' --set 'server.auth.providers[0].name=Example'
+  --set 'server.auth.providers[0].issuer=https://idp.invalid' --set 'server.auth.providers[0].clientID=sartor')
+sign_in_with() { quiet helm upgrade --install sartor "$CHART" -n "$ns" "${start[@]}" "$@" --wait --timeout 4m; }
+browser() { # <path> [wget arguments], through the UI as a browser on its page does
+  kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -S -O- --header 'Sec-Fetch-Site: same-origin' --header 'Sec-Fetch-Mode: cors' \
+    --header 'Origin: https://sartor.example.com' "${@:2}" "http://127.0.0.1:5173/api/v2$1" 2>&1 || true
+}
+signed_out() {
+  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
+  expect "$1: people can sign in" "$(browser /auth/session | grep -c '"enabled": *true')" 1
+  expect "$1: nobody gets in without it" "$(browser /clusters | grep -c '^ .* 401 ')" 1
+  expect "$1: usable keys of the UI" "$(usable)" 0
+  expect "$1: rights of the CronJob" "$(kubectl get cronjob/sartor-ui-key -n "$ns" -o 'jsonpath={.spec.jobTemplate.spec.template.spec.serviceAccountName} {.spec.jobTemplate.spec.template.spec.automountServiceAccountToken}')" "default false"
+}
+no_rights_left() { expect "$1: rights for the key" "$(kubectl get role,rolebinding,serviceaccount -n "$ns" -o name | grep sartor-ui-key || true)" ""; }
+# As a client without a session, a key, and the headers of a browser.
+without_credentials() { kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -S -O- http://127.0.0.1:5173/api/v2/clusters 2>&1 | grep -c '^ .* 401 ' || true; }
+fails() { # <what> <helm arguments>: the new server doesn't start
+  if helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${@:2}" --set 'server.extraArgs={--no-such-flag}' --wait --timeout 60s >/dev/null 2>&1; then
+    expect "$1" worked failed
+  fi
+  echo "ok   $1 fails"
+}
+# Without anything that another part left behind.
+new_namespace() {
+  reset
+  quiet kubectl delete namespace "$ns" --ignore-not-found --timeout=180s
+  quiet kubectl create namespace "$ns"
+  # Any Service will do: this is about the values, not about metrics.
+  kubectl create service clusterip metrics -n apps --tcp=9090:9090 --dry-run=client -o yaml | quiet kubectl apply -f -
+  quiet kubectl create secret generic integrations -n "$ns" --from-literal=SARTOR_EXAMPLE_TOKEN=x
+}
+
+# The parts don't need each other. Within one, each section needs those before it.
+part() { [[ " $PARTS " == *" $1 "* ]]; }
+
+if part smoke; then
+step "smoke: the controller with an Atelier"
+new_namespace
+quiet helm install sartor "$CHART" -n "$ns" -f "$here/values/clickhouse.yaml" "${new_images[@]}" --wait --timeout 3m
+expect "metrics source" "$(atelier '{.spec.metricsSource.type}/{.spec.metricsSource.clickhouse.preset}')" clickhouse/otel
+quiet kubectl wait atelier default --for=condition=SecretRefsValid --timeout=60s
+echo "ok   the controller reads the Atelier"
+
+step "smoke: the default images"
+reset
+quiet helm install sartor "$CHART" -n "$ns" --set server.enabled=true --set ui.enabled=true --wait --timeout 3m
+echo "ok   controller, server and UI are ready"
+
+step "smoke: all-in-one with the UI"
+new_namespace
+sign_in_with "${ui[@]}"
+cluster_is connected
+expect "the API answers the UI" "$(ui_answers)" true
+expect "the UI has a key" "$(usable)" 1
+fi
+
+if part controller; then
 reset
 
 step "first install with an Atelier"
@@ -246,7 +421,6 @@ expect "kinds without permission" "$(forbidden)" ""
 
 step "target kinds: a preset that is off, own definitions, and back"
 defaults=$(deployments)
-revision() { helm list -n "$ns" -o json | jq -r '.[0].revision'; }
 config() { kubectl get configmap sartor-target-kinds -n "$ns" -o json 2>/dev/null | jq -r '.data["config.yaml"]'; }
 before=$(revision)
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values -f "$here/values/target-kinds.yaml" "${new_images[@]}" --wait
@@ -264,11 +438,6 @@ expect "presets in the file" "$(config | grep -A9 '^presets:' | tr -d '\n')" "pr
 expect "components with the file" \
   "$(deployments | grep -o '"--target-kinds-config=/etc/sartor/target-kinds/config.yaml"' | wc -l | tr -d ' ')" 2
 
-invalid() { # <what> <message> <helm arguments>
-  if error=$(helm upgrade sartor "$CHART" -n "$ns" --reuse-values "${@:3}" 2>&1); then expect "$1" accepted refused; fi
-  grep -qF "$2" <<<"$error" || expect "$1" "$error" "$2"
-  echo "ok   $1 is refused"
-}
 now=$(revision)
 invalid "an unknown preset" "there is no such preset" --set targetKinds.presets.kafka.enabled=false
 invalid "an unknown field" "podspec" --set 'targetKinds.definitions[0].kinds[0].components[0].podspec=spec'
@@ -398,7 +567,6 @@ gitops() { # <what> <jq filter> <expected>, after a new analysis
   quiet kubectl wait tailoring example-web -n apps --for=jsonpath='{.status.gitOps.owners[0].name}'=web --timeout=90s
   expect "$1" "$(kubectl get tailoring example-web -n apps -o json | jq -r ".status.gitOps | $2")" "$3"
 }
-fluxes=(helmreleases.helm.toolkit.fluxcd.io kustomizations.kustomize.toolkit.fluxcd.io)
 expect "CRDs of Flux" "$(kubectl get crd "${fluxes[@]}" --ignore-not-found -o name)" ""
 for resource in "${fluxes[@]}"; do expect "off: controller may not get $resource" "$(allowed controller get "$resource")" false; done
 gitops "off: the owner is known, and nothing is read" '[.owners[0].tool, .note, .warnings] | tostring' '["flux",null,null]'
@@ -448,29 +616,16 @@ quiet kubectl delete atelier default
 
 quiet kubectl delete crd "${fluxes[@]}"
 quiet kubectl delete deployments,tailorings --all -n apps
+fi
 
+if part all-in-one; then
 step "all-in-one: upgrade from $WITHOUT_MODES, in a namespace with strict pod security"
 reset
+kubectl create namespace "$ns" --dry-run=client -o yaml | quiet kubectl apply -f -
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted --overwrite
 install_released "$WITHOUT_MODES" --set server.enabled=true
-agent_images=(--set-string "server.image.tag=$AGENT_IMAGE" --set-string "agent.image.tag=$AGENT_IMAGE")
 modes() { quiet helm upgrade --install sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@]}" --wait --timeout 3m "$@"; }
-secret() { kubectl get secret "$1" -n "$ns" -o "jsonpath={.data.$2}"; }
-sql() { kubectl exec -n "$ns" sartor-postgresql-0 -- psql -U sartor -d sartor -Atc "$1"; }
-server() { kubectl exec -n "$ns" deploy/sartor-server -- /server "$@"; }
 keys() { sql "SELECT string_agg(name, ' ') FROM api_keys WHERE role = 'viewer'"; }
-cluster_is() { # <state> [cluster]
-  for _ in $(seq 120); do
-    clusters=$(server clusters list 2>&1 || true)
-    if awk -v name="${2:-local}" -v state="$1" '$1 == name && $2 == state {found = 1} END {exit !found}' <<<"$clusters"; then
-      echo "ok   the cluster ${2:-local} is $1"
-      return
-    fi
-    sleep 2
-  done
-  kubectl logs -n "$ns" -l app.kubernetes.io/name=sartor-agent --tail=5 >&2 || true
-  expect "state of the cluster ${2:-local}" "$clusters" "$1"
-}
 status_of() { # <path> [key]
   curl -s -o /dev/null -w '%{http_code}' ${2:+-H "X-API-Key: $2"} "http://127.0.0.1:18080$1" || true
 }
@@ -507,9 +662,8 @@ if kubectl logs -n "$ns" deploy/sartor-agent | grep -i forbidden; then expect "p
 
 step "all-in-one: the API needs a key"
 key=$(server keys create --name first --role viewer 2>/dev/null)
-kubectl port-forward -n "$ns" svc/sartor-server 18080:8080 >/dev/null 2>&1 &
+port_forward svc/sartor-server 18080:8080 &
 forward=$!
-trap 'kill "$forward" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for _ in $(seq 30); do [ "$(status_of /healthz)" != 200 ] || break; sleep 1; done
 expect "without a key" "$(status_of /api/v2/clusters)" 401
 expect "with a key" "$(status_of /api/v2/clusters "$key")" 200
@@ -522,7 +676,7 @@ quiet kubectl delete secret ui-key -n "$ns"
 step "all-in-one: a stored webhook"
 admin=$(server keys create --name webhooks --role admin 2>/dev/null)
 webhook() { # <method> <path> [curl arguments]
-  kubectl port-forward -n "$ns" svc/sartor-server 18081:8080 >/dev/null 2>&1 &
+  port_forward svc/sartor-server 18081:8080 &
   local forward=$!
   curl -s --retry 30 --retry-delay 1 --retry-connrefused -X "$1" -H "X-API-Key: $admin" "${@:3}" "http://127.0.0.1:18081/api/v2/webhooks/$2" || true
   kill "$forward"
@@ -574,7 +728,6 @@ if [ "$NETWORK_POLICIES" = true ]; then
   reaches sartor-setup Succeeded
   reaches sartor-agent Failed
 fi
-running() { kubectl get pods -n "$ns" -l app.kubernetes.io/part-of=sartor -o name; kubectl get deploy -n "$ns" -o json | jq -r '.items[].spec.template.spec.containers[0].image'; }
 before=$(running)
 # This server has a database, but no agents.
 invalid "an image without agents" "pre-upgrade hooks failed" --set-string server.image.tag=4c7b08e --timeout 90s
@@ -817,7 +970,7 @@ if [ "$NETWORK_POLICIES" = true ]; then
   expect "a pod with the label of KEDA elsewhere" "$(answer default keda-operator "${forecast_of[@]}")" nothing
   agent=$(kubectl get pod -n "$ns" -l app.kubernetes.io/name=sartor-agent -o 'jsonpath={.items[0].status.podIP}')
   expect "the health port of the agent" "$(answer default other "$agent" 8081 /healthz)" ok
-  kubectl port-forward -n "$ns" deploy/sartor-agent 19095:9095 >/dev/null 2>&1 &
+  port_forward deploy/sartor-agent 19095:9095 &
   forward=$!
   expect "the agent has a port for metrics" "$(curl -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:19095/metrics || true)" 200
   kill "$forward"
@@ -832,14 +985,11 @@ quiet kubectl delete -n "$ns" -f "$here/external-database.yaml"
 quiet helm uninstall sartor -n "$ns" --wait
 quiet kubectl delete pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/own secret/external secret/webhook-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns"
 quiet kubectl label namespace "$ns" pod-security.kubernetes.io/enforce-
+fi
 
+if part ui; then
 step "quick start: one command with the address of the metrics, and an integration"
-reset
-quiet kubectl delete pvc/sartor-postgresql secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns" --ignore-not-found
-# Any Service will do: this is about the values, not about metrics.
-quiet kubectl create service clusterip metrics -n apps --tcp=9090:9090
-quiet kubectl create secret generic integrations -n "$ns" --from-literal=SARTOR_EXAMPLE_TOKEN=x
-start=(--set mode=all-in-one --set metrics.url=http://metrics.apps.svc:9090 --set integrations.existingSecret=integrations "${agent_images[@]}")
+new_namespace
 refused() { # <what> <message> <helm arguments>
   if error=$(helm install sartor "$CHART" -n "$ns" "${start[@]}" "${@:3}" 2>&1); then expect "$1" accepted refused; fi
   grep -qF "$2" <<<"$error" || expect "$1" "$error" "$2"
@@ -857,13 +1007,7 @@ expect "integrations" "$(kubectl get deploy sartor-server -n "$ns" -o 'jsonpath=
 cluster_is connected
 
 step "quick start: the UI gets a key, which is renewed and revoked"
-ui=(--set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE")
-usable() { sql "SELECT count(*) FROM api_keys WHERE name = 'ui' AND revoked_at IS NULL AND expires_at > now()"; }
 quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${ui[@]}" --wait --timeout 3m
-ui_answers() {
-  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
-  kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -O- http://127.0.0.1:5173/api/v2/clusters | jq -r '[.. | .name? | strings] | index("local") != null'
-}
 expect "the API answers the UI" "$(ui_answers)" true
 expect "the key can only read" "$(sql "SELECT role FROM api_keys WHERE name = 'ui'")" viewer
 first=$(secret sartor-ui-api-key api-key)
@@ -949,7 +1093,7 @@ for namespace in apps default; do
 done
 sleep 5
 operator=$(server keys create --name alerts --role operator 2>/dev/null)
-kubectl port-forward -n "$ns" svc/sartor-server 18082:8080 >/dev/null 2>&1 &
+port_forward svc/sartor-server 18082:8080 &
 forward=$!
 receive() { # <token> <namespace>
   jq -n --arg ns "$2" --arg pod "$(kubectl get pod -n "$2" -l app=talker -o 'jsonpath={.items[0].metadata.name}')" --arg now "$(date -u +%FT%TZ)" \
@@ -979,16 +1123,11 @@ quiet helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" --wait --timeout 3m
 agent_reads no no false false
 for namespace in apps default; do quiet kubectl delete deploy/talker -n "$namespace"; done
 quiet kubectl delete secret/half secret/alerts -n "$ns"
+fi
 
+if part sign-in; then
 step "sign-in: refused values, and settings that the Job refuses before anything changes"
-cookie=$(openssl rand -hex 32)
-recovery=$(openssl rand -hex 32)
-# Nothing answers there, which doesn't stop an upgrade. The recovery key begins a session without a provider.
-sign_in=("${ui[@]}" --set server.auth.enabled=true --set server.auth.publicURL=https://sartor.example.com --set server.auth.existingSecret=sign-in
-  --set server.auth.adminGroup.provider=main --set server.auth.adminGroup.id=admins
-  --set 'server.auth.providers[0].id=main' --set 'server.auth.providers[0].name=Example'
-  --set 'server.auth.providers[0].issuer=https://idp.invalid' --set 'server.auth.providers[0].clientID=sartor')
-sign_in_with() { quiet helm upgrade --install sartor "$CHART" -n "$ns" "${start[@]}" "$@" --wait --timeout 4m; }
+new_namespace
 sign_in_with "${ui[@]}"
 expect "the UI has a key" "$(usable)" 1
 now=$(revision)
@@ -1005,26 +1144,6 @@ expect "pods after the refused settings" "$(running)" "$before"
 expect "the key of the UI after them" "$(usable)/$(ui_answers)" 1/true
 
 step "sign-in: on, off, and back with a rollback"
-browser() { # <path> [wget arguments], through the UI as a browser on its page does
-  kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -S -O- --header 'Sec-Fetch-Site: same-origin' --header 'Sec-Fetch-Mode: cors' \
-    --header 'Origin: https://sartor.example.com' "${@:2}" "http://127.0.0.1:5173/api/v2$1" 2>&1 || true
-}
-signed_out() {
-  quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
-  expect "$1: people can sign in" "$(browser /auth/session | grep -c '"enabled": *true')" 1
-  expect "$1: nobody gets in without it" "$(browser /clusters | grep -c '^ .* 401 ')" 1
-  expect "$1: usable keys of the UI" "$(usable)" 0
-  expect "$1: rights of the CronJob" "$(kubectl get cronjob/sartor-ui-key -n "$ns" -o 'jsonpath={.spec.jobTemplate.spec.template.spec.serviceAccountName} {.spec.jobTemplate.spec.template.spec.automountServiceAccountToken}')" "default false"
-}
-no_rights_left() { expect "$1: rights for the key" "$(kubectl get role,rolebinding,serviceaccount -n "$ns" -o name | grep sartor-ui-key || true)" ""; }
-# As a client without a session, a key, and the headers of a browser.
-without_credentials() { kubectl exec -n "$ns" deploy/sartor-ui -c ui -- wget -q -S -O- http://127.0.0.1:5173/api/v2/clusters 2>&1 | grep -c '^ .* 401 ' || true; }
-fails() { # <what> <helm arguments>: the new server doesn't start
-  if helm upgrade sartor "$CHART" -n "$ns" "${start[@]}" "${@:2}" --set 'server.extraArgs={--no-such-flag}' --wait --timeout 60s >/dev/null 2>&1; then
-    expect "$1" worked failed
-  fi
-  echo "ok   $1 fails"
-}
 sign_in_with "${sign_in[@]}"
 signed_out "on"
 no_rights_left "on"
@@ -1040,39 +1159,6 @@ expect "off: the UI has a new key" "$(usable)/$(ui_answers)" 1/true
 quiet helm rollback sartor "$now" -n "$ns" --wait --timeout 4m
 signed_out "back"
 no_rights_left "back"
-
-step "sign-in: turning it off or on fails, and the values from before work again"
-fails "turning it off" "${ui[@]}"
-expect "people can still sign in" "$(browser /auth/session | grep -c '"enabled": *true')/$(usable)" 1/0
-fails "turning it off again" "${ui[@]}"
-sign_in_with "${sign_in[@]}"
-# Helm leaves the Role and the ServiceAccount of the failed upgrade behind, but no Job uses them.
-signed_out "on again"
-expect "on again: a client without a key" "$(without_credentials)" 1
-quiet kubectl create job late -n "$ns" --from=cronjob/sartor-ui-key
-quiet kubectl wait job/late -n "$ns" --for=condition=Complete --timeout=120s
-quiet kubectl delete job/late -n "$ns"
-expect "usable keys after the CronJob" "$(usable)" 0
-sign_in_with "${ui[@]}"
-expect "off: the UI has a key" "$(usable)/$(ui_answers)" 1/true
-fails "turning it on" "${sign_in[@]}"
-old=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=sartor-ui -o json |
-  jq -r '.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.name')
-quiet kubectl delete "pod/$old" -n "$ns"
-quiet kubectl wait deploy/sartor-ui -n "$ns" --for=condition=Available --timeout=60s
-expect "the UI from before restarts with its key" "$(usable)" 1
-sign_in_with "${ui[@]}"
-expect "off again: the UI has a key" "$(usable)/$(ui_answers)" 1/true
-fails "turning it on again" "${sign_in[@]}"
-quiet helm rollback sartor "$(($(revision) - 1))" -n "$ns" --wait --timeout 4m
-expect "a rollback: the UI has a key" "$(usable)/$(ui_answers)" 1/true
-sign_in_with "${sign_in[@]}"
-signed_out "on after all"
-no_rights_left "on after all"
-sign_in_with "${ui[@]}"
-quiet helm uninstall sartor -n "$ns" --wait
-sign_in_with "${sign_in[@]}"
-signed_out "a new install with the old database"
 
 step "changes without Git"
 policies() { kubectl get mutatingadmissionpolicies,mutatingadmissionpolicybindings -l app.kubernetes.io/part-of=sartor -o name | wc -l | tr -d ' '; }
@@ -1160,9 +1246,50 @@ grep -q "with the encryption key is gone" <<<"$(kubectl logs -n "$ns" job/sartor
 expect "no new key for a lost one" "$(kubectl get secret sartor-encryption-key -n "$ns" --ignore-not-found -o name)" ""
 KUBECONFIG=/dev/null helm template sartor "$CHART" -n "$ns" "${start[@]}" -s templates/server/prepare.yaml 2>/dev/null | quiet kubectl delete -n "$ns" --ignore-not-found -f -
 quiet kubectl create secret generic sartor-encryption-key -n "$ns" --from-literal=key=x
+fi
 
-quiet kubectl delete service/metrics -n apps
+if part sign-in-failures; then
+step "sign-in: turning it off or on fails, and the values from before work again"
+new_namespace
+quiet kubectl create secret generic sign-in -n "$ns" --from-literal=main-client-secret=x --from-literal=cookie-key="$cookie" --from-literal=recovery-key="$recovery"
+sign_in_with "${ui[@]}"
+sign_in_with "${sign_in[@]}"
+fails "turning it off" "${ui[@]}"
+expect "people can still sign in" "$(browser /auth/session | grep -c '"enabled": *true')/$(usable)" 1/0
+fails "turning it off again" "${ui[@]}"
+sign_in_with "${sign_in[@]}"
+# Helm leaves the Role and the ServiceAccount of the failed upgrade behind, but no Job uses them.
+signed_out "on again"
+expect "on again: a client without a key" "$(without_credentials)" 1
+quiet kubectl create job late -n "$ns" --from=cronjob/sartor-ui-key
+quiet kubectl wait job/late -n "$ns" --for=condition=Complete --timeout=120s
+quiet kubectl delete job/late -n "$ns"
+expect "usable keys after the CronJob" "$(usable)" 0
+sign_in_with "${ui[@]}"
+expect "off: the UI has a key" "$(usable)/$(ui_answers)" 1/true
+fails "turning it on" "${sign_in[@]}"
+old=$(kubectl get pods -n "$ns" -l app.kubernetes.io/name=sartor-ui -o json |
+  jq -r '.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.name')
+quiet kubectl delete "pod/$old" -n "$ns"
+quiet kubectl wait deploy/sartor-ui -n "$ns" --for=condition=Available --timeout=60s
+expect "the UI from before restarts with its key" "$(usable)" 1
+sign_in_with "${ui[@]}"
+expect "off again: the UI has a key" "$(usable)/$(ui_answers)" 1/true
+fails "turning it on again" "${sign_in[@]}"
+quiet helm rollback sartor "$(($(revision) - 1))" -n "$ns" --wait --timeout 4m
+expect "a rollback: the UI has a key" "$(usable)/$(ui_answers)" 1/true
+sign_in_with "${sign_in[@]}"
+signed_out "on after all"
+no_rights_left "on after all"
+sign_in_with "${ui[@]}"
+quiet helm uninstall sartor -n "$ns" --wait
+sign_in_with "${sign_in[@]}"
+signed_out "a new install with the old database"
+fi
+
+quiet kubectl delete service/metrics -n apps --ignore-not-found
 quiet kubectl delete secret/integrations secret/sign-in secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity -n "$ns" --ignore-not-found
 reset
+echo "     took $((SECONDS - section)) s"
 echo
 echo "All checks passed."
