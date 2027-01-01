@@ -656,9 +656,10 @@ agent:
 
   # Changes without Git. See "Changes without Git" in the README before you turn this on.
   apply:
-    # -- Let the agent change the CPU and memory of running and new pods, after somebody has approved the change
-    # (--apply-namespaces). Needs Kubernetes 1.36 or newer, and a server with sign-in and server.gitWriteback.enabled. Also
-    # installs an admission policy for new pods, and grants the agent to resize pods in these namespaces.
+    # -- Let the agent change the CPU and memory of pods, after somebody has approved the change or where a policy has
+    # applyAutomatically (--apply-namespaces). Needs a server with sign-in and server.gitWriteback.enabled, and a cluster
+    # that can resize pods, by default from Kubernetes 1.33. Grants the agent to resize pods in these namespaces. Also
+    # installs an admission policy for new pods where the cluster has MutatingAdmissionPolicy in v1, by default from 1.36.
     enabled: false
     # -- The only namespaces in which the agent may do that. They have to exist. Its own and kube-* are refused.
     namespaces: []

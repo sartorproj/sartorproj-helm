@@ -85,7 +85,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.18 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
@@ -142,7 +142,7 @@ The server then opens pull requests, or merge requests on [GitLab](configuration
 
 ## Changes without Git
 
-An agent can change the CPU and memory of pods itself, without a pull request and without a restart, after somebody has approved the change. **This is off by default,** and while it's off, the agent has no permission to change a pod. In the release that runs the agent of the cluster:
+An agent can change the CPU and memory of pods itself, without a pull request and without a restart, after somebody has approved the change or where a policy allows it without an approval. **This is off by default,** and while it's off, the agent has no permission to change a pod. In the release that runs the agent of the cluster:
 
 ```yaml
 agent:
@@ -158,9 +158,10 @@ server:                 # only with mode=all-in-one
 
 It also needs:
 
-- **Kubernetes 1.36 or newer.** The chart refuses an older one. Without a cluster, `helm template` needs `--kube-version`.
+- **A cluster that can resize pods,** by default from Kubernetes 1.33. The agent asks the cluster, and the page of the cluster in the UI says what it found. On an older one the chart installs, and changes go through Git as before.
+- **For new pods to start with the values, `MutatingAdmissionPolicy` in `admissionregistration.k8s.io/v1`,** by default from Kubernetes 1.36. Without it, the agent changes each new pod once it has started, and can't give pods less memory. [What the cluster has to support](https://github.com/sartorproj/sartor/blob/main/docs/agent.md#what-the-cluster-has-to-support) in sartor has the details. If you render the chart without a cluster, pass its version with `--kube-version`: the chart then adds the admission policy from 1.36 on. **After you update a cluster to 1.36, run `helm upgrade` again.** Until then the agent changes nothing, because the admission policy is missing.
 - **[Sign-in](sign-in.md#sign-in), and somebody who may approve:** a person with the role `approver` or `admin` for these namespaces. With `mode=agent` the chart can't see the settings of the server, so check there that sign-in and `server.gitWriteback.enabled` are on.
-- **A policy with `"applyWith": "agent"`** for the workloads. Without one, nothing is changed. [Changes without Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#changes-without-git) in sartor has an example.
+- **A policy with `"applyWith": "agent"`** for the workloads. Without one, nothing is changed. [Changes without Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#changes-without-git) in sartor has an example. With [`applyAutomatically`](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#without-an-approval) in it too, nobody has to approve what Sartor recommends. That is off by default.
 - **The namespaces have to exist** before every install and upgrade. Before you delete one, remove it from the list and upgrade. Otherwise every later upgrade fails with `namespaces "shop" not found`, also one that is about something else.
 
 It needs no Git provider and no token. With `mode=server`, `metrics.url` and only agents of other clusters that make such changes, the chart can't know that and asks for the token of a Git provider. Set `atelier.spec.gitProvider.secretRef.name=sartor-git` then. The Secret doesn't have to exist until you want pull requests.
@@ -168,13 +169,13 @@ It needs no Git provider and no token. With `mode=server`, `metrics.url` and onl
 **What changes for you as an operator:**
 
 - **Git and the cluster differ.** The Deployment, StatefulSet or DaemonSet is never edited, so Argo CD and Flux show no difference. `kubectl get pod` shows other values than the workload. If the workload gets other values, for example from Git, those win.
-- **The chart installs an admission policy,** `sartor-applied-resources`. It gives new pods in these namespaces the approved values, also while the agent and the server are away. If the policy fails, pods start with the values of their workload. There is one for each cluster, so only one release in a cluster can turn this on. Don't edit it or its binding: the agent changes nothing while they differ from those in the chart. An upgrade alone may not repair them. Delete both, and then run `helm upgrade` with your values again. Until then, new pods get the values of their workload:
+- **The chart installs an admission policy** where the cluster supports it, `sartor-applied-resources`. It gives new pods in these namespaces the approved values, also while the agent and the server are away. If the policy fails, pods start with the values of their workload. There is one for each cluster, so only one release in a cluster can turn this on. Don't edit it or its binding: the agent changes nothing while they differ from those in the chart. An upgrade alone may not repair them. Delete both, and then run `helm upgrade` with your values again. Until then, new pods get the values of their workload:
 
   ```bash
   kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding sartor-applied-resources
   ```
 
-- **The agent gets new permissions,** see below. It changes CPU and memory only within its own limits, `maxDecreasePercent`, `floor` and `ceiling`, whatever the server says. It has to trust the server that somebody approved. So only name namespaces where you would accept wrong values within these limits.
+- **The agent gets new permissions,** see below. It changes CPU and memory only within its own limits, `maxDecreasePercent`, `floor` and `ceiling`, whatever the server says. It has to trust the server that somebody approved, or that a policy allows the change without that. So only name namespaces where you would accept wrong values within these limits.
 - **It undoes a change by itself** when pods get worse, without asking again.
 - **Each of these namespaces gets an object `AppliedResources`** with the name `applied`. It shows what was changed, and why some pods don't have the values yet: `kubectl get appliedresources applied -n shop -o yaml`.
 
@@ -410,7 +411,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.18 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.

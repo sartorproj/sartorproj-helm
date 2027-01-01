@@ -1165,7 +1165,15 @@ policies() { kubectl get mutatingadmissionpolicies,mutatingadmissionpolicybindin
 apply=("${sign_in[@]}" --set server.gitWriteback.enabled=true --set agent.apply.enabled=true --set 'agent.apply.namespaces={shop,checkout}'
   --set 'agent.extraArgs={--metrics-bind-address=:8080,--metrics-secure=false}')
 if [ "$(kubectl version -o json | jq '.serverVersion.minor | gsub("[^0-9]"; "") | tonumber')" -lt 36 ]; then
-  invalid "an older Kubernetes" "agent.apply.enabled needs Kubernetes 1.36 or newer" "${apply[@]}"
+  for namespace in shop checkout; do quiet kubectl create namespace "$namespace"; done
+  sign_in_with "${apply[@]}"
+  expect "an older Kubernetes: no admission policy" "$(policies 2>/dev/null)" 0
+  expect "an older Kubernetes: agent may resize pods only where it is on" \
+    "$(allowed agent patch pods/resize. shop)/$(allowed agent patch pods/resize. apps)" true/false
+  cluster_is connected
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set agent.apply.enabled=false --set server.gitWriteback.enabled=false --wait --timeout 4m
+  expect "an older Kubernetes, off again: agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  quiet kubectl delete namespace shop checkout
 else
   invalid "a server where nobody can sign in" "agent.apply.enabled needs server.auth.enabled=true" "${apply[@]}" --set server.auth.enabled=false
   for namespace in shop checkout; do quiet kubectl create namespace "$namespace"; done

@@ -325,16 +325,24 @@ What agent.apply needs. The agent and the server check it themselves too.
 {{- fail (printf "agent.apply.namespaces must not have %s: the agent never changes pods in kube-* or in its own namespace" .) }}
 {{- end }}
 {{- end }}
-{{- if semverCompare "<1.36.0-0" .Capabilities.KubeVersion.Version }}
-{{- fail (printf "agent.apply.enabled needs Kubernetes 1.36 or newer, and this is %s. If you render the chart without a cluster, pass its version with --kube-version" .Capabilities.KubeVersion.Version) }}
-{{- end }}
 {{- if include "sartor.withDatabase" . }}
 {{- if not (include "sartor.signIn" .) }}
-{{- fail "agent.apply.enabled needs server.auth.enabled=true: somebody has to approve every change, and only people who sign in can do that. See \"Sign-in\" in the README" }}
+{{- fail "agent.apply.enabled needs server.auth.enabled=true: only people who sign in can approve, undo and stop changes. See \"Sign-in\" in the README" }}
 {{- end }}
 {{- if not (.Values.server.gitWriteback).enabled }}
 {{- fail "agent.apply.enabled needs server.gitWriteback.enabled=true, which lets the server make changes at all, also those without Git" }}
 {{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Whether the cluster has MutatingAdmissionPolicy in v1. A cluster lists its kinds, so that counts. Without a cluster Helm
+knows no kinds, and only the version is left: the API is on by default from 1.36.
+*/}}
+{{- define "sartor.agent.policyForNewPods" -}}
+{{- if .Capabilities.APIVersions.Has "v1/Pod" }}
+{{- if .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/MutatingAdmissionPolicy" }}true{{ end }}
+{{- else if semverCompare ">=1.36.0-0" .Capabilities.KubeVersion.Version }}true
 {{- end }}
 {{- end }}
 
