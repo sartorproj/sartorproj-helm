@@ -1,0 +1,24 @@
+# People sign in with an identity provider, so the UI has no API key.
+mode: all-in-one
+metrics: {url: "http://prometheus.monitoring.svc:9090"}
+server:
+  image: {tag: main}
+  autoDiscover: {enabled: true}
+  auth:
+    enabled: true
+    publicURL: https://sartor.example.com
+    existingSecret: sartor-auth
+    caSecret: idp-ca
+    adminGroup: {provider: main, id: platform-admins}
+    providers:
+      - {id: main, name: Example SSO, issuer: "https://idp.example.com", clientID: sartor}
+  audit: {retention: 90d}
+agent:
+  image: {tag: main}
+ui:
+  enabled: true
+  image: {tag: main}
+  ingress:
+    enabled: true
+    hosts:
+      - {host: sartor.example.com, paths: [{path: /, pathType: Prefix}]}

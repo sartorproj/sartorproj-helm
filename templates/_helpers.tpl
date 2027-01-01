@@ -144,16 +144,16 @@ so the default upstream is the fully qualified server Service.
 {{- .Values.ui.apiUrl | default (printf "http://%s.%s.svc.%s:%d" (include "sartor.server.fullname" .) (include "sartor.namespace" .) .Values.clusterDomain (int .Values.server.service.port)) }}
 {{- end }}
 
+{{- define "sartor.ui.generatedKeySecretName" -}}
+{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
+{{- end }}
+
 {{- define "sartor.ui.apiKeySecretName" -}}
 {{- if .Values.ui.apiKey.existingSecret }}
 {{- .Values.ui.apiKey.existingSecret }}
 {{- else if or .Values.ui.apiKey.value (include "sartor.ui.generatesKey" .) }}
 {{- include "sartor.ui.generatedKeySecretName" . }}
 {{- end }}
-{{- end }}
-
-{{- define "sartor.ui.generatedKeySecretName" -}}
-{{- printf "%s-api-key" (include "sartor.ui.fullname" .) }}
 {{- end }}
 
 {{- define "sartor.ui.apiKeySecretKey" -}}
@@ -227,6 +227,7 @@ because an older server exits on an unknown flag.
 {{- with ($s.webhooks).deniedNetworks }}
 - --webhook-denied-networks={{ join "," . }}
 {{- end }}
+{{- include "sartor.signIn.args" . }}
 {{- end }}
 {{- if $d.enabled }}
 - --auto-discover=true
@@ -424,6 +425,7 @@ Validate value combinations that the schema cannot express.
 */}}
 {{- define "sartor.validate" -}}
 {{- include "sartor.validateMode" . }}
+{{- include "sartor.validateSignIn" . }}
 {{- include "sartor.validateSettings" . }}
 {{- if and (gt (int .Values.controller.replicaCount) 1) (not .Values.controller.leaderElection.enabled) }}
 {{- fail "controller.replicaCount > 1 requires controller.leaderElection.enabled=true" }}

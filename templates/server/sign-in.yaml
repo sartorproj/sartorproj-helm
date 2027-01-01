@@ -1,0 +1,12 @@
+{{- if and (include "sartor.signIn" .) (include "sartor.withDatabase" .) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sartor.signIn.configMapName" . }}
+  namespace: {{ include "sartor.namespace" . }}
+  labels:
+    {{- include "sartor.server.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "sartor.signIn.config" . | nindent 4 }}
+{{- end }}
