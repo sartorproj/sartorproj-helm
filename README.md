@@ -4,7 +4,7 @@ Helm chart for [Sartor](https://github.com/sartorproj/sartor), a Kubernetes cont
 
 The chart installs:
 
-- **CRDs**: Atelier (cluster-scoped), FitProfile and Tailoring, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`; `files/crds/SARTOR_COMMIT` names the commit).
+- **CRDs**: Atelier (cluster-scoped), FitProfile, Tailoring and AppliedResources, rendered from `files/crds` (copied verbatim from `sartorproj/sartor` `config/crd/bases`; `files/crds/SARTOR_COMMIT` names the commit).
 - **Read access to [target kinds](#target-kinds)**, such as Argo Rollouts, CronJobs and the resources of common operators.
 - **Controller** (`ghcr.io/sartorproj/sartor`): on, except with the modes below.
 - **API server** (`ghcr.io/sartorproj/sartor-server`): optional, off by default.
@@ -23,7 +23,7 @@ A default install is **recommend-only**: the controller analyses workloads and r
 | `controller.gitWriteback.trackPullRequests` | `--track-pull-requests` | same as `gitWriteback.enabled` | Read from the git provider whether Sartor's pull requests were merged or closed | none |
 | `controller.analysisInterval` | `--analysis-interval` | `6h` | How often a Tailoring is re-analysed | - |
 
-The modes with a [server and agents](#server-and-agents) only recommend by default too, and have their own values: `server.gitWriteback.enabled` and `agent.oomPatching.enabled`.
+The modes with a [server and agents](#server-and-agents) only recommend by default too, and have their own values: `server.gitWriteback.enabled`, `agent.oomPatching.enabled` and, for [changes without Git](#changes-without-git), `agent.apply.enabled`.
 
 The flags are always rendered explicitly, except `--track-pull-requests`, which is only passed when its value is set. `controller.extraArgs` cannot override them; the chart fails to render instead.
 
@@ -34,7 +34,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 Sartor needs one thing from you: the address of your metrics. This installs the server, a database, the agent for this cluster and the UI, and shows what every workload could save. It only reads:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.14 -n sartor-system --create-namespace --wait \
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.15 -n sartor-system --create-namespace --wait \
   --set mode=all-in-one \
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
@@ -172,7 +172,7 @@ With an [external database](#external-database), you only need the second one.
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.14 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.15 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](#atelier).
@@ -182,6 +182,14 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 **With a ResourceQuota in the namespace:** every container has CPU and memory requests and a memory limit. Only the agent has no CPU limit, so if the quota has `limits.cpu`, set `agent.resources.limits.cpu`, for example to `500m`, or have a LimitRange with a default. Otherwise the agent never starts. Leave room for the Jobs and for a second pod of each Deployment during an upgrade.
 
 ## Upgrading
+
+### From 0.3.14 to 0.3.15
+
+**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels, new optional fields in the CRDs, and the new CRD `appliedresources`. `--reuse-values` works.
+
+- New with `mode=all-in-one` and `agent`: [changes without Git](#changes-without-git), with `agent.apply`. They are off by default. An agent without them gets no new permission, and no admission policy is installed.
+
+**To go back to chart 0.3.14 or older**, [turn changes without Git off](#turning-changes-without-git-off) first. An older chart refuses the values in `agent.apply`.
 
 ### From 0.3.13 to 0.3.14
 
@@ -588,7 +596,7 @@ All rules are in [the documentation of Sartor](https://github.com/sartorproj/sar
 
 An agent sends the server what it needs to know about the workloads of its cluster, over a connection that it opens itself. The database keeps the history of recommendations and changes for 400 days, and API keys with roles. **The server analyses the Tailorings of all clusters with an agent**, every `server.analysisInterval` (`6h`), and the agent writes a short form of the result into `status.summary` of each. The controller doesn't run in these modes.
 
-**By default it only recommends.** Turn on [pull requests](#pull-requests) and `agent.oomPatching.enabled` separately. The values of the controller for this, `controller.gitWriteback.enabled` and `controller.oomPatching.enabled`, have to be off.
+**By default it only recommends.** Turn on [pull requests](#pull-requests), [changes without Git](#changes-without-git) and `agent.oomPatching.enabled` separately. The values of the controller for this, `controller.gitWriteback.enabled` and `controller.oomPatching.enabled`, have to be off.
 
 If the controller runs in your cluster now, see [From the controller to the server](#from-the-controller-to-the-server).
 
@@ -601,6 +609,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | the one in `files/crds/SARTOR_COMMIT`. To see, undo, pause and stop them in the UI, also the UI from commit `6b90660` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 | [Sign-in](#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
@@ -666,7 +675,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.14 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.15 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
@@ -721,6 +730,73 @@ The server then opens pull requests, or merge requests on [GitLab](#gitlab), for
 - **To leave out some workloads or clusters**, use a policy with `"mode": "recommend"`, `spec.paused`, or the annotation `sartor.sartorproj.io/write-back: disabled` on the workload or its namespace. [Who may write to Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#who-may-write-to-git) in sartor has the rules.
 - **The state** of each pull request is in the API under `/api/v2/changes`, up to whether the workload behaves well afterwards.
 - `server.extraArgs: ["--mcp-allow-writes"]` also lets MCP clients with the role `operator` open them. The chart refuses it while `server.gitWriteback.enabled` is off.
+- **[Changes without Git](#changes-without-git) need `server.gitWriteback.enabled` too**, also when no Git provider is set up. Despite its name, it lets the server make changes at all.
+
+### Changes without Git
+
+An agent can change the CPU and memory of pods itself, without a pull request and without a restart, after somebody has approved the change. **This is off by default,** and while it's off, the agent has no permission to change a pod. In the release that runs the agent of the cluster:
+
+```yaml
+agent:
+  apply:
+    enabled: true
+    namespaces: [shop, checkout]
+server:                 # only with mode=all-in-one
+  gitWriteback:
+    enabled: true
+  auth:
+    enabled: true       # and an identity provider, see "Sign-in"
+```
+
+It also needs:
+
+- **Kubernetes 1.36 or newer.** The chart refuses an older one. Without a cluster, `helm template` needs `--kube-version`.
+- **[Sign-in](#sign-in), and somebody who may approve:** a person with the role `approver` or `admin` for these namespaces. With `mode=agent` the chart can't see the settings of the server, so check there that sign-in and `server.gitWriteback.enabled` are on.
+- **A policy with `"applyWith": "agent"`** for the workloads. Without one, nothing is changed. [Changes without Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#changes-without-git) in sartor has an example.
+- **The namespaces have to exist** before every install and upgrade. Before you delete one, remove it from the list and upgrade. Otherwise every later upgrade fails with `namespaces "shop" not found`, also one that is about something else.
+
+It needs no Git provider and no token. With `mode=server`, `metrics.url` and only agents of other clusters that make such changes, the chart can't know that and asks for the token of a Git provider. Set `atelier.spec.gitProvider.secretRef.name=sartor-git` then. The Secret doesn't have to exist until you want pull requests.
+
+**What changes for you as an operator:**
+
+- **Git and the cluster differ.** The Deployment, StatefulSet or DaemonSet is never edited, so Argo CD and Flux show no difference. `kubectl get pod` shows other values than the workload. If the workload gets other values, for example from Git, those win.
+- **The chart installs an admission policy,** `sartor-applied-resources`. It gives new pods in these namespaces the approved values, also while the agent and the server are away. If the policy fails, pods start with the values of their workload. There is one for each cluster, so only one release in a cluster can turn this on. Don't edit it or its binding: the agent changes nothing while they differ from those in the chart. An upgrade alone may not repair them. Delete both, and then run `helm upgrade` with your values again. Until then, new pods get the values of their workload:
+
+  ```bash
+  kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding sartor-applied-resources
+  ```
+
+- **The agent gets new permissions,** see below. It changes CPU and memory only within its own limits, `maxDecreasePercent`, `floor` and `ceiling`, whatever the server says. It has to trust the server that somebody approved. So only name namespaces where you would accept wrong values within these limits.
+- **It undoes a change by itself** when pods get worse, without asking again.
+- **Each of these namespaces gets an object `AppliedResources`** with the name `applied`. It shows what was changed, and why some pods don't have the values yet: `kubectl get appliedresources applied -n shop -o yaml`.
+
+| Permission of the agent | Where |
+|---|---|
+| `list` pods and events, and `patch` `pods/resize`, which accepts nothing but CPU and memory | only `agent.apply.namespaces` |
+| `create`, `get` and `update` its `AppliedResources` | only `agent.apply.namespaces` |
+| `list` and `watch` `AppliedResources`, and `get` the admission policy and its binding | the whole cluster |
+| `list` nodes and pods, only with `agent.apply.readNodes=true` | the whole cluster |
+
+**Room on the nodes.** To give running pods more, the agent has to know if their node has room, and for that it must be able to list all nodes and pods. That is wider than the rest, so it's a separate setting, `agent.apply.readNodes`. `agent.collectNodes.enabled` grants the same. Without it, the agent only tries up to Kubernetes 1.37, and takes the values back if there is no room. From 1.38 on, it doesn't raise the requests of running pods at all. New pods get the values anyway. The notice `NodesNotReadable` in the UI and in `AppliedResources` says so.
+
+**To stop at once** in a namespace, also when the server or the agent is away:
+
+```bash
+kubectl patch appliedresources applied -n shop --type merge -p '{"stopped":true,"stoppedBy":null}'
+```
+
+New pods then get the values of their workload again. Running pods keep what they have. The agent changes nothing more there and undoes nothing, until you set `stopped` back to `false`. In the UI, people with the role `operator`, `approver` or `admin` can also stop or pause a namespace or a cluster.
+
+#### Turning changes without Git off
+
+1. Delete the policies with `"applyWith": "agent"`, so that nobody is asked for new changes.
+2. Undo the changes that you don't want to keep, in the UI or with the API. Running pods get the values of their workload back, as far as that works without a restart.
+3. **Wait until each undo has finished:** the change is then `Undone`, in the UI and in `AppliedResources`. The next step takes away the permissions that an undo needs. While the changes of a namespace or cluster are stopped, an undo waits, so let them go on first. The agent also has to be connected.
+4. Set `agent.apply.enabled=false`. This removes the admission policy and the permissions. With `mode=all-in-one` and no Git provider, **set `server.gitWriteback.enabled=false` too**, in the same upgrade. Otherwise the chart asks for the token that pull requests need, and refuses the upgrade, so everything stays on. If agents of other clusters still make such changes, leave `server.gitWriteback.enabled` on and set `atelier.spec.gitProvider.secretRef.name=sartor-git` instead.
+
+Without an undo, running pods keep the changed values until they are replaced, and new pods get those of their workload. The objects `AppliedResources` stay, also after an uninstall. If you turn this on again, new pods get the values of the changes in them that you haven't undone. To start from nothing, delete them while it's off: `kubectl delete appliedresources applied -n shop`.
+
+When you remove one namespace from the list, the same is true for that namespace, so undo its changes first.
 
 #### Approvals
 
@@ -929,7 +1005,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.14 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.15 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.
@@ -1438,6 +1514,8 @@ If turning it off failed and you turn it on again, Helm can leave the Role, the 
 
 ### Uninstall
 
+**With [changes without Git](#changes-without-git), undo them before you uninstall,** and wait until that has finished. Afterwards nobody can: running pods keep the changed values until they are replaced, and new pods get those of their workload.
+
 An uninstall and [going back to the controller](#back-to-the-controller) both keep the database volume, its generated password, the volume with the backups, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
 
 ```bash
@@ -1452,7 +1530,7 @@ kubectl delete -n sartor-system --ignore-not-found configmap/sartor-agent-foreca
 
 ### Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.apply.enabled=true`, it can also change CPU and memory of pods in `agent.apply.namespaces`, with [these permissions](#changes-without-git), in the ClusterRoles `<fullname>-agent-apply` and `<fullname>-agent-apply-read`. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay. With [sign-in](#sign-in), they have no permissions, and neither has the Job `<fullname>-prepare-ui`, which checks the image of the UI.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.
@@ -1604,7 +1682,7 @@ CRDs are rendered as templates rather than from `crds/`, so `helm upgrade` updat
 A later reinstall must use the same release name and namespace to adopt the kept CRDs. Otherwise delete them first:
 
 ```bash
-kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sartorproj.io tailorings.autoscaling.sartorproj.io
+kubectl delete crd appliedresources.autoscaling.sartorproj.io ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sartorproj.io tailorings.autoscaling.sartorproj.io
 ```
 
 ## Values
@@ -1636,6 +1714,11 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
 | `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](#what-keeps-nodes-running) | `false` |
 | `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
+| `agent.apply.enabled` | [Changes without Git](#changes-without-git), after an approval. Needs Kubernetes 1.36 or newer | `false` |
+| `agent.apply.namespaces` | `--apply-namespaces`: the only namespaces where the agent may change pods | `[]` |
+| `agent.apply.maxDecreasePercent` | `--apply-max-decrease-percent`: how much less one change can give a container, from `0` to `90` | `50` |
+| `agent.apply.floor` / `ceiling` | `--apply-floor` / `--apply-ceiling`: the least and the most a change can give a container, as `cpu` and `memory` | `{cpu: 10m, memory: 32Mi}` / `{}` |
+| `agent.apply.readNodes` | Let the agent `list` all nodes and pods, to see if a node has room | `false` |
 | `agent.forecast.enabled` | Lets KEDA [scale on a forecast](#scaling-on-a-forecast) (`--forecast-bind-address`) | `false` |
 | `agent.forecast.address` | Address for the ScaledObjects, if it isn't that of the Service `sartor-forecast` | `""` |
 | `agent.forecast.kedaNamespace` | Namespace of KEDA, whose pods may read the forecasts | `keda` |
@@ -1683,7 +1766,7 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.autoDiscover.readNodes` | `--auto-discover-read-nodes`: `list` nodes for the machine types of [GPU](#gpus) nodes | `false` |
 | `server.publicUrl` | `--public-url`: address of the UI for links in messages about alerts. Empty uses `server.auth.publicURL`, if set. Only with `mode=all-in-one` and `server` | `""` |
 | `server.analysisInterval` | `--analysis-interval` (Go duration), only with `mode=all-in-one` and `server` | `6h` |
-| `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](#pull-requests) for all clusters with an agent, only with `mode=all-in-one` and `server` | `false` |
+| `server.gitWriteback.enabled` | `--enable-git-writeback` of the server: [pull requests](#pull-requests) for all clusters with an agent, and also needed for [changes without Git](#changes-without-git). Only with `mode=all-in-one` and `server` | `false` |
 | `server.gitWriteback.prCheckInterval` | `--pr-check-interval` (Go duration, at least `1m`); empty uses the server's `5m` | `""` |
 | `server.agents.addresses` | `--agent-server-addresses`: shown to those who add a cluster with the API | `[]` |
 | `server.agents.caSecret` | Your own [certificate authority](#the-certificate-authority) for agents | `""` |
@@ -1735,7 +1818,7 @@ The `sartor-ui` image is nginx-unprivileged and serves the app plus a same-origi
 
 A push to `main` publishes the chart when `version` in `Chart.yaml` isn't in the registry yet. A published version is never replaced, so raise `version` with every change that should be released.
 
-CI (`.github/workflows/ci.yml`) lints and packages the chart, validates the rendered manifests with `kubeconform -strict`, runs the template tests in `tests/unit`, compares the CRDs and target kind presets with sartor, and installs and upgrades the chart on kind clusters with Kubernetes 1.29 and 1.37. Run the same checks locally:
+CI (`.github/workflows/ci.yml`) lints and packages the chart, validates the rendered manifests with `kubeconform -strict`, runs the template tests in `tests/unit`, compares the CRDs, the target kind presets and the admission policy of the agent with sartor, and installs and upgrades the chart on kind clusters with Kubernetes 1.29 and 1.37. Run the same checks locally:
 
 ```bash
 helm lint --strict .
@@ -1749,7 +1832,7 @@ tests/install.sh   # needs a throwaway cluster that runs pods, such as kind: del
 
 `tests/install.sh` tests the modes with a server and an agent with the images of `files/crds/SARTOR_COMMIT`, or of the tag in `AGENT_IMAGE`. The UI has the tag in `UI_IMAGE`.
 
-Don't edit `files/crds` and `files/target-kinds` by hand. After sartor changed its CRDs or presets, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with. A new preset needs a line in `values.yaml` and in the table above, and a new field of the format one in `values.schema.json`.
+Don't edit `files/crds`, `files/target-kinds` and `files/agent` by hand. After sartor changed its CRDs, its presets or `config/agent/apply_policy.yaml`, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with. A new preset needs a line in `values.yaml` and in the table above, and a new field of the format one in `values.schema.json`.
 
 ## License
 

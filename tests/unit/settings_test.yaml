@@ -215,6 +215,57 @@ tests:
         - {apiVersion: v1, kind: Secret, metadata: {name: typo, namespace: sartor-system}, data: {EXAMPLE_TOKEN: eA==}}
     template: controller/deployment.yaml
     asserts: [{notFailedTemplate: {}}]
+  - it: refuses pull requests without a token
+    set: &no-token {server.gitWriteback.enabled: true}
+    kubernetesProvider: &no-git
+      scheme:
+        v1/Namespace: {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        v1/Service: {gvr: {version: v1, resource: services}, namespaced: true}
+        v1/Secret: {gvr: {version: v1, resource: secrets}, namespaced: true}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: v1, kind: Namespace, metadata: {name: monitoring}}
+        - {apiVersion: v1, kind: Service, metadata: {name: prometheus, namespace: monitoring}, spec: {type: ClusterIP, clusterIP: 10.0.0.1, ports: [{port: 9090.0}]}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: prometheus-auth, namespace: sartor-system}, data: {token: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sartor-integrations, namespace: sartor-system}, data: {SARTOR_EXAMPLE_TOKEN: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: managed, namespace: sartor-system}, data: {SARTOR_DATABASE_URL: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: sign-in, namespace: sartor-system}, data: {cookie-key: eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=, main-client-secret: eA==}}
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: pull requests need a token of your Git provider}}]
+  - it: says what to do when changes without Git are turned off and there is no Git provider
+    set: {<<: *no-token, agent.apply: {enabled: false, namespaces: [shop]}}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "set server.gitWriteback.enabled=false too, once every undo has finished"}}]
+  - it: turns them off without a token when the server makes no changes either
+    set: {server.gitWriteback.enabled: false, agent.apply: {enabled: false, namespaces: [shop]}}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: needs the token without an agent here, whatever agent.apply says
+    set: {<<: *no-token, mode: server, agent.apply: {enabled: true, namespaces: [shop]}}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: pull requests need a token of your Git provider}}]
+  - it: says nothing about the server to the controller
+    set: {mode: "", controller.gitWriteback.enabled: true, integrations.existingSecret: "", server.autoDiscover.enabled: false, server.webhooks.encryptionKey.existingSecret: ""}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "atelier.spec.gitProvider.secretRef.name$"}}]
+  - it: needs no token for changes without Git
+    set:
+      <<: *no-token
+      agent.apply: {enabled: true, namespaces: [shop]}
+      server.auth: {enabled: true, publicURL: "https://sartor.example.com", existingSecret: sign-in, adminGroup: {provider: main, id: admins}, providers: [{id: main, name: Example, issuer: "https://idp.example.com", clientID: sartor}]}
+    capabilities: {majorVersion: 1, minorVersion: 36}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: needs no token when the Secret is named
+    set: {<<: *no-token, atelier.spec.gitProvider.secretRef.name: sartor-git}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
   - it: accepts other forms of the address
     set: {metrics.url: "http://prometheus.monitoring.svc.cluster.local:9090"}
     kubernetesProvider: *cluster
