@@ -199,6 +199,14 @@ They need [newer images](#images). An older agent or server exits with `flag pro
 
 **To go back to chart 0.3.13 or older**, use `helm rollback`, or `helm upgrade` with your values without these.
 
+### From 0.3.12 to 0.3.13
+
+**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the CRD of the Tailoring, where `spec.autoscaling.forecast` can now be `write` and the status has new fields. `--reuse-values` works.
+
+- New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, newer images of the server and the agent, and preferably KEDA 2.17 or newer. An agent that doesn't know it exits with `flag provided but not defined`.
+
+**To go back to chart 0.3.12 or older**, first [take the triggers out](#turning-forecasts-off) if you had turned `agent.forecast.enabled` on. Then use `helm rollback`, or `helm upgrade` with your values without `agent.forecast`.
+
 ### From 0.3.10 to 0.3.12
 
 There is no published 0.3.11.
@@ -592,11 +600,13 @@ If the controller runs in your cluster now, see [From the controller to the serv
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
+| [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 | [Sign-in](#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
 | Sign-in with [SCIM](#people-and-groups-over-scim) or for [MCP clients](#mcp-clients) | `efe506e`. The chart checks it |
 | Sign-in with [SAML](#saml) | `6d8e6e5`. The chart checks it |
+| [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `TAG` |
 | [Integrations](#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](#datadog) | `TAG` |
 
 ```yaml
@@ -809,6 +819,90 @@ agent:
 - **When you turn one off**, its permissions are removed.
 
 [docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md) in sartor has the details.
+
+### Scaling on a forecast
+
+An autoscaler adds pods when the load is already there. If the load rises at the same time every day or week, Sartor can forecast it, and KEDA starts the pods earlier. **The forecast only ever adds pods.** The other triggers of a ScaledObject work as before.
+
+```yaml
+agent:
+  forecast:
+    enabled: true
+    measurePodStarts: true
+    kedaNamespace: keda   # where KEDA runs
+```
+
+Set it in the release that runs the agent of that cluster. It scales nothing by itself: a Tailoring or a [policy](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#forecasting-the-load) selects the workloads.
+
+1. **Look first.** With `forecast: show`, Sartor only shows what the forecast would have done last week. That needs no KEDA access, so `enabled` can stay `false`.
+2. **Then let KEDA use it.** With `forecast: write`, a [pull request](#pull-requests) adds the trigger `sartor-forecast` to the ScaledObject, once the forecast is good enough. Where a policy requires [approvals](#approvals), Sartor doesn't write or remove it (`NeedsApproval`).
+
+| Value | What you get | What it adds |
+|---|---|---|
+| `enabled` | KEDA can ask the agent how many pods a workload needs soon | The Service and the NetworkPolicy `sartor-forecast`, and the Role `sartor-agent-forecasts` |
+| `measurePodStarts` | Forecasts know how long new pods of each workload really take to be ready, and start them that much earlier. **Without it, Sartor assumes 15 minutes for every workload**: too early for most, which costs pod hours, and too late for slow ones. It also assumes that for a workload with fewer than 5 measured starts in 30 days. Only pods that a ScaledObject adds to running ones count, not those of a rollout | `list` and `watch` on pods in the whole cluster |
+
+**Use KEDA 2.17 or newer.** The version decides what happens while the agent doesn't answer, for example after its node failed:
+
+| ScaledObject | KEDA 2.17 or newer | Older KEDA |
+|---|---|---|
+| Only cpu and memory triggers | Sartor also adds a `fallback`. After a few failed reads, the live load alone scales, in both directions | Sartor adds no `fallback`. Pods are added for the live load, but **none are removed** until the agent answers again |
+| Has a `fallback` of your own | Sartor adds the trigger | Sartor doesn't add the trigger, and shows `KedaTooOld` |
+| Has other triggers, or is in Helm values | Sartor adds no `fallback`: pods are added, but none are removed | The same |
+
+Before 2.17, KEDA scales to the `fallback` after a single failed read, however high the load is. If Sartor can't tell the version, it treats it as old. After an update of KEDA, Sartor adds the `fallback` with a pull request. Before you go back to a KEDA older than 2.17 where a policy requires [approvals](#approvals), take the `fallback` that Sartor added out by hand, because Sartor doesn't. The oldest version that Sartor is tested with is 2.14.
+
+**Update in this order:** KEDA, the server, the agents, and only then set `forecast: write`, for a few workloads first.
+
+**Workloads that scale to zero** get no trigger. If you set `minReplicaCount: 0` or `idleReplicaCount` while the trigger is there, the workload no longer scales to zero, because the agent always answers at least 1 pod. Take the trigger out first.
+
+`enabled` needs KEDA in the same cluster, and images of the server and the agent that know `--forecast-bind-address`. For `forecast: show` and `measurePodStarts`, the images from commit `3183539` on are enough.
+
+**If Sartor shows `notRead` for the trigger**, KEDA hasn't asked for the forecast. Check in this order:
+
+1. **Is `kedaNamespace` right?** With a wrong one, the NetworkPolicy keeps KEDA out. This shows where KEDA runs:
+
+   ```bash
+   kubectl get pods -A -l app=keda-operator
+   ```
+
+   If it shows nothing, your KEDA has other labels. If KEDA uses the network of its node (`hostNetwork`), many network plugins can't recognise it. In both cases, add a NetworkPolicy of your own that also lets KEDA reach port 8082 of the agent.
+2. Does another NetworkPolicy keep KEDA from connecting to the namespace of Sartor?
+3. Does the `url` of the trigger in the ScaledObject have the right address?
+
+**Who can read the forecasts.** The agent answers without a login. An answer has only a number of pods, the reason for it and how long it counts. The NetworkPolicy lets only the pods of KEDA in `kedaNamespace` reach port 8082. What the agent connects to stays as it was.
+
+**All other ports of the agent are closed, except 8081 for the health checks,** which everyone can reach. By default the agent has no others. If you open one in `agent.extraArgs`, for example with `--metrics-bind-address`, add a NetworkPolicy of your own that lets your Prometheus reach it.
+
+> **Without support for NetworkPolicies in the cluster, there is no such protection:** every pod in the cluster can then read the forecasts. Kubernetes accepts the policy anyway, without a warning. Whether it works depends on the network plugin: Calico and Cilium enforce policies, Flannel alone doesn't.
+
+**The address is in Git.** Pull requests write `http://sartor-forecast.<namespace>.svc:8082` into ScaledObjects, so the Service has the same name in every release.
+
+- A namespace can have only one agent. The chart refuses a second one. Argo CD can't look into the cluster while it renders, and shows a `SharedResourceWarning` instead.
+- Before you move the agent to another namespace, [turn it off](#turning-forecasts-off).
+- If KEDA has to use another address, set `agent.forecast.address`.
+- If several clusters share the file of a ScaledObject, their agents need the same address, so install them in the same namespace. Otherwise Sartor doesn't add the trigger, and shows `SharedFile`.
+
+#### Turning forecasts off
+
+**First take the trigger out of every ScaledObject, then set `enabled: false`.** The same goes for an uninstall and for going [back to the controller](#back-to-the-controller).
+
+1. Set `forecast` to `show` or `off` in the policies and Tailorings. From then on, the agent answers 1 pod, so the forecast adds none.
+2. Merge the pull requests that take the triggers out. Where a policy requires [approvals](#approvals), Sartor opens none, so take them out by hand. If you changed the `fallback` that Sartor added, it stays, and the pull request says so. With only cpu and memory triggers left, take it out in the same change, also when you do all of it by hand. Otherwise KEDA 2.17 and newer refuse the ScaledObject with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
+3. Check that this shows nothing:
+
+   ```bash
+   kubectl get scaledobjects -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,TRIGGERS:.spec.triggers[*].name' | grep sartor-forecast
+   ```
+
+4. Set `agent.forecast.enabled=false`.
+
+**In the wrong order,** KEDA asks an address that no longer exists:
+
+- **With a `fallback`:** after a few failed reads, scaling works on the live load again, in both directions. Sartor only adds one with KEDA 2.17 or newer, for cpu and memory triggers, and not in Helm values.
+- **Without a `fallback`:** pods are still added for the live load, but **none are removed** until the trigger is gone.
+
+To repair it, turn `enabled` on again, or take the trigger out by hand, as in step 2.
 
 ### From the controller to the server
 
@@ -1350,9 +1444,15 @@ An uninstall and [going back to the controller](#back-to-the-controller) both ke
 kubectl delete -n sartor-system --ignore-not-found pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity
 ```
 
+If you used [forecasts](#scaling-on-a-forecast), take their triggers out of all ScaledObjects [before the uninstall](#turning-forecasts-off). The stored forecasts stay too:
+
+```bash
+kubectl delete -n sartor-system --ignore-not-found configmap/sartor-agent-forecasts-{0..7}
+```
+
 ### Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay. With [sign-in](#sign-in), they have no permissions, and neither has the Job `<fullname>-prepare-ui`, which checks the image of the UI.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.
@@ -1536,6 +1636,10 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
 | `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](#what-keeps-nodes-running) | `false` |
 | `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
+| `agent.forecast.enabled` | Lets KEDA [scale on a forecast](#scaling-on-a-forecast) (`--forecast-bind-address`) | `false` |
+| `agent.forecast.address` | Address for the ScaledObjects, if it isn't that of the Service `sartor-forecast` | `""` |
+| `agent.forecast.kedaNamespace` | Namespace of KEDA, whose pods may read the forecasts | `keda` |
+| `agent.forecast.measurePodStarts` | Measure how long new pods take to be ready (`--measure-pod-starts`) | `false` |
 | `agent.record.changes` / `config` | `--record-changes` / `--record-config` of the agent, see [What changed, and logs for alerts](#what-changed-and-logs-for-alerts) | `false` / `false` |
 | `agent.logs.enabled` / `namespaces` | `--allow-pod-logs` / `--pod-log-namespaces`. Needs at least one namespace; `["*"]` means all | `false` / `[]` |
 | `agent.collectKargo.enabled` | `--collect-kargo` of the agent | `false` |

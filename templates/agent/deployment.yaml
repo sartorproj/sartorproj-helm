@@ -64,6 +64,11 @@ spec:
             - name: health
               containerPort: 8081
               protocol: TCP
+            {{- if ($a.forecast).enabled }}
+            - name: forecast
+              containerPort: 8082
+              protocol: TCP
+            {{- end }}
           {{- with $a.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}

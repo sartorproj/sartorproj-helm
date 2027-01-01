@@ -39,6 +39,7 @@ Mode {{ $mode }}
 {{- if (.Values.agent.collectKargo).enabled }}
   Kargo:             ENABLED - the agent sends stages and promotions
 {{- end }}
+  forecasts:         {{ if (.Values.agent.forecast).enabled }}ENABLED - KEDA in the namespace {{ .Values.agent.forecast.kedaNamespace | default "keda" }} can read how many pods workloads need soon{{ else }}disabled{{ end }}
 {{- end }}
 {{- end }}
 {{- $server := printf "kubectl exec -n %s deploy/%s -- /server" $ns (include "sartor.server.fullname" .) }}

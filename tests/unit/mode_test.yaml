@@ -21,6 +21,7 @@ tests:
       - postgresql/statefulset.yaml
       - agent/clickhouse.yaml
       - agent/deployment.yaml
+      - agent/forecast.yaml
       - agent/rbac.yaml
       - agent/setup.yaml
       - server/agents.yaml
@@ -39,6 +40,7 @@ tests:
       postgresql.backup.enabled: true
       agent.oomPatching.enabled: true
       agent.collectNodes.enabled: true
+      agent.forecast: {enabled: true, measurePodStarts: true}
       agent.clickhouse.config: {url: "http://clickhouse:8123", preset: otel}
     templates: *new
     asserts:
@@ -698,6 +700,148 @@ tests:
       - hasDocuments: {count: 1}
       - isKind: {of: ServiceAccount}
 
+  - it: "serves no forecasts by default"
+    template: agent/forecast.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: "serves forecasts"
+    set: &forecast {agent.forecast.enabled: true}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --forecast-bind-address=:8082}
+      - contains: {path: "spec.template.spec.containers[0].ports", content: {name: forecast, containerPort: 8082, protocol: TCP}}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --measure-pod-starts=true}
+  - it: "passes another address for the ScaledObjects on"
+    set: {agent.forecast: {enabled: true, address: "https://forecast.example.com:8443"}}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --forecast-address=https://forecast.example.com:8443}
+  - it: "doesn't use the address while forecasts are off, or the agent wouldn't start"
+    set: {agent.forecast.address: "http://forecast:8082"}
+    template: agent/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --forecast-address=http://forecast:8082}
+  - it: "gives the Service of the forecasts the same name in every release"
+    set: *forecast
+    release: {name: other, namespace: elsewhere}
+    template: agent/forecast.yaml
+    documentSelector: {path: kind, value: Service}
+    asserts:
+      - equal: {path: metadata.name, value: sartor-forecast}
+      - equal: {path: metadata.namespace, value: elsewhere}
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal: {path: "spec.ports[0].port", value: 8082}
+      - equal: {path: spec.selector, value: {app.kubernetes.io/name: sartor-agent, app.kubernetes.io/instance: other}}
+  - it: "lets only KEDA read the forecasts, and everyone reach only the port of the probes"
+    set: {agent.forecast: {enabled: true, kedaNamespace: autoscaling}}
+    template: agent/forecast.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: autoscaling}}
+                  podSelector: {matchLabels: {app: keda-operator}}
+              ports: [{port: 8082, protocol: TCP}]
+            - ports:
+                - {port: 8081, protocol: TCP}
+  - it: "lets the agent read and change only the ConfigMaps of the forecasts"
+    set: *forecast
+    template: agent/forecast.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: metadata.name, value: sartor-agent-forecasts}
+      - lengthEqual: {path: "rules[0].resourceNames", count: 8}
+      - equal: {path: "rules[0].resourceNames[7]", value: sartor-agent-forecasts-7}
+      - equal: {path: "rules[0].verbs", value: [get, update]}
+      - equal: {path: "rules[1]", value: {apiGroups: [""], resources: [configmaps], verbs: [create]}}
+  - it: "grants nothing for forecasts with rbac.create=false"
+    set: {agent.forecast: {enabled: true, measurePodStarts: true}, rbac.create: false}
+    templates: [agent/forecast.yaml, agent/rbac.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+        template: agent/forecast.yaml
+      - hasDocuments: {count: 1}
+        template: agent/rbac.yaml
+  - it: "measures how long pods take to start, also without serving forecasts"
+    set: &starts {agent.forecast.measurePodStarts: true}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --measure-pod-starts=true}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --forecast-bind-address=:8082}
+  - it: "only lets the agent read pods for it"
+    set: *starts
+    template: agent/rbac.yaml
+    documentIndex: 5
+    asserts:
+      - equal: {path: metadata.name, value: sartor-agent-pod-starts}
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]}
+  - it: "refuses a second agent in the namespace of the forecasts"
+    set: *forecast
+    kubernetesProvider: &twoAgents
+      scheme:
+        "apps/v1/Deployment": {gvr: {group: apps, version: v1, resource: deployments}, namespaced: true}
+        "v1/Service": {gvr: {version: v1, resource: services}, namespaced: true}
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: other-agent, namespace: sartor-system, labels: {app.kubernetes.io/name: sartor-agent, app.kubernetes.io/instance: other}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "already has another agent, the Deployment other-agent"}
+  - it: "allows a second agent without forecasts, as before"
+    kubernetesProvider: *twoAgents
+    templates: [agent/deployment.yaml, controller/deployment.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+        template: agent/deployment.yaml
+  - it: "refuses an agent next to one with forecasts"
+    kubernetesProvider:
+      scheme:
+        "apps/v1/Deployment": {gvr: {group: apps, version: v1, resource: deployments}, namespaced: true}
+        "v1/Service": {gvr: {version: v1, resource: services}, namespaced: true}
+      objects:
+        - apiVersion: v1
+          kind: Service
+          metadata: {name: sartor-forecast, namespace: sartor-system, labels: {app.kubernetes.io/instance: other}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "already has the Service sartor-forecast of another install"}
+  - it: "accepts its own agent and Service on an upgrade"
+    set: *forecast
+    kubernetesProvider:
+      scheme:
+        "apps/v1/Deployment": {gvr: {group: apps, version: v1, resource: deployments}, namespaced: true}
+        "v1/Service": {gvr: {version: v1, resource: services}, namespaced: true}
+      objects:
+        - apiVersion: v1
+          kind: Service
+          metadata: {name: sartor-forecast, namespace: sartor-system, labels: {app.kubernetes.io/instance: sartor}}
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: sartor-agent, namespace: sartor-system, labels: {app.kubernetes.io/name: sartor-agent, app.kubernetes.io/instance: sartor}}
+    templates: [agent/deployment.yaml, controller/deployment.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+        template: agent/deployment.yaml
+  - it: "refuses the flags of forecasts in extraArgs"
+    set: {agent.extraArgs: ["--forecast-bind-address=:9000"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "use agent.forecast instead"}
+  - it: "refuses metrics on the port of the forecasts"
+    set: {agent.forecast.enabled: true, agent.extraArgs: ["--metrics-bind-address=:8082"]}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "uses the port 8082"}
+  - it: "refuses an address that the agent wouldn't accept"
+    set: {agent.forecast: {enabled: true, address: "http://forecast:8082/"}}
+    template: agent/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "address"}
+
   - it: "queries ClickHouse through the agent"
     set: &clickhouse
       agent.clickhouse.config: {url: "http://clickhouse.monitoring:8123", preset: otel, clusterAttribute: k8s.cluster.name, cluster: staging}
@@ -809,8 +953,13 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "agent.collectNodes.enabled has no effect without mode"}
+  - it: "refuses forecasts without a mode"
+    set: {mode: "", server.webhooks.encryptionKey.existingSecret: "", agent.forecast.measurePodStarts: true}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.forecast has no effect without mode"}
   - it: "works with the values of 0.3.7, as with --reuse-values"
-    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null}
+    set: {server.gitWriteback: null, server.agents.addresses: null, postgresql.backup: null, agent.clickhouse: null, agent.oomPatching: null, agent.collectNodes: null, agent.forecast: null}
     templates: [server/deployment.yaml, agent/deployment.yaml, postgresql/statefulset.yaml]
     asserts:
       - hasDocuments: {count: 1}

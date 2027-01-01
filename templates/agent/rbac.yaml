@@ -229,5 +229,34 @@ subjects:
 {{- include "sartor.agent.access" (dict "ctx" $ "name" "kargo" "for" "agent.collectKargo" "rules" (list
   (dict "apiGroups" (list "kargo.akuity.io") "resources" (list "stages" "promotions") "verbs" (list "list" "watch")))) }}
 {{- end }}
+{{- if ($a.forecast).measurePodStarts }}
+---
+# What agent.forecast.measurePodStarts reads, only while it is on.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-pod-starts
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-pod-starts
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sartor.agent.fullname" . }}-pod-starts
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+{{- end }}
 {{- end }}
 {{- end }}
