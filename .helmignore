@@ -23,6 +23,7 @@
 .vscode/
 # Documentation
 README.md
+docs/
 # Development only
 .github/
 scripts/
