@@ -39,7 +39,7 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n s
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
   --set ui.enabled=true \
-  --set-string server.image.tag=169b3ff --set-string agent.image.tag=169b3ff --set-string ui.image.tag=367aa13
+  --set-string server.image.tag=efe506e --set-string agent.image.tag=efe506e --set-string ui.image.tag=367aa13
 ```
 
 The image tags are only needed until there is a [release of Sartor](#images) with these modes.
@@ -152,7 +152,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ### From 0.3.10 to 0.3.11
 
-**Nothing has to be done.** `--reuse-values` works. With `mode=all-in-one` or `server`, the server (on Kubernetes 1.30 and later) and the UI restart once, and the new pods of the UI wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
+**Nothing has to be done**, except with `crds.install=false`: then apply `files/crds` yourself. `--reuse-values` works. With `mode=all-in-one` or `server`, the server (on Kubernetes 1.30 and later) and the UI restart once, and the new pods of the UI wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels, new optional fields in the CRDs, and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
 
 - New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
 - With these modes, a pod of the server now waits five seconds before it stops, so that a restart loses no requests. That needs Kubernetes 1.30 or later. The restart of this upgrade can still lose some, because the old pods don't wait yet.
@@ -510,23 +510,25 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `169b3ff` has all that this page describes except [sign-in](#sign-in). With an older build, this is what works:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `efe506e` has all that this page describes. With an older build, this is what works:
 
 | You use | Server and agent from commit |
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
-| [Sign-in](#sign-in) with OIDC, without [SCIM](#people-and-groups-over-scim) and [MCP clients](#mcp-clients) | `dc9580a`, and an image of the UI that can do it. The chart checks both, and needs a newer server for SCIM and MCP clients |
+| [Sign-in](#sign-in) with OIDC | `dc9580a`, and an image of the UI that can do it. The chart checks both |
+| [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
+| Sign-in with [SCIM](#people-and-groups-over-scim) or for [MCP clients](#mcp-clients) | `efe506e`. The chart checks it |
 
 ```yaml
 mode: all-in-one
 cluster:
   name: production   # how this cluster is called in the database
 server:
-  image: {tag: "169b3ff"}
+  image: {tag: "efe506e"}
 agent:
-  image: {tag: "169b3ff"}
+  image: {tag: "efe506e"}
 ```
 
 Keep the quotes: without them, a tag of only digits, as some commit ids are, becomes another number. The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
@@ -581,7 +583,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
      --set metrics.url=http://prometheus.monitoring.svc:9090 \
-     --set-string agent.image.tag=169b3ff
+     --set-string agent.image.tag=efe506e
    ```
 
    `metrics.url` is the Prometheus of that cluster. Leave it out if the server reads the metrics of all clusters in [one place](#where-the-metrics-come-from).
@@ -596,7 +598,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    ```yaml
    mode: agent
    agent:
-     image: {tag: "169b3ff"}
+     image: {tag: "efe506e"}
      server:
        addresses: ["grpcs://sartor.example.com:8443"]   # several are tried in this order
    ```
@@ -631,6 +633,21 @@ The server then opens pull requests, or merge requests on [GitLab](#gitlab), for
 - **To leave out some workloads or clusters**, use a policy with `"mode": "recommend"`, `spec.paused`, or the annotation `sartor.sartorproj.io/write-back: disabled` on the workload or its namespace. [Who may write to Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#who-may-write-to-git) in sartor has the rules.
 - **The state** of each pull request is in the API under `/api/v2/changes`, up to whether the workload behaves well afterwards.
 - `server.extraArgs: ["--mcp-allow-writes"]` also lets MCP clients with the role `operator` open them. The chart refuses it while `server.gitWriteback.enabled` is off.
+
+#### Approvals
+
+With [sign-in](#sign-in), a policy can require that a person approves each change before the server writes it to Git. Somebody with the role `approver` or `admin` does that in the UI, and nobody can approve what they asked for themselves:
+
+```bash
+curl --fail-with-body -X PUT -H "Authorization: Bearer $SARTOR_API_KEY" -H "Content-Type: application/json" \
+  https://sartor.example.com/api/v2/policies/approvals -d '{
+    "priority": 100, "scope": {"include": [{"clusters": ["production"]}]},
+    "guardrails": {"approval": {"required": true}}}'
+```
+
+- It counts for all pull requests of the server, but not for those of `mode=controller`.
+- **If you turn sign-in off,** nothing is lost, but these changes wait until it is on again or the policy is gone.
+- [Approvals](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#approvals) in sartor has the rules.
 
 ### What keeps nodes running
 
@@ -698,9 +715,9 @@ The server takes over what the controller knows from the status of each Tailorin
      gitWriteback: {enabled: false}
      oomPatching: {enabled: false}
    server:
-     image: {tag: "169b3ff"}
+     image: {tag: "efe506e"}
    agent:
-     image: {tag: "169b3ff"}
+     image: {tag: "efe506e"}
      oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
    postgresql:
      backup: {enabled: true}
@@ -1006,7 +1023,7 @@ kubectl create secret generic my-ui-key -n sartor-system \
 ```yaml
 ui:
   enabled: true
-  image: {tag: "169b3ff"}
+  image: {tag: "efe506e"}
   apiKey: {existingSecret: my-ui-key, generate: false}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
