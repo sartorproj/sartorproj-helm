@@ -14,6 +14,17 @@ Signing in with an identity provider, from server.auth.
 {{- end }}
 
 {{/*
+"true" for a provider that speaks SAML.
+*/}}
+{{- define "sartor.signIn.isSAML" -}}
+{{- if eq (.type | default "oidc") "saml" }}true{{ end }}
+{{- end }}
+
+{{- define "sartor.signIn.metadataKey" -}}
+{{- (.saml).metadataKey | default (printf "%s-saml-metadata.xml" .id) }}
+{{- end }}
+
+{{/*
 As JSON, the keys of the Secret with the SCIM tokens of a provider.
 */}}
 {{- define "sartor.signIn.scimTokenKeys" -}}
@@ -54,7 +65,16 @@ The file for --sign-in-config.
 {{- end }}
 {{- $providers := list }}
 {{- range $a.providers }}
-{{- $provider := merge (dict "type" (.type | default "oidc") "clientSecretFile" (include "sartor.signIn.clientSecretKey" .)) (omit . "clientSecretKey" "scim") }}
+{{- $provider := merge (dict "type" (.type | default "oidc")) (omit . "clientSecretKey" "scim" "saml") }}
+{{- if include "sartor.signIn.isSAML" . }}
+{{- $saml := dict "metadataFile" (include "sartor.signIn.metadataKey" .) }}
+{{- with (.saml).subjectAttribute }}
+{{- $_ := set $saml "subjectAttribute" . }}
+{{- end }}
+{{- $_ := set $provider "saml" $saml }}
+{{- else }}
+{{- $_ := set $provider "clientSecretFile" (include "sartor.signIn.clientSecretKey" .) }}
+{{- end }}
 {{- if (.scim).enabled }}
 {{- $_ := set $provider "scim" (dict "enabled" true "tokenFiles" (include "sartor.signIn.scimTokenKeys" . | fromJsonArray)) }}
 {{- end }}
@@ -155,6 +175,8 @@ asks several times. Include with (dict "ctx" $ "ui" true) in the pod of the UI, 
     - |
       {{- if $ctx.Values.ui.apiUrl }}
       echo "the server isn't part of this release"
+      {{- else if not (include "sartor.withDatabase" $ctx) }}
+      echo "nobody can sign in without a database"
       {{- else if include "sartor.signIn" $ctx }}
       echo "waiting until every server lets people sign in"
       n=0
@@ -301,22 +323,45 @@ Refuse what would stop the server, or keep everybody out.
 {{- end }}
 {{- $ids := list }}
 {{- $keys := list }}
+{{- $metadata := list }}
 {{- $tokens := list }}
 {{- range $a.providers }}
 {{- if has .id $ids }}
 {{- fail (printf "server.auth.providers has two with the id %q" .id) }}
 {{- end }}
 {{- $ids = append $ids .id }}
+{{- if include "sartor.signIn.isSAML" . }}
+{{- $provider := . }}
+{{- range list "clientID" "clientSecretKey" "scopes" "subjectClaim" }}
+{{- if get $provider . }}
+{{- fail (printf "server.auth.providers: %s has type saml, so it can't have %s, which is for oidc%s" $provider.id . (ternary ". Use saml.subjectAttribute" "" (eq . "subjectClaim"))) }}
+{{- end }}
+{{- end }}
+{{- if has (.saml).metadataKey (list "cookie-key" "recovery-key") }}
+{{- fail (printf "server.auth.providers: saml.metadataKey can't be %s, which has another purpose" .saml.metadataKey) }}
+{{- end }}
+{{- $metadata = append $metadata (include "sartor.signIn.metadataKey" .) }}
+{{- else }}
+{{- if or (.saml).metadataKey (.saml).subjectAttribute }}
+{{- fail (printf "server.auth.providers: %s has settings for saml, but not type: saml" .id) }}
+{{- end }}
+{{- if not .clientID }}
+{{- fail (printf "server.auth.providers: %s needs clientID" .id) }}
+{{- end }}
+{{- if not (regexMatch "^https?://[^?#\\s]+$" .issuer) }}
+{{- fail (printf "server.auth.providers: the issuer of %s is %q, but it has to be an address such as https://idp.example.com" .id .issuer) }}
+{{- end }}
 {{- if has .clientSecretKey (list "cookie-key" "recovery-key") }}
 {{- fail (printf "server.auth.providers: clientSecretKey can't be %s, which has another purpose" .clientSecretKey) }}
 {{- end }}
 {{- $keys = append $keys (include "sartor.signIn.clientSecretKey" .) }}
+{{- end }}
 {{- if (.scim).enabled }}
 {{- $tokens = concat $tokens (include "sartor.signIn.scimTokenKeys" . | fromJsonArray) }}
 {{- end }}
 {{- end }}
 {{- range $i, $token := $tokens }}
-{{- if or (has $token (list "cookie-key" "recovery-key")) (has $token $keys) (has $token (slice $tokens 0 $i)) }}
+{{- if or (has $token (list "cookie-key" "recovery-key")) (has $token (concat $keys $metadata)) (has $token (slice $tokens 0 $i)) }}
 {{- fail (printf "server.auth.providers: each SCIM token needs a key of its own in the Secret, but %s has another purpose too" $token) }}
 {{- end }}
 {{- end }}
@@ -331,6 +376,11 @@ Refuse what would stop the server, or keep everybody out.
 {{- if $mcp.provider }}
 {{- if not (has $mcp.provider $ids) }}
 {{- fail (printf "server.auth.mcp.provider is %q, but it has to be the id of one in server.auth.providers: %s" $mcp.provider (join ", " $ids)) }}
+{{- end }}
+{{- range $a.providers }}
+{{- if and (eq .id $mcp.provider) (include "sartor.signIn.isSAML" .) }}
+{{- fail (printf "server.auth.mcp.provider is %q, which has type saml, but MCP clients can only sign in with oidc" .id) }}
+{{- end }}
 {{- end }}
 {{- if has ($mcp.scope | default "") (list "" "openid" "profile" "email" "offline_access") }}
 {{- fail (printf "server.auth.mcp.scope is %q, but it has to be a scope that the identity provider only gives to tokens for Sartor" ($mcp.scope | default "")) }}
@@ -377,12 +427,17 @@ Refuse what would stop the server, or keep everybody out.
 {{- $ns := include "sartor.namespace" . }}
 {{- $secret := lookup "v1" "Secret" $ns $a.existingSecret }}
 {{- if not $secret }}
-{{- fail (printf "server.auth.existingSecret: there is no Secret %s in the namespace %s. Create it with the keys cookie-key and %s" $a.existingSecret $ns (join ", " $keys)) }}
+{{- fail (printf "server.auth.existingSecret: there is no Secret %s in the namespace %s. Create it with the keys cookie-key and %s" $a.existingSecret $ns (join ", " (concat $keys $metadata))) }}
 {{- end }}
 {{- $data := $secret.data | default dict }}
 {{- range $keys }}
 {{- if not (get $data . | b64dec | trim) }}
 {{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the client secret of the identity provider" $a.existingSecret .) }}
+{{- end }}
+{{- end }}
+{{- range $metadata }}
+{{- if not (get $data . | b64dec | trim) }}
+{{- fail (printf "server.auth.existingSecret: the Secret %s needs the key %s with the SAML metadata of the identity provider, as XML" $a.existingSecret .) }}
 {{- end }}
 {{- end }}
 {{- range $tokens }}

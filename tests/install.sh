@@ -25,7 +25,7 @@ image=$(cut -c1-7 "$here/../files/crds/SARTOR_COMMIT")
 new_images=(--set-string "controller.image.tag=$image" --set-string "server.image.tag=$image")
 NETWORK_POLICIES=${NETWORK_POLICIES:-true}
 AGENT_IMAGE=${AGENT_IMAGE:-$image}
-UI_IMAGE=${UI_IMAGE:-367aa13}
+UI_IMAGE=${UI_IMAGE:-96e1dfd}
 ns=sartor-system
 group=autoscaling.sartorproj.io
 crds=(ateliers fitprofiles tailorings)
@@ -629,6 +629,29 @@ modes
 expect "password after the rollback" "$(secret sartor-postgresql password)" "$generated"
 expect "encryption key after the rollback" "$(secret sartor-encryption-key key)" "$encryption"
 expect "data after the rollback" "$(keys)" first
+cluster_is connected
+# A failed change of the mode leaves parts of it in the Deployment of the UI. This comes after the
+# rollback to revision 1, because Helm only keeps the last ten.
+quiet kubectl create secret generic own-ui-key -n "$ns" --from-literal=api-key="$(openssl rand -hex 32)"
+with_ui=(--set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE" --set ui.apiKey.existingSecret=own-ui-key)
+controller=(--set mode=controller --set server.enabled=true "${new_images[@]}" "${with_ui[@]}")
+quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
+if helm upgrade sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@]}" "${with_ui[@]}" \
+  --set 'server.extraArgs={--no-such-flag}' --wait --timeout 60s >/dev/null 2>&1; then
+  expect "the change with a wrong argument" worked failed
+fi
+quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
+quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
+expect "the UI after a failed change of the mode" \
+  "$(kubectl get deploy sartor-ui -n "$ns" -o 'jsonpath={.status.updatedReplicas}/{.status.availableReplicas}')" 1/1
+# As the README says: Helm 3 leaves what the failed upgrade added.
+quiet kubectl delete -n "$ns" --ignore-not-found deploy/sartor-agent deploy/sartor-server statefulset/sartor-postgresql
+quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
+expect "Deployments after it" "$(kubectl get deploy,statefulset -n "$ns" -o name | tr '\n' ' ')" \
+  "deployment.apps/sartor-controller deployment.apps/sartor-server deployment.apps/sartor-ui "
+quiet kubectl delete secret own-ui-key -n "$ns"
+modes
+expect "data after going back from a failed change" "$(keys)" first
 cluster_is connected
 
 step "all-in-one: uninstall, a new install of $LAST, and an upgrade"
