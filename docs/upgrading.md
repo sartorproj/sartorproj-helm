@@ -1,5 +1,13 @@
 # Upgrading
 
+## From 0.3.17 to 0.3.18
+
+**Nothing has to be done.** The default images move to a newer build. If you set their tags, `--reuse-values` keeps yours.
+
+- New, and off by default: [emptying nodes](server-and-agents.md#emptying-nodes) that Karpenter or the Cluster Autoscaler can then remove, with `agent.drainNodes.enabled`. It needs [newer images](server-and-agents.md#images) of the server and the agent. Without it, the agent gets no new permission.
+
+**To go back to chart 0.3.17 or older**, first [turn emptying nodes off](server-and-agents.md#emptying-nodes) for each cluster and wait until nothing runs. Otherwise a node can stay cordoned. Then use `helm rollback`, or `helm upgrade` with your values without `agent.drainNodes`.
+
 ## From 0.3.16 to 0.3.17
 
 **The default images change**: the controller, the server, the agent and the UI now all have the same build of Sartor, for amd64 and arm64. Until now, the default was release 0.2.0. The UI comes from the [sartor repository](https://github.com/sartorproj/sartor/tree/main/ui) now, and needs the API v2, which that server doesn't have. `--reuse-values` works.
