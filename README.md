@@ -39,7 +39,7 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.11 -n s
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
   --set ui.enabled=true \
-  --set-string server.image.tag=efe506e --set-string agent.image.tag=efe506e --set-string ui.image.tag=367aa13
+  --set-string server.image.tag=efe506e --set-string agent.image.tag=efe506e --set-string ui.image.tag=96e1dfd
 ```
 
 The image tags are only needed until there is a [release of Sartor](#images) with these modes.
@@ -517,7 +517,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
-| [Sign-in](#sign-in) with OIDC | `dc9580a`, and an image of the UI that can do it. The chart checks both |
+| [Sign-in](#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
 | Sign-in with [SCIM](#people-and-groups-over-scim) or for [MCP clients](#mcp-clients) | `efe506e`. The chart checks it |
 
