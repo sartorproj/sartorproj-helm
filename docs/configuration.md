@@ -102,6 +102,19 @@ atelier:
 
 One pull request changes a value by at most this much, up or down, where neither the FitProfile nor a policy sets `maxChangePercent`. Without it, 50 applies, and `100` is no limit. It needs an image that has it; older ones ignore it. With a server and agents, the Atelier in the cluster of the server counts for all clusters. [How far one change goes](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#how-far-one-change-goes) has the rules.
 
+### Higher values in Git
+
+When a request or limit is higher in Git than what is running, Sartor leaves it alone, because the cluster may just not have it yet. Where a cluster never follows Git, such values would stay forever. Turn the rule off there:
+
+```yaml
+atelier:
+  spec:
+    prSettings:
+      keepHigherGitValues: false # true by default
+```
+
+With a server, this counts for all clusters. For only some of them, set `keepHigherGitValues` in the `settings` of a [policy](https://github.com/sartorproj/sartor/blob/main/docs/policies.md) instead. It needs the [newest image](server-and-agents.md#images). [Higher values in Git](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#higher-values-in-git) in sartor has the rules.
+
 ### GitLab
 
 Needs an image newer than 0.3.0 (the default is 0.2.0), and GitLab 16.0 or later for a self-hosted one.

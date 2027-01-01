@@ -1,16 +1,10 @@
 # Upgrading
 
-## From 0.3.14 to 0.3.15
+## From 0.3.12 to 0.3.16
 
-**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels, new optional fields in the CRDs, and the new CRD `appliedresources`. `--reuse-values` works.
+There are no published 0.3.13, 0.3.14 and 0.3.15.
 
-- New with `mode=all-in-one` and `agent`: [changes without Git](server-and-agents.md#changes-without-git), with `agent.apply`. They are off by default. An agent without them gets no new permission, and no admission policy is installed.
-
-**To go back to chart 0.3.14 or older**, [turn changes without Git off](server-and-agents.md#turning-changes-without-git-off) first. An older chart refuses the values in `agent.apply`.
-
-## From 0.3.13 to 0.3.14
-
-**For most installs, nothing has to be done and nothing changes.** The rendered resources are the same except for the chart version in their labels. `--reuse-values` works.
+**For most installs, nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels, new optional fields in the CRDs, and the new CRD `appliedresources`. `--reuse-values` works.
 
 **The exception: a Secret in `integrations.existingSecret` that has only some of the keys that a tool needs now stops the upgrade.** An example is `SARTOR_SLACK_CHANNEL` without `SARTOR_SLACK_BOT_TOKEN`. It worked before: the server left the tool out and only logged it. Helm says which key is missing. Add it, or remove the other keys of that tool, which was off anyway.
 
@@ -19,18 +13,19 @@ New, and all off by default:
 - [Integrations](configuration.md#integrations): the keys for Slack, Microsoft Teams, Datadog, Alertmanager, incident.io and PagerDuty, and `server.publicUrl` for links in messages.
 - [What the agent can collect for alerts](server-and-agents.md#what-changed-and-logs-for-alerts): `agent.record`, `agent.logs` and `agent.collectKargo`.
 - [Metrics from Datadog](configuration.md#datadog).
+- [Scaling on a forecast](server-and-agents.md#scaling-on-a-forecast) with KEDA, preferably 2.17 or newer: `agent.forecast`.
+- [Changes without Git](server-and-agents.md#changes-without-git), on Kubernetes 1.36 or newer: `agent.apply`. Without it, the agent gets no new permission and no admission policy is installed.
 
-They need [newer images](server-and-agents.md#images). An older agent or server exits with `flag provided but not defined`.
+**They need [newer images](server-and-agents.md#images)** of the server and the agent, so set the new tags in the same upgrade. An older agent or server exits with `flag provided but not defined`. For changes without Git, take the newer UI too.
 
-**To go back to chart 0.3.13 or older**, use `helm rollback`, or `helm upgrade` with your values without these.
+**With the new images, pull requests leave some values alone:** a request or limit that is higher in Git than what is running isn't lowered any more. [Turn that off](configuration.md#higher-values-in-git) where the cluster never follows Git.
 
-## From 0.3.12 to 0.3.13
+**To go back to chart 0.3.12 or older**, first turn off what you use of these two:
 
-**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the CRD of the Tailoring, where `spec.autoscaling.forecast` can now be `write` and the status has new fields. `--reuse-values` works.
+- [Forecasts for KEDA](server-and-agents.md#turning-forecasts-off): take the triggers out of the ScaledObjects.
+- [Changes without Git](server-and-agents.md#turning-changes-without-git-off): undo them.
 
-- New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](server-and-agents.md#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, newer images of the server and the agent, and preferably KEDA 2.17 or newer. An agent that doesn't know it exits with `flag provided but not defined`.
-
-**To go back to chart 0.3.12 or older**, first [take the triggers out](server-and-agents.md#turning-forecasts-off) if you had turned `agent.forecast.enabled` on. Then use `helm rollback`, or `helm upgrade` with your values without `agent.forecast`.
+Then use `helm rollback`, or `helm upgrade` with your values without the new ones. An older chart refuses the values in `agent.apply`.
 
 ## From 0.3.10 to 0.3.12
 
