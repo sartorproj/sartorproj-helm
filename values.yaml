@@ -37,7 +37,7 @@ metrics:
 integrations:
   # -- Secret in the release namespace whose keys are the names of environment variables of the server, SARTOR_..., and
   # whose values are their values. Restart the server after you change it. The README lists the keys of Slack, Teams,
-  # Datadog, Alertmanager, incident.io and PagerDuty under "Integrations".
+  # Datadog, Loki, ClickHouse, Alertmanager, incident.io and PagerDuty under "Integrations".
   # Alertmanager: for alerts without a label with the cluster, set SARTOR_ALERTMANAGER_CLUSTER to the name of their
   # cluster. If Alertmanager runs in this one and only has its alerts, that is cluster.name.
   # A service on a private address that Sartor calls also needs its network in server.webhooks.allowedNetworks.
