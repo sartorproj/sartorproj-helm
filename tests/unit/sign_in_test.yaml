@@ -412,6 +412,82 @@ tests:
     set: {server.auth.mcp: {scope: sartor}}
     asserts:
       - failedTemplate: {errorPattern: "server.auth.mcp.provider is missing"}
+  - it: writes the settings of a SAML provider, without a client secret
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: "urn:example:idp"}]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "- id: main\n +issuer: urn:example:idp\n +saml:\n +metadataFile: main-saml-metadata.xml\n +type: saml\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: "clientSecret|subjectAttribute"}
+  - it: passes the settings of a SAML provider on
+    template: server/sign-in.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: "urn:example:idp", groupsClaim: roles, saml: {metadataKey: idp.xml, subjectAttribute: uid}, scim: {enabled: true}}]
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "saml:\n +metadataFile: idp.xml\n +subjectAttribute: uid\n"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "- main-scim-token\n"}
+      - notMatchRegex: {path: 'data["config.yaml"]', pattern: metadataKey}
+  - it: refuses a client ID for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, clientID: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "main has type saml, so it can't have clientID"}
+  - it: refuses a client secret for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, clientSecretKey: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "can't have clientSecretKey"}
+  - it: refuses scopes for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, scopes: [a]}]
+    asserts:
+      - failedTemplate: {errorPattern: "can't have scopes"}
+  - it: refuses a subject claim for SAML
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, subjectClaim: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "Use saml.subjectAttribute"}
+  - it: refuses SAML settings for OIDC
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, issuer: "https://idp.example.com", clientID: a, saml: {subjectAttribute: uid}}]
+    asserts:
+      - failedTemplate: {errorPattern: "but not type: saml"}
+  - it: refuses metadata in the key for cookies
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, saml: {metadataKey: cookie-key}}]
+    asserts:
+      - failedTemplate: {errorPattern: "metadataKey can't be cookie-key"}
+  - it: refuses a SCIM token in the key of the metadata
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x, scim: {enabled: true, tokenKeys: [main-saml-metadata.xml]}}]
+    asserts:
+      - failedTemplate: {errorPattern: "main-saml-metadata.xml has another purpose too"}
+  - it: refuses OIDC without a client ID
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, issuer: "https://idp.example.com"}]
+    asserts:
+      - failedTemplate: {errorPattern: "main needs clientID"}
+  - it: refuses an issuer for OIDC that is no address
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, issuer: "urn:example:idp", clientID: a}]
+    asserts:
+      - failedTemplate: {errorPattern: "has to be an address"}
+  - it: refuses MCP clients at a SAML provider
+    template: controller/deployment.yaml
+    set:
+      server.auth.providers: [{id: main, type: saml, issuer: x}]
+      server.auth.mcp: {provider: main, scope: sartor}
+    asserts:
+      - failedTemplate: {errorPattern: "MCP clients can only sign in with oidc"}
   - it: refuses to keep audit events for less than a day
     template: controller/deployment.yaml
     set: {server.audit.retention: 1h}

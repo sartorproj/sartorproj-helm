@@ -39,7 +39,7 @@ helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.12 -n s
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
   --set ui.enabled=true \
-  --set-string server.image.tag=efe506e --set-string agent.image.tag=efe506e --set-string ui.image.tag=96e1dfd
+  --set-string server.image.tag=6d8e6e5 --set-string agent.image.tag=6d8e6e5 --set-string ui.image.tag=96e1dfd
 ```
 
 The image tags are only needed until there is a [release of Sartor](#images) with these modes.
@@ -156,7 +156,7 @@ There is no published 0.3.11.
 
 **Nothing has to be done**, except with `crds.install=false`: then apply `files/crds` yourself. `--reuse-values` works. With `mode=all-in-one` or `server`, the server (on Kubernetes 1.30 and later) and the UI restart once, and the new pods of the UI wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels, new optional fields in the CRDs, and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
 
-- New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
+- New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, over OpenID Connect or [SAML](#saml), with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
 - With these modes, a pod of the server now waits five seconds before it stops, so that a restart loses no requests. That needs Kubernetes 1.30 or later. The restart of this upgrade can still lose some, because the old pods don't wait yet.
 - With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
 - With these modes, the liveness probe of the UI is now a command of the chart. From `ui.livenessProbe`, only `httpGet.path` and the times still count. A `tcpSocket`, `exec` or `grpc` of your own is replaced.
@@ -513,7 +513,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 
 ### Images
 
-**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `efe506e` has all that this page describes. With an older build, this is what works:
+**No release of Sartor supports this yet**, so set both tags to the same build of sartor. `6d8e6e5` has all that this page describes. With an older build, this is what works:
 
 | You use | Server and agent from commit |
 |---|---|
@@ -523,15 +523,16 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | [Sign-in](#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
 | Sign-in with [SCIM](#people-and-groups-over-scim) or for [MCP clients](#mcp-clients) | `efe506e`. The chart checks it |
+| Sign-in with [SAML](#saml) | `6d8e6e5`. The chart checks it |
 
 ```yaml
 mode: all-in-one
 cluster:
   name: production   # how this cluster is called in the database
 server:
-  image: {tag: "efe506e"}
+  image: {tag: "6d8e6e5"}
 agent:
-  image: {tag: "efe506e"}
+  image: {tag: "6d8e6e5"}
 ```
 
 Keep the quotes: without them, a tag of only digits, as some commit ids are, becomes another number. The chart refuses release tags up to 0.3.0, also the default one. For other tags and digests it starts the server image once, in a Job that runs before anything is installed or upgraded. With an older image, also one that can't open pull requests yet, that Job fails and Helm stops with `pre-upgrade hooks failed` or `pre-install hooks failed`. Its log says `flag provided but not defined`:
@@ -586,7 +587,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
      --set metrics.url=http://prometheus.monitoring.svc:9090 \
-     --set-string agent.image.tag=efe506e
+     --set-string agent.image.tag=6d8e6e5
    ```
 
    `metrics.url` is the Prometheus of that cluster. Leave it out if the server reads the metrics of all clusters in [one place](#where-the-metrics-come-from).
@@ -601,7 +602,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
    ```yaml
    mode: agent
    agent:
-     image: {tag: "efe506e"}
+     image: {tag: "6d8e6e5"}
      server:
        addresses: ["grpcs://sartor.example.com:8443"]   # several are tried in this order
    ```
@@ -718,9 +719,9 @@ The server takes over what the controller knows from the status of each Tailorin
      gitWriteback: {enabled: false}
      oomPatching: {enabled: false}
    server:
-     image: {tag: "efe506e"}
+     image: {tag: "6d8e6e5"}
    agent:
-     image: {tag: "efe506e"}
+     image: {tag: "6d8e6e5"}
      oomPatching: {enabled: false}  # true if controller.oomPatching.enabled was true
    postgresql:
      backup: {enabled: true}
@@ -1032,7 +1033,7 @@ kubectl create secret generic my-ui-key -n sartor-system \
 ```yaml
 ui:
   enabled: true
-  image: {tag: "efe506e"}
+  image: {tag: "6d8e6e5"}
   apiKey: {existingSecret: my-ui-key, generate: false}
   maxRole: viewer   # viewer, operator or admin; everyone who can open the UI gets this role
 ```
@@ -1045,7 +1046,7 @@ ui:
 
 ### Sign-in
 
-People can sign in to the UI with an identity provider that supports OpenID Connect (OIDC), such as Keycloak, Microsoft Entra ID or Okta. Then everybody has their own rights, and the UI sends no API key. It is off by default and works with `mode=all-in-one` and `server`. It needs images of the server and the UI [that have it](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md), and the chart tries both before it changes anything.
+People can sign in to the UI with an identity provider that supports OpenID Connect (OIDC), such as Keycloak, Microsoft Entra ID or Okta, or [SAML](#saml). Then everybody has their own rights, and the UI sends no API key. It is off by default and works with `mode=all-in-one` and `server`. It needs images of the server and the UI [that have it](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md), and the chart tries both before it changes anything.
 
 1. Give the UI a host name of its own with HTTPS, for example with `ui.ingress`. The UI passes `/api` on to the server, so it needs no other one.
 2. Register Sartor at the identity provider as a confidential web application with the authorization code flow:
@@ -1132,6 +1133,49 @@ To go back, remove `scim`. The old rules count again then, and those for a `scim
 - **Everything below `/scim/` has to reach the server,** see [Proxies](#proxies-in-front-of-the-ui). Groups with many members need requests of up to 8 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 8m` for ingress-nginx.
 - **After a restored backup,** the groups are empty, because somebody can be in one again that they have left since. So nobody has rights from them, also not from the admin group. Let the identity provider send **everything** again, not only what has changed. How to do that is in [the documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md#after-a-restore). Until then, the recovery key, API keys and access rules for a single person work.
 - **Before you turn SCIM on again** after it was off, run `/server sessions end-all --restored --force`, and let the provider send everything. Sartor doesn't hear who leaves a group in between.
+
+#### SAML
+
+Use OIDC if the provider has both, because MCP clients can't sign in with SAML. Otherwise, the steps are the same as above, with these differences:
+
+1. **At the identity provider,** enter these, where `main` is the `id` below:
+   - Entity ID, which is also the address of Sartor's metadata: `https://sartor.example.com/api/v2/saml/main/metadata`
+   - Address for answers (ACS), with HTTP-POST: `https://sartor.example.com/api/v2/saml/main/acs`
+   - Sign the answers with SHA-256 or better, don't encrypt the assertions, and offer the sign-in with the HTTP-Redirect binding.
+   - Send a persistent NameID, or an attribute that always stays the same for a person, for `subjectAttribute`. A transient NameID is refused.
+   - Send an attribute with the groups of the person, but only those that Sartor needs. An answer with more than about 900 groups is refused.
+2. **Save the metadata of the identity provider** as a file, and put it in the Secret in place of the client secret:
+
+   ```bash
+   kubectl create secret generic sartor-auth -n sartor-system \
+     --from-file=main-saml-metadata.xml=metadata.xml \
+     --from-literal=cookie-key="$(openssl rand -hex 32)"
+   ```
+3. **Set the provider:**
+
+   ```yaml
+   server:
+     auth:
+       providers:
+         - id: main
+           name: Example SSO
+           type: saml
+           issuer: https://idp.example.com/metadata   # the entityID in its metadata, exactly
+           groupsClaim: groups                         # the name of the attribute with the groups
+           saml: {subjectAttribute: ""}                # empty for the persistent NameID
+   ```
+
+- **Renew the metadata before the date in its `validUntil`, if it has one.** After it, nobody can sign in with this provider, but the server keeps running and can restart and be upgraded, and sessions, API keys and the recovery key work. Its log has a warning then.
+- **Before the provider changes its certificate,** put metadata with both certificates in the Secret, and after it metadata with only the new one. The server uses it within about two minutes. That is also needed when only the certificate is new and its key stays the same.
+- **When a certificate in the metadata expires within 30 days,** the log of the server has a warning. Get new metadata from the provider in time, because it can stop using the certificate on that day, as Keycloak does.
+- **Metadata that is missing, broken or from another provider** stops the upgrade before anything changes. A server that restarts with it doesn't start.
+- With [SCIM](#people-and-groups-over-scim), the `externalId` of a person has to be the persistent NameID, or the value of `subjectAttribute`.
+- An image of the server without SAML stops the upgrade before anything changes. The log of the check then says `unknown field "saml"`.
+- If a provider changes from OIDC to SAML, everybody is somebody new, because it sends another name for them. Access rules for a group still count if it has the same `id` in the attribute.
+- Signing out only ends the session at Sartor.
+- A proxy in front of the UI must not remove cookies or change their `SameSite`, and has to allow requests of up to 1 MiB to `/api/v2/saml/<id>/acs`. That is the default of nginx, of ingress-nginx and of the UI, so it only needs a setting if you have lowered the limit.
+- When many people with many groups sign in at once, some see that signing in failed, with `error=busy` in the address. They can try again right away.
+- The server never connects to the identity provider for SAML, so it needs no network access to it and no `caSecret`.
 
 #### MCP clients
 
@@ -1428,10 +1472,12 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.webhooks.allowedNetworks` / `deniedNetworks` | `--webhook-allowed-networks` / `--webhook-denied-networks` | `[]` / `[]` |
 | `server.auth.enabled` | [Sign-in](#sign-in) with an identity provider, only with `mode=all-in-one` and `server` | `false` |
 | `server.auth.publicURL` | Address where people open the UI | `""` |
-| `server.auth.existingSecret` | Secret with the client secrets, `cookie-key` and, only when it is needed, `recovery-key` | `""` |
+| `server.auth.existingSecret` | Secret with the client secrets or SAML metadata, `cookie-key` and, only when it is needed, `recovery-key` | `""` |
 | `server.auth.caSecret` | Secret with `ca.crt`, a private certificate authority of an identity provider | `""` |
 | `server.auth.adminGroup.provider` / `id` | The group whose members are always admins | `""` / `""` |
 | `server.auth.providers` | Identity providers: `id`, `issuer` and `clientID`, and optionally `name`, `clientSecretKey` (`<id>-client-secret`), `scopes` (`[profile, email]`), `subjectClaim` (`sub`) and `groupsClaim` (`groups`) | `[]` |
+| `server.auth.providers[].type` | `oidc` or [`saml`](#saml). With `saml`, there is no `clientID`, `clientSecretKey`, `scopes` and `subjectClaim` | `oidc` |
+| `server.auth.providers[].saml.metadataKey` / `subjectAttribute` | Key in `existingSecret` with the metadata of the provider, and the attribute that says who somebody is. Empty uses `<id>-saml-metadata.xml` and the persistent NameID | `""` / `""` |
 | `server.auth.mcp.provider` | The `id` of the provider where [MCP clients](#mcp-clients) sign in. Empty turns it off | `""` |
 | `server.auth.mcp.scope` | A scope that only tokens for Sartor have. Required with `provider` | `""` |
 | `server.auth.mcp.resource` | Address of MCP, as clients know it. Empty uses `publicURL` with `/mcp` | `""` |
