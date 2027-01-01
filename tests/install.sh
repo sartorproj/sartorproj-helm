@@ -70,7 +70,7 @@ expect() { # <what> <actual> <expected>
 }
 atelier() { kubectl get atelier default -o "jsonpath=$1"; }
 deployments() { kubectl get deploy -n "$ns" -o json | jq -cS '[.items[] | {(.metadata.name): .spec}]'; }
-with_new_images() { jq -cS --arg tag "$image" '.[].template.spec.containers[].image |= sub(":[^:]*$"; ":" + $tag)' <<<"$1"; } # <Deployments>
+with_new_images() { jq -cS --arg tag "$image" '.[][].template.spec.containers[].image |= sub(":[^:]*$"; ":" + $tag)' <<<"$1"; } # <Deployments>
 quiet() { "$@" >/dev/null; }
 # Whether a component may do something, by group. Also answers for kinds that aren't installed, unlike kubectl auth can-i.
 allowed() { # <component> <verb> <resource.group> [namespace]
@@ -291,7 +291,7 @@ quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values
 expect "Deployments with --reuse-values" "$(deployments)" "$before"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reset-values \
   --set server.enabled=true --set ui.enabled=true --set controller.gitWriteback.enabled=true
-expect "Deployments with the UI too" "$(deployments | jq -cS 'del(.["sartor-ui"])')" "$before"
+expect "Deployments with the UI too" "$(deployments | jq -cS 'map(select(has("sartor-ui") | not))')" "$before"
 expect "own Atelier" "$(atelier '{.metadata.uid}')" "$own_uid"
 expect "Tailoring" "$(kubectl get tailoring example-api -n apps -o jsonpath='{.spec.analysisWindow}')" 168h
 
