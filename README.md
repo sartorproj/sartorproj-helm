@@ -528,7 +528,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
-| [Changes without Git](#changes-without-git), `agent.apply.enabled` | the one in `files/crds/SARTOR_COMMIT`. To see, undo, pause and stop them in the UI, also a build of the UI with [sartor-ui #57](https://github.com/sartorproj/sartor-ui/pull/57) |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | the one in `files/crds/SARTOR_COMMIT`. To see, undo, pause and stop them in the UI, also the UI from commit `6b90660` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 | [Sign-in](#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
