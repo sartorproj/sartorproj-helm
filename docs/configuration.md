@@ -33,11 +33,13 @@ integrations:
 | Slack | `SARTOR_SLACK_BOT_TOKEN` | `SARTOR_SLACK_CHANNEL` |
 | Microsoft Teams | `SARTOR_TEAMS_WEBHOOK_URL` | |
 | Datadog, for logs. The application key needs the scope `logs_read_data` | `SARTOR_DATADOG_SITE`, `SARTOR_DATADOG_API_KEY`, `SARTOR_DATADOG_APP_KEY` | `SARTOR_DATADOG_CLUSTER_TAG` |
+| [Loki](#loki-and-clickhouse-for-logs), for logs | `SARTOR_LOKI_URL` | `SARTOR_LOKI_USERNAME` and `SARTOR_LOKI_PASSWORD`, or `SARTOR_LOKI_TOKEN`. `SARTOR_LOKI_TENANT`, `SARTOR_LOKI_CLUSTER`, and the names of the labels: `SARTOR_LOKI_NAMESPACE_LABEL`, `SARTOR_LOKI_POD_LABEL`, `SARTOR_LOKI_CONTAINER_LABEL`, `SARTOR_LOKI_CLUSTER_LABEL` |
+| [ClickHouse](#loki-and-clickhouse-for-logs), for logs | `SARTOR_CLICKHOUSE_URL` | `SARTOR_CLICKHOUSE_USERNAME`, `SARTOR_CLICKHOUSE_PASSWORD`, `SARTOR_CLICKHOUSE_DATABASE`, `SARTOR_CLICKHOUSE_TABLE`, `SARTOR_CLICKHOUSE_CLUSTER`, and the names of the columns: `SARTOR_CLICKHOUSE_TIME_COLUMN`, `SARTOR_CLICKHOUSE_SECONDS_COLUMN`, `SARTOR_CLICKHOUSE_BODY_COLUMN`, `SARTOR_CLICKHOUSE_NAMESPACE_COLUMN`, `SARTOR_CLICKHOUSE_POD_COLUMN`, `SARTOR_CLICKHOUSE_CONTAINER_COLUMN`, `SARTOR_CLICKHOUSE_CLUSTER_COLUMN` |
 | Alertmanager | `SARTOR_ALERTMANAGER_TOKEN`, 32 random characters or more | `SARTOR_ALERTMANAGER_TOKEN_PREVIOUS`, `SARTOR_ALERTMANAGER_CLUSTER_LABEL`, `SARTOR_ALERTMANAGER_CLUSTER` |
 | incident.io | `SARTOR_INCIDENTIO_SIGNING_SECRET` | `SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS`, `SARTOR_INCIDENTIO_API_KEY`, `SARTOR_INCIDENTIO_CLUSTER_LABEL`, `SARTOR_INCIDENTIO_CLUSTER` |
 | PagerDuty | `SARTOR_PAGERDUTY_SIGNING_SECRET` | `SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS`, `SARTOR_PAGERDUTY_API_KEY`, `SARTOR_PAGERDUTY_REGION` (`us` or `eu`) |
 
-A tool is on when its keys are there, and off without them. For metrics from Datadog, see [Datadog](#datadog).
+A tool is on when its keys are there, and off without them. For metrics from Datadog, see [Datadog](#datadog), and for metrics from ClickHouse [Metrics](#metrics).
 
 - Only with `mode=all-in-one` and `server`. The values aren't stored in the release.
 - Every key starts with `SARTOR_`. With access to the cluster, Helm refuses other keys, and those that the chart sets itself, such as `SARTOR_DATABASE_URL`. It also names a key that a tool needs and that is missing. Without access, as with Argo CD, the log of the server says so.
@@ -53,6 +55,30 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 - Alertmanager in the cluster uses the Service: `http://sartor-server.sartor-system.svc:8080/api/v2/alert-receivers/alertmanager`.
 - incident.io and PagerDuty send from the internet, so they need an address with a public certificate, such as with `server.ingress`. Expose only the path `/api/v2/alert-receivers/` there, and not the whole API.
 
+### Loki and ClickHouse for logs
+
+**Alerts don't read these logs yet.** They only have those that the [agent reads](server-and-agents.md#what-changed-and-logs-for-alerts). Today you can connect Loki and ClickHouse, and test the connection in the UI under Integrations, Connections. They need an image of the server that knows them; an older one ignores the keys.
+
+```bash
+kubectl create secret generic sartor-integrations -n sartor-system \
+  --from-literal=SARTOR_LOKI_URL=http://loki.monitoring.svc:3100 \
+  --from-literal=SARTOR_LOKI_CLUSTER=example-cluster
+```
+
+```yaml
+integrations:
+  existingSecret: sartor-integrations
+server:
+  webhooks:
+    allowedNetworks: ["10.96.12.34/32"]   # kubectl get service loki -n monitoring -o jsonpath='{.spec.clusterIP}'
+```
+
+- **In your cluster or network, the address needs `server.webhooks.allowedNetworks`.** Without it, the test says "The address isn't allowed". The exception also counts for webhooks, so name only the addresses that you need.
+- Logs have to say from which cluster they are, with the name that it has in Sartor. If none does and all are from one cluster, set `SARTOR_LOKI_CLUSTER` or `SARTOR_CLICKHOUSE_CLUSTER` to its name, which is the value of `cluster.name` for this one.
+- Helm doesn't notice when `SARTOR_LOKI_URL` or `SARTOR_CLICKHOUSE_URL` is missing. What is missing or wrong is under Integrations, Connections, and in the log of the server.
+
+Which labels and columns are needed, and which rights: [Loki](https://github.com/sartorproj/sartor/blob/main/docs/loki.md), [ClickHouse](https://github.com/sartorproj/sartor/blob/main/docs/clickhouse-logs.md).
+
 ### Your own NetworkPolicies
 
 The chart only has a NetworkPolicy for its PostgreSQL, and limits nothing else. If your namespace limits traffic, allow this for the pods of the server (`app.kubernetes.io/name: sartor-server`), next to what it needs already, such as DNS, the Kubernetes API, the database, the agents on port 8443 and your metrics:
@@ -65,7 +91,7 @@ The chart only has a NetworkPolicy for its PostgreSQL, and limits nothing else. 
 | Out | Datadog | `api.` and your site, such as `api.datadoghq.eu`, port 443 |
 | Out | incident.io, with an API key | `api.incident.io`, port 443 |
 | Out | PagerDuty, with an API key | `api.pagerduty.com`, or `api.eu.pagerduty.com` with the region `eu`, port 443 |
-| Out | Services in your network or cluster that Sartor calls, such as a webhook receiver or Prometheus | Their pods or addresses, and the port of the pod, not of the Service |
+| Out | Services in your network or cluster that Sartor calls, such as a webhook receiver, Prometheus, Loki or ClickHouse | Their pods or addresses, and the port of the pod, not of the Service |
 
 A NetworkPolicy can't name hosts, and the addresses of these services change. Allow port 443 to all public addresses, or use a network plugin that knows host names. Sartor doesn't use a proxy for them. The agent needs none of this: it only connects to the server, the Kubernetes API and the metrics in its cluster.
 
