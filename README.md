@@ -150,13 +150,22 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 
 ## Upgrading
 
-### From 0.3.10 to 0.3.13
+### From 0.3.12 to 0.3.13
 
 **Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the CRD of the Tailoring, where `spec.autoscaling.forecast` can now be `write` and the status has new fields. `--reuse-values` works.
 
 - New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, newer images of the server and the agent, and preferably KEDA 2.17 or newer. An agent that doesn't know it exits with `flag provided but not defined`.
 
-**To go back to chart 0.3.10**, first [take the triggers out](#turning-it-off) if you had turned `agent.forecast.enabled` on. Then use `helm rollback`, or `helm upgrade` with your values without `agent.forecast`.
+**To go back to chart 0.3.12 or older**, first [take the triggers out](#turning-forecasts-off) if you had turned `agent.forecast.enabled` on. Then use `helm rollback`, or `helm upgrade` with your values without `agent.forecast`.
+
+### From 0.3.10 to 0.3.11
+
+**Nothing has to be done.** `--reuse-values` works. With `mode=all-in-one` or `server`, the UI restarts once, and its new pods wait until the server answers and accepts their key. The other resources stay the same, except for the chart version in their labels and when the Jobs for the [key of the UI](#the-key-of-the-ui) run.
+
+- New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
+- With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
+
+**To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`. If the upgrade to 0.3.11 itself fails, only use `helm rollback`, not an upgrade with the older chart.
 
 ### From 0.3.9 to 0.3.10
 
@@ -516,6 +525,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
+| [Sign-in](#sign-in) with OIDC, without [SCIM](#people-and-groups-over-scim) and [MCP clients](#mcp-clients) | `dc9580a`, and an image of the UI that can do it. The chart checks both, and needs a newer server for SCIM and MCP clients |
 | [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `TAG` |
 
 ```yaml
@@ -740,11 +750,11 @@ Before 2.17, KEDA scales to the `fallback` after a single failed read, however h
 **The address is in Git.** Pull requests write `http://sartor-forecast.<namespace>.svc:8082` into ScaledObjects, so the Service has the same name in every release.
 
 - A namespace can have only one agent. The chart refuses a second one. Argo CD can't look into the cluster while it renders, and shows a `SharedResourceWarning` instead.
-- Before you move the agent to another namespace, [turn it off](#turning-it-off).
+- Before you move the agent to another namespace, [turn it off](#turning-forecasts-off).
 - If KEDA has to use another address, set `agent.forecast.address`.
 - If several clusters share the file of a ScaledObject, their agents need the same address, so install them in the same namespace. Otherwise Sartor doesn't add the trigger, and shows `SharedFile`.
 
-#### Turning it off
+#### Turning forecasts off
 
 **First take the trigger out of every ScaledObject, then set `enabled: false`.** The same goes for an uninstall and for going [back to the controller](#back-to-the-controller).
 
@@ -817,7 +827,7 @@ The server takes over what the controller knows from the status of each Tailorin
    - The controller finds those on branches such as `sartor/<namespace>/<name>`. It doesn't know those whose branch names the cluster, which the server uses in clusters that never had a controller. Merge or close them, or the controller opens others next to them.
    - What you closed with `sartor-ignore` while the server was in charge isn't ignored any more. Set `spec.paused: true` in these Tailorings.
    - Workloads that only have a policy or an override are not analysed any more. The controller needs a Tailoring.
-3. **Set `mode: controller`**, and `controller.gitWriteback.enabled` and `controller.oomPatching.enabled` as they were before. Your other settings can stay. In a cluster with `mode: agent`, remove the release with the agent if the controller has its own.
+3. **Set `mode: controller`**, and `controller.gitWriteback.enabled` and `controller.oomPatching.enabled` as they were before. With [sign-in](#sign-in), also set `server.auth.enabled=false`: nobody can sign in without a database, so the chart refuses it. **Limit who can reach the UI and the server first.** Your other settings can stay. In a cluster with `mode: agent`, remove the release with the agent if the controller has its own.
 
 The controller goes on with the history and the pull requests in the status, and analyses everything within about 10 minutes. What the server did in between is only in its database, which [stays](#uninstall). You can change to the server again at any time in the same way; it then adds what the controller did.
 
@@ -910,7 +920,7 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
   ```bash
   kubectl exec -n sartor-system sartor-postgresql-0 -- pg_dump -U sartor --no-owner sartor > sartor.sql
   ```
-- **These Secrets, once, and not in the same place as the database:** `<fullname>-encryption-key` and `<fullname>-agent-ca`. They aren't in any backup. Without the first, stored webhooks can't be read, and without the second, every agent has to register again. If you set `server.webhooks.encryptionKey.existingSecret` or `server.agents.caSecret`, save those instead.
+- **These Secrets, once, and not in the same place as the database:** `<fullname>-encryption-key` and `<fullname>-agent-ca`, and the one in `server.auth.existingSecret` with sign-in. They aren't in any backup. Without the first, stored webhooks can't be read, and without the second, every agent has to register again. If you set `server.webhooks.encryptionKey.existingSecret` or `server.agents.caSecret`, save those instead.
 
   ```bash
   kubectl get secret -n sartor-system sartor-encryption-key sartor-agent-ca -o yaml > sartor-secrets.yaml
@@ -943,10 +953,17 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
    ```bash
    kubectl scale -n sartor-system deploy/sartor-server --replicas=1
    ```
+4. **With [sign-in](#sign-in), always end all sessions and personal tokens,** because the backup can have some that were ended since. Don't rely on the server for that: it only notices a restore if Sartor wrote to Git after the backup.
+
+   ```bash
+   kubectl exec -n sartor-system deploy/sartor-server -- /server sessions end-all --restored
+   ```
+
+   With [SCIM](#people-and-groups-over-scim), this also removes everybody from the groups that the identity provider sent, so more is needed.
 
 **After a lost cluster:**
 
-1. Create the namespace and the two Secrets from your copy.
+1. Create the namespace and the Secrets from your copy: the two above, and with [sign-in](#sign-in) also the one in `server.auth.existingSecret`.
 2. Install the chart with the same release name, namespace and values, but with `server.gitWriteback.enabled=false`. Without the old Secret of the agent, Sartor can't notice that the database is older than its last pull requests.
 3. Restore as above. The new agent isn't known in that database, so give it a new token, with your `cluster.name` instead of `production`:
 
@@ -959,7 +976,7 @@ kubectl logs -n sartor-system -l app.kubernetes.io/name=sartor-postgresql-backup
    ```
 
    `clusters list` shows it as `connected` within two minutes.
-4. If the UI is on, give it a [new key](#the-key-of-the-ui) at once with `kubectl create job ui-key-now -n sartor-system --from=cronjob/sartor-ui-key`, or wait up to an hour.
+4. If the UI is on without [sign-in](#sign-in), give it a [new key](#the-key-of-the-ui) at once with `kubectl create job ui-key-now -n sartor-system --from=cronjob/sartor-ui-key`, or wait up to an hour.
 5. Merge or close the pull requests of Sartor that were opened after the backup, and then turn `server.gitWriteback.enabled` on again.
 
 **What happens after a restore in the same cluster:**
@@ -1037,7 +1054,7 @@ externalDatabase:
 
 ### API keys
 
-**Every request to the API needs a key in these modes.** The UI [creates its own](#the-key-of-the-ui). For everyone else, create one, which is shown only once:
+**Every request to the API needs a key in these modes**, except with [sign-in](#sign-in). The UI [creates its own](#the-key-of-the-ui). For everyone else, create one, which is shown only once:
 
 ```bash
 kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name NAME --role viewer
@@ -1066,8 +1083,8 @@ kubectl wait job/ui-key-now -n sartor-system --for=condition=Complete --timeout=
 
 **To turn it off**, set `ui.apiKey.generate=false`, together with a key of your own or with `ui.enabled=false`:
 
-- **The chart revokes every key it created**, in a Job after the upgrade, and removes the Secret and everything that renews it. Keys that you created yourself stay, also with the name `ui`. With Argo CD, the Secret is only removed if the application prunes.
-- If that Job fails, the upgrade does too. The keys may still be valid then: repeat the upgrade, or use `/server keys setup --revoke`.
+- **The chart revokes every key it created**, in a Job after the upgrade or a new install on the same database, and removes the Secret and everything that renews it. Keys that you created yourself stay, also with the name `ui`. With Argo CD, the Secret is only removed if the application prunes.
+- If that Job fails, the upgrade or install does too. The keys may still be valid then: upgrade again, or use `/server keys setup --revoke`.
 - Only `ui.enabled=false`, only a key of your own, or an uninstall removes the Secret, but the key stays valid until it expires. The same command revokes it.
 
 **For your own key**, for example for the role `operator`, which `ui.maxRole` then has to allow:
@@ -1091,6 +1108,149 @@ ui:
 - `generate: false` revokes the key that the chart created before. It needs the newer server image too; without one, leave it out.
 - If the UI has a key from `server.apiKeySecretName`, remove it from `ui.apiKey` and from that Secret. It can't be narrowed.
 
+### Sign-in
+
+People can sign in to the UI with an identity provider that supports OpenID Connect (OIDC), such as Keycloak, Microsoft Entra ID or Okta. Then everybody has their own rights, and the UI sends no API key. It is off by default and works with `mode=all-in-one` and `server`. It needs images of the server and the UI [that have it](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md), and the chart tries both before it changes anything.
+
+1. Give the UI a host name of its own with HTTPS, for example with `ui.ingress`. The UI passes `/api` on to the server, so it needs no other one.
+2. Register Sartor at the identity provider as a confidential web application with the authorization code flow:
+   - Redirect URI: `https://sartor.example.com/api/v2/auth/callback/main`, where `main` is the `id` below
+   - Redirect URI after signing out: `https://sartor.example.com/sign-in`
+   - The ID token needs a claim with the groups of the person.
+3. Create a Secret with the client secret and a random key for cookies, and keep a copy:
+
+   ```bash
+   kubectl create secret generic sartor-auth -n sartor-system \
+     --from-literal=main-client-secret=CLIENT_SECRET \
+     --from-literal=cookie-key="$(openssl rand -hex 32)"
+   ```
+4. Turn it on:
+
+   ```yaml
+   server:
+     auth:
+       enabled: true
+       publicURL: https://sartor.example.com
+       existingSecret: sartor-auth
+       adminGroup: {provider: main, id: platform-admins}
+       providers:
+         - id: main
+           name: Example SSO                # the text of the button
+           issuer: https://idp.example.com  # exactly as the provider writes it, often without a slash at the end
+           clientID: sartor
+   ui:
+     enabled: true
+     ingress:
+       enabled: true
+       hosts:
+         - {host: sartor.example.com, paths: [{path: /, pathType: Prefix}]}
+       tls:
+         - {secretName: sartor-tls, hosts: [sartor.example.com]}
+   ```
+5. **Sign in at once as a member of `adminGroup`.** Everybody else has no rights until an [access rule](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md#rights) gives them some.
+
+**What is checked before anything changes:** the settings, the Secret and whether each identity provider answers with this `issuer`. A mistake stops the upgrade, and Sartor goes on as before. The reason is in the error, or in the log of the Job:
+
+```bash
+kubectl logs -n sartor-system job/sartor-prepare -c check-sign-in
+kubectl logs -n sartor-system job/sartor-prepare-ui   # the image of the UI, and server.auth.caSecret
+```
+
+- A provider that doesn't answer doesn't stop the upgrade, so that you can upgrade while it is down. If network policies limit the namespace, the pods of the server and of this Job need access to the provider.
+- **A wrong client ID, client secret or redirect URI can't be noticed**, only when somebody signs in. See [When nobody can sign in as admin](#when-nobody-can-sign-in-as-admin).
+- If the certificate of the provider is from a private authority, put that in a Secret with the key `ca.crt` and set `server.auth.caSecret`.
+
+**What changes when you turn it on:**
+
+- Every request needs a session, a personal token or an API key. The keys of others keep working, also those in `server.apiKeySecretName`, which are all `admin`. Look at both and remove what nobody needs.
+- The UI stops sending its key. `ui.apiKey` and `ui.maxRole` have no effect any more, and the chart refuses a key of your own there. The key that the chart created is revoked as soon as every server lets people sign in. Its Secret stays, with the revoked key. The CronJob `<fullname>-ui-key` stays too, but only revokes, and can't read or change Secrets any more. A key of your own in the UI stays valid, so revoke it with `keys revoke`.
+- The new pods of the UI wait until all pods of the server let people sign in. If the new server doesn't start, [the old UI and its key stay in use](#when-turning-it-on-or-off-fails). But the UI can't be used **for about half a minute** while both are replaced, or longer with several replicas: a server with sign-in refuses a key that the UI adds, and one without it needs that key.
+- Audit events are also written to the log of the server (`--audit-log-stdout`), where admins of Sartor can't delete them if you collect it.
+
+**Later changes:** the server uses a changed Secret within about two minutes and without a restart. If the new content is wrong, it logs that and keeps the old one, but the next start fails. With changed values, the server restarts, and sessions stay. A new `cookie-key` only interrupts who is just signing in. Don't change the `id` or the `issuer` of a provider: everybody would be somebody new.
+
+If a proxy is in front of the UI, set its number for the addresses in audit events: `server.extraArgs: ["--trusted-proxies=2"]`, which is the nginx of the UI and one Ingress controller.
+
+#### People and groups over SCIM
+
+An identity provider can also send its people and groups to Sartor. Then somebody who is disabled there loses access at once, instead of at their next sign-in. **When you turn this on, only who and what it sends counts:** nobody else can sign in with this provider, their sessions stop, and access rules for a `group` of it have no effect any more. Sartor only knows the groups after the provider has sent them, so you can't add the new rules before. API keys keep working. So plan some time without access, and keep this order:
+
+1. **At the identity provider,** prepare what it sends:
+   - The `externalId` of a person has to be what `subjectClaim` has at the sign-in, by default `sub`.
+   - The `externalId` of the admin group has to be the `id` in `server.auth.adminGroup`. Assign this group and its members to Sartor first. If the provider sends no `externalId` for groups, enter the `id` from `/api/v2/groups` there after step 5.
+2. **Add a token and a recovery key to the Secret.** The recovery key is your way in until the groups are there:
+
+   ```bash
+   token=$(openssl rand -hex 32) key=$(openssl rand -hex 32)
+   kubectl patch secret sartor-auth -n sartor-system -p "{\"stringData\":{\"main-scim-token\":\"$token\",\"recovery-key\":\"$key\"}}"
+   echo "SCIM token: $token  Recovery key: $key"
+   ```
+3. **Turn it on** with `scim: {enabled: true}` at the provider in `server.auth.providers`, and upgrade.
+4. **Enter at the identity provider** the address `https://sartor.example.com/scim/v2/main`, where `main` is the `id` of the provider, and the token. Let it send everything.
+5. **Sign in with the recovery key.** Look at the warnings about the provider, or at `/api/v2/scim-providers`: `adminGroupProblem` says why the admin group doesn't count. Add an access rule for a `scimGroup` for each one for a `group`. `/api/v2/groups` has their ids.
+6. **Sign in as a member of the admin group.** Only when that works, remove the recovery key, as [below](#when-nobody-can-sign-in-as-admin). Delete the old rules when you are sure that you keep SCIM.
+
+To go back, remove `scim`. The old rules count again then, and those for a `scimGroup` don't.
+
+- **The token is as powerful as an admin,** because it can put people in the admin group. To replace it, add a second one, name both in `scim: {enabled: true, tokenKeys: [main-scim-token, main-scim-token-2]}`, change it at the identity provider, and remove the first.
+- **If the admin group is deleted and created again** at the identity provider, the new one isn't the admin group, also with the same `externalId`. Sign in with the recovery key and set `server.auth.adminGroup.id` to its `id` from `/api/v2/groups`, or add an access rule for it.
+- **Everything below `/scim/` has to reach the server,** see [Proxies](#proxies-in-front-of-the-ui). Groups with many members need requests of up to 8 MB, which some Ingress controllers only allow with a setting, such as the annotation `nginx.ingress.kubernetes.io/proxy-body-size: 8m` for ingress-nginx.
+- **After a restored backup,** the groups are empty, because somebody can be in one again that they have left since. So nobody has rights from them, also not from the admin group. Let the identity provider send **everything** again, not only what has changed. How to do that is in [the documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/sign-in.md#after-a-restore). Until then, the recovery key, API keys and access rules for a single person work.
+- **Before you turn SCIM on again** after it was off, run `/server sessions end-all --restored --force`, and let the provider send everything. Sartor doesn't hear who leaves a group in between.
+
+#### MCP clients
+
+MCP clients that support OAuth can sign in at the identity provider themselves, instead of using a personal token:
+
+```yaml
+server:
+  auth:
+    mcp: {provider: main, scope: sartor}
+```
+
+1. Register the client at the identity provider.
+2. Let it give out access tokens as a JWT, with this scope and the audience `https://sartor.example.com/mcp`. If its audience is something else, such as the ID of an app at Microsoft Entra ID, set `server.auth.mcp.audience`.
+3. Enter `https://sartor.example.com/mcp` in the client. It finds the provider by itself.
+
+- **The scope must be one that only tokens for Sartor have.** `openid`, `profile`, `email` and `offline_access` are refused, because tokens for every app can have them.
+- A client can do what its owner can in the UI, except approving and creating personal tokens. Without SCIM, the owner must have signed in with a browser once, and again within `server.auth.personalTokens.maxAbsence`.
+- If a token is refused, the log of the server says why with `server.extraArgs: ["--zap-log-level=debug"]`.
+
+#### Proxies in front of the UI
+
+`/scim/`, `/mcp` and `/.well-known/oauth-protected-resource`, with everything behind them, have to reach the server unchanged, with the `Authorization` header. The UI passes them on, so an Ingress that sends the whole host to the UI, as above, needs no more paths. A proxy in front of it must not ask for a sign-in of its own there, and must not add an API key anywhere.
+
+#### When nobody can sign in as admin
+
+Add a recovery key to the Secret. You need no access to Sartor for that, only to its namespace:
+
+```bash
+key=$(openssl rand -hex 32)
+kubectl patch secret sartor-auth -n sartor-system -p "{\"stringData\":{\"recovery-key\":\"$key\"}}"
+echo "$key"
+```
+
+Within about two minutes, the page for signing in has a field for it. It gives a session with the role `admin` for an hour. **Remove the key afterwards**, which also ends these sessions:
+
+```bash
+kubectl patch secret sartor-auth -n sartor-system --type=json -p '[{"op":"remove","path":"/data/recovery-key"}]'
+```
+
+An API key with the role `admin` works too, and `/server keys create` makes one at any time.
+
+#### Turning it off
+
+Set `server.auth.enabled=false`, or use `helm rollback`. The UI gets [a new key](#the-key-of-the-ui) and everybody who can open it has the role `viewer` again, so **limit who can reach it first**. It can't be used for up to about two minutes, until it has that key. Sessions and personal tokens don't work any more. Access rules and people stay in the database for the next time. Sessions that haven't expired work again then; `/server sessions end-all` ends them.
+
+#### When turning it on or off fails
+
+Until a new server is ready, the old one and the old UI go on as before: people can still sign in, or the UI still has its key. No new key is made while a server lets people sign in. Then do one of these:
+
+- **Upgrade again**, with the values from before or with corrected ones.
+- **Go back** with `helm rollback`. `helm upgrade --atomic` does that by itself.
+
+If turning it off failed and you turn it on again, Helm can leave the Role, the RoleBinding and the ServiceAccount `<fullname>-ui-key` behind. Nothing uses them, and the next change between on and off removes them.
+
 ### Uninstall
 
 An uninstall and [going back to the controller](#back-to-the-controller) both keep the database volume, its generated password, the volume with the backups, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
@@ -1099,7 +1259,7 @@ An uninstall and [going back to the controller](#back-to-the-controller) both ke
 kubectl delete -n sartor-system --ignore-not-found pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity
 ```
 
-If you used [forecasts](#scaling-on-a-forecast), take their triggers out of all ScaledObjects [before the uninstall](#turning-it-off). The stored forecasts stay too:
+If you used [forecasts](#scaling-on-a-forecast), take their triggers out of all ScaledObjects [before the uninstall](#turning-forecasts-off). The stored forecasts stay too:
 
 ```bash
 kubectl delete -n sartor-system --ignore-not-found configmap/sartor-agent-forecasts-{0..7}
@@ -1109,7 +1269,7 @@ kubectl delete -n sartor-system --ignore-not-found configmap/sartor-agent-foreca
 
 - **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
-- **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay.
+- **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay. With [sign-in](#sign-in), they have no permissions, and neither has the Job `<fullname>-prepare-ui`, which checks the image of the UI.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.
 
 ## Target kinds
@@ -1341,13 +1501,27 @@ kubectl delete crd ateliers.autoscaling.sartorproj.io fitprofiles.autoscaling.sa
 | `server.agents.service.type` / `port` / `annotations` | Service for agents that connect directly | `ClusterIP` / `8443` / `{}` |
 | `server.webhooks.encryptionKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_ENCRYPTION_KEY`, see [The encryption key of webhooks](#the-encryption-key-of-webhooks). Empty generates one | `""` / `key` |
 | `server.webhooks.allowedNetworks` / `deniedNetworks` | `--webhook-allowed-networks` / `--webhook-denied-networks` | `[]` / `[]` |
+| `server.auth.enabled` | [Sign-in](#sign-in) with an identity provider, only with `mode=all-in-one` and `server` | `false` |
+| `server.auth.publicURL` | Address where people open the UI | `""` |
+| `server.auth.existingSecret` | Secret with the client secrets, `cookie-key` and, only when it is needed, `recovery-key` | `""` |
+| `server.auth.caSecret` | Secret with `ca.crt`, a private certificate authority of an identity provider | `""` |
+| `server.auth.adminGroup.provider` / `id` | The group whose members are always admins | `""` / `""` |
+| `server.auth.providers` | Identity providers: `id`, `issuer` and `clientID`, and optionally `name`, `clientSecretKey` (`<id>-client-secret`), `scopes` (`[profile, email]`), `subjectClaim` (`sub`) and `groupsClaim` (`groups`) | `[]` |
+| `server.auth.mcp.provider` | The `id` of the provider where [MCP clients](#mcp-clients) sign in. Empty turns it off | `""` |
+| `server.auth.mcp.scope` | A scope that only tokens for Sartor have. Required with `provider` | `""` |
+| `server.auth.mcp.resource` | Address of MCP, as clients know it. Empty uses `publicURL` with `/mcp` | `""` |
+| `server.auth.mcp.audience` | What the provider writes in `aud` of these tokens. Empty uses `resource` | `""` |
+| `server.auth.mcp.authorizationServer` | Address where clients sign in. Empty uses the `issuer` | `""` |
+| `server.auth.session.maxAge` | How long a session lasts, from `5m` to `24h` | `8h` |
+| `server.auth.personalTokens.maxAbsence` | Personal tokens stop working when their owner hasn't signed in for this long, from `1d` to `90d` | `7d` |
+| `server.audit.retention` | `--audit-retention`, only with `mode=all-in-one` and `server`; in days, such as `90d`, or `0` to keep them all; empty uses the server's `400d` | `""` |
 | `server.ingress.*` | Server Ingress | disabled |
 | `ui.enabled` | Deploy the UI (requires the server) | `false` |
 | `ui.apiUrl` | `SARTOR_API_URL` override | fully qualified server Service |
 | `ui.apiKey.existingSecret` / `existingSecretKey` | Existing Secret for `SARTOR_API_KEY` | `""` / `api-key` |
 | `ui.apiKey.value` | Chart-created Secret for `SARTOR_API_KEY` (prefer `existingSecret`) | `""` |
 | `ui.apiKey.generate` | [Create a key](#the-key-of-the-ui) and renew it, with `mode=all-in-one` and `server` and without the two above. `false` also revokes those created before | `true` |
-| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role. Older UI images ignore it, so the UI's key itself must be no stronger. Above `viewer`, it needs a key of your own | `viewer` |
+| `ui.maxRole` | `SARTOR_MAX_ROLE` (`viewer`, `operator` or `admin`) with `mode=all-in-one` and `server`. Everyone who can open the UI gets this role. Older UI images ignore it, so the UI's key itself must be no stronger. Above `viewer`, it needs a key of your own. Not used with [sign-in](#sign-in) | `viewer` |
 | `ui.ingress.*` | UI Ingress | disabled |
 
 See [`values.yaml`](values.yaml) for every option.
@@ -1364,7 +1538,7 @@ The `sartor-ui` image is nginx-unprivileged and serves the app plus a same-origi
 - **API key.** `SARTOR_API_KEY` comes from a Secret through `secretKeyRef`. With `mode=all-in-one` and `server`, the chart [creates it](#the-key-of-the-ui) unless you set one:
   - `ui.apiKey.existingSecret` and `ui.apiKey.existingSecretKey` reference your own Secret (preferred);
   - `ui.apiKey.value` makes the chart create one. A `checksum/secret` pod annotation rolls the pod when the value changes.
-- **Access control.** Deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. **Never expose it publicly**, and never expose the server's own Ingress publicly either. With `mode=all-in-one` and `server`, don't give it a key from `server.apiKeySecretName`: those are always `admin`.
+- **Access control.** With [sign-in](#sign-in), everybody has their own rights and the UI sends no key. Without it, deploy the UI on a private network or behind an authenticating proxy; the server-side key proxy gives the API to anyone who can reach the UI. **Never expose it publicly**, and never expose the server's own Ingress publicly either. With `mode=all-in-one` and `server`, don't give it a key from `server.apiKeySecretName`: those are always `admin`.
 
 ## Development
 

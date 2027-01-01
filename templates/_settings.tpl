@@ -124,10 +124,10 @@ elsewhere.
 {{- end }}
 
 {{/*
-"true" with ui.apiKey.generate=false. The keys from before are revoked then.
+"true" with ui.apiKey.generate=false, and when people sign in. The keys from before are revoked then.
 */}}
 {{- define "sartor.ui.keyOff" -}}
-{{- if and (include "sartor.withDatabase" .) (eq (.Values.ui.apiKey.generate | toString) "false") }}true{{ end }}
+{{- if and (include "sartor.withDatabase" .) (or (include "sartor.signIn" .) (eq (.Values.ui.apiKey.generate | toString) "false")) }}true{{ end }}
 {{- end }}
 
 {{- define "sartor.ui.keyJobName" -}}
@@ -331,10 +331,12 @@ metadata:
     {{- include "sartor.selectorLabels" (dict "ctx" . "component" "ui-key") | nindent 4 }}
 spec:
   {{- include "sartor.hook.podSpec" . | nindent 2 }}
-  {{- if $off }}
-  automountServiceAccountToken: false
-  {{- else }}
-  serviceAccountName: {{ include "sartor.ui.keyJobName" . }}
+  {{- /* Both are always there, so that the CronJob can change with sign-in, also after a failed upgrade. */}}
+  automountServiceAccountToken: {{ ne $off "true" }}
+  serviceAccountName: {{ if $off }}default{{ else }}{{ include "sartor.ui.keyJobName" . }}{{ end }}
+  {{- if and .Values.ui.enabled (or (include "sartor.signIn" .) (include "sartor.ui.generatesKey" .)) }}
+  initContainers:
+    {{- include "sartor.signIn.wait" (dict "ctx" .) | nindent 4 }}
   {{- end }}
   containers:
     - name: ui-key
