@@ -155,3 +155,17 @@ tests:
     template: controller/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: "agent.apply.maxDecreasePercent"}
+  - it: refuses amounts of 0, which the agent doesn't start with
+    set: {agent.apply.floor: {cpu: 0, memory: 0Mi}, agent.apply.ceiling: {cpu: 0.0m, memory: "0"}}
+    template: controller/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "agent.apply.floor.cpu"}
+      - failedTemplate: {errorPattern: "agent.apply.floor.memory"}
+      - failedTemplate: {errorPattern: "agent.apply.ceiling.cpu"}
+      - failedTemplate: {errorPattern: "agent.apply.ceiling.memory"}
+  - it: accepts small amounts and those with a 0 in them
+    set: {agent.apply.floor: {cpu: 0.05, memory: 0.5Gi}, agent.apply.ceiling: {cpu: 100m, memory: 10.0Gi}}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--apply-floor=cpu=0.05,memory=0.5Gi"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--apply-ceiling=cpu=100m,memory=10.0Gi"}

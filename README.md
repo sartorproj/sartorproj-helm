@@ -528,7 +528,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
-| [Changes without Git](#changes-without-git), `agent.apply.enabled` | the one in `files/crds/SARTOR_COMMIT` |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | the one in `files/crds/SARTOR_COMMIT`. To see, undo, pause and stop them in the UI, also a build of the UI with [sartor-ui #57](https://github.com/sartorproj/sartor-ui/pull/57) |
 | The [key of the UI](#the-key-of-the-ui) that the chart creates, or [Argo CD](#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 | [Sign-in](#sign-in) with OIDC | `dc9580a`, and the UI from commit `96e1dfd`. The chart checks both |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
@@ -670,14 +670,19 @@ It also needs:
 - **Kubernetes 1.36 or newer.** The chart refuses an older one. Without a cluster, `helm template` needs `--kube-version`.
 - **[Sign-in](#sign-in), and somebody who may approve:** a person with the role `approver` or `admin` for these namespaces. With `mode=agent` the chart can't see the settings of the server, so check there that sign-in and `server.gitWriteback.enabled` are on.
 - **A policy with `"applyWith": "agent"`** for the workloads. Without one, nothing is changed. [Changes without Git](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#changes-without-git) in sartor has an example.
-- **The namespaces have to exist** before you install or upgrade.
+- **The namespaces have to exist** before every install and upgrade. Before you delete one, remove it from the list and upgrade. Otherwise every later upgrade fails with `namespaces "shop" not found`, also one that is about something else.
 
 It needs no Git provider and no token. With `mode=server`, `metrics.url` and only agents of other clusters that make such changes, the chart can't know that and asks for the token of a Git provider. Set `atelier.spec.gitProvider.secretRef.name=sartor-git` then. The Secret doesn't have to exist until you want pull requests.
 
 **What changes for you as an operator:**
 
 - **Git and the cluster differ.** The Deployment, StatefulSet or DaemonSet is never edited, so Argo CD and Flux show no difference. `kubectl get pod` shows other values than the workload. If the workload gets other values, for example from Git, those win.
-- **The chart installs an admission policy,** `sartor-applied-resources`. It gives new pods in these namespaces the approved values, also while the agent and the server are away. If the policy fails, pods start with the values of their workload. There is one for each cluster, so only one release in a cluster can turn this on. Don't edit it: the agent changes nothing while it differs from the one in the chart.
+- **The chart installs an admission policy,** `sartor-applied-resources`. It gives new pods in these namespaces the approved values, also while the agent and the server are away. If the policy fails, pods start with the values of their workload. There is one for each cluster, so only one release in a cluster can turn this on. Don't edit it or its binding: the agent changes nothing while they differ from those in the chart. An upgrade alone may not repair them. Delete both, and then run `helm upgrade` with your values again. Until then, new pods get the values of their workload:
+
+  ```bash
+  kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding sartor-applied-resources
+  ```
+
 - **The agent gets new permissions,** see below. It changes CPU and memory only within its own limits, `maxDecreasePercent`, `floor` and `ceiling`, whatever the server says. It has to trust the server that somebody approved. So only name namespaces where you would accept wrong values within these limits.
 - **It undoes a change by itself** when pods get worse, without asking again.
 - **Each of these namespaces gets an object `AppliedResources`** with the name `applied`. It shows what was changed, and why some pods don't have the values yet: `kubectl get appliedresources applied -n shop -o yaml`.
@@ -703,11 +708,12 @@ New pods then get the values of their workload again. Running pods keep what the
 
 1. Delete the policies with `"applyWith": "agent"`, so that nobody is asked for new changes.
 2. Undo the changes that you don't want to keep, in the UI or with the API. Running pods get the values of their workload back, as far as that works without a restart.
-3. Set `agent.apply.enabled=false`. This removes the admission policy and the permissions.
+3. **Wait until each undo has finished:** the change is then `Undone`, in the UI and in `AppliedResources`. The next step takes away the permissions that an undo needs. While the changes of a namespace or cluster are stopped, an undo waits, so let them go on first. The agent also has to be connected.
+4. Set `agent.apply.enabled=false`. This removes the admission policy and the permissions. With `mode=all-in-one` and no Git provider, **set `server.gitWriteback.enabled=false` too**, in the same upgrade. Otherwise the chart asks for the token that pull requests need, and refuses the upgrade, so everything stays on. If agents of other clusters still make such changes, leave `server.gitWriteback.enabled` on and set `atelier.spec.gitProvider.secretRef.name=sartor-git` instead.
 
-Without the second step, running pods keep the changed values until they are replaced, and new pods get those of their workload. The objects `AppliedResources` stay, also after an uninstall. If you turn this on again, new pods get the values of the changes in them that you haven't undone. To start from nothing, delete them while it's off: `kubectl delete appliedresources applied -n shop`.
+Without an undo, running pods keep the changed values until they are replaced, and new pods get those of their workload. The objects `AppliedResources` stay, also after an uninstall. If you turn this on again, new pods get the values of the changes in them that you haven't undone. To start from nothing, delete them while it's off: `kubectl delete appliedresources applied -n shop`.
 
-When you remove one namespace from the list, the same is true for that namespace.
+When you remove one namespace from the list, the same is true for that namespace, so undo its changes first.
 
 #### Approvals
 
@@ -1307,6 +1313,8 @@ Do one of these:
 If turning it off failed and you turn it on again, Helm can leave the Role, the RoleBinding and the ServiceAccount `<fullname>-ui-key` behind, and the other way round the ConfigMap `<fullname>-sign-in`. Nothing uses them, and the next change between on and off removes them. But if that change is a `helm rollback`, it can stop with an error such as `no ServiceAccount with the name "sartor-ui-key" found`, and everything stays as it was. Use `helm upgrade` then, or try the rollback again.
 
 ### Uninstall
+
+**With [changes without Git](#changes-without-git), undo them before you uninstall,** and wait until that has finished. Afterwards nobody can: running pods keep the changed values until they are replaced, and new pods get those of their workload.
 
 An uninstall and [going back to the controller](#back-to-the-controller) both keep the database volume, its generated password, the volume with the backups, the webhook encryption key (`<fullname>-encryption-key`), the certificate authority and the certificate of the agent, and a new install with the same release name and namespace uses them again. To delete them for good:
 

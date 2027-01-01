@@ -978,9 +978,22 @@ else
   expect "one namespace: the agent accepts the policy" "$(accepted 1)" 1
   expect "one namespace: agent may not resize pods in checkout" "$(allowed agent patch pods/resize. checkout)" false
   expect "one namespace: agent may list nodes" "$(allowed agent list nodes.)" true
-  sign_in_with "${sign_in[@]}"
+  # An upgrade doesn't have to repair an edited object, but it creates a deleted one again.
+  quiet kubectl patch mutatingadmissionpolicybinding sartor-applied-resources --type json \
+    -p '[{"op": "add", "path": "/spec/matchResources/namespaceSelector/matchExpressions/0/values/-", "value": "apps"}]'
+  expect "an edited binding: the agent refuses it" "$(accepted 0)" 0
+  quiet kubectl delete mutatingadmissionpolicy,mutatingadmissionpolicybinding sartor-applied-resources
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --wait --timeout 4m
+  expect "after deleting both and an upgrade: the agent accepts the policy" "$(accepted 1)" 1
+  # As in "Turning changes without Git off" in the README. There is no token of a Git provider here.
+  invalid "turning it off and leaving server.gitWriteback on" "set server.gitWriteback.enabled=false too" --set agent.apply.enabled=false
+  expect "refused: the admission policy and its binding" "$(policies)" 2
+  expect "refused: agent may still resize pods in shop" "$(allowed agent patch pods/resize. shop)" true
+  quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set agent.apply.enabled=false --set server.gitWriteback.enabled=false --wait --timeout 4m
   expect "off again: no admission policy" "$(policies)" 0
   expect "off again: agent may not resize pods in shop" "$(allowed agent patch pods/resize. shop)" false
+  expect "off again: agent may not list nodes" "$(allowed agent list nodes.)" false
+  cluster_is connected
   quiet kubectl delete namespace shop checkout
 fi
 

@@ -232,6 +232,26 @@ tests:
         - {apiVersion: v1, kind: Secret, metadata: {name: sign-in, namespace: sartor-system}, data: {cookie-key: eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=, main-client-secret: eA==}}
     template: controller/deployment.yaml
     asserts: [{failedTemplate: {errorPattern: pull requests need a token of your Git provider}}]
+  - it: says what to do when changes without Git are turned off and there is no Git provider
+    set: {<<: *no-token, agent.apply: {enabled: false, namespaces: [shop]}}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "set server.gitWriteback.enabled=false too, once every undo has finished"}}]
+  - it: turns them off without a token when the server makes no changes either
+    set: {server.gitWriteback.enabled: false, agent.apply: {enabled: false, namespaces: [shop]}}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: needs the token without an agent here, whatever agent.apply says
+    set: {<<: *no-token, mode: server, agent.apply: {enabled: true, namespaces: [shop]}}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: pull requests need a token of your Git provider}}]
+  - it: says nothing about the server to the controller
+    set: {mode: "", controller.gitWriteback.enabled: true, integrations.existingSecret: "", server.autoDiscover.enabled: false, server.webhooks.encryptionKey.existingSecret: ""}
+    kubernetesProvider: *no-git
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: "atelier.spec.gitProvider.secretRef.name$"}}]
   - it: needs no token for changes without Git
     set:
       <<: *no-token
