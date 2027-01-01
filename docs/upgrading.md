@@ -1,5 +1,13 @@
 # Upgrading
 
+## From 0.3.12 to 0.3.13
+
+**Nothing has to be done and nothing changes**, except with `crds.install=false`: then apply `files/crds` yourself. The rendered resources are the same except for the chart version in their labels and the CRD of the Tailoring, where `spec.autoscaling.forecast` can now be `write` and the status has new fields. `--reuse-values` works.
+
+- New: `agent.forecast`, off by default, which lets KEDA [scale on a forecast](server-and-agents.md#scaling-on-a-forecast) of the load. It needs `mode=all-in-one` or `agent`, newer images of the server and the agent, and preferably KEDA 2.17 or newer. An agent that doesn't know it exits with `flag provided but not defined`.
+
+**To go back to chart 0.3.12 or older**, first [take the triggers out](server-and-agents.md#turning-forecasts-off) if you had turned `agent.forecast.enabled` on. Then use `helm rollback`, or `helm upgrade` with your values without `agent.forecast`.
+
 ## From 0.3.10 to 0.3.12
 
 There is no published 0.3.11.

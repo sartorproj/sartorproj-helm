@@ -27,6 +27,10 @@
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
 | `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](server-and-agents.md#what-keeps-nodes-running) | `false` |
 | `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
+| `agent.forecast.enabled` | Lets KEDA [scale on a forecast](server-and-agents.md#scaling-on-a-forecast) (`--forecast-bind-address`) | `false` |
+| `agent.forecast.address` | Address for the ScaledObjects, if it isn't that of the Service `sartor-forecast` | `""` |
+| `agent.forecast.kedaNamespace` | Namespace of KEDA, whose pods may read the forecasts | `keda` |
+| `agent.forecast.measurePodStarts` | Measure how long new pods take to be ready (`--measure-pod-starts`) | `false` |
 | `agent.replicaCount` | Replicas; only one connects | `1` |
 | `agent.resources` | Requests/limits | `10m`/`64Mi` requests, `256Mi` memory limit |
 | `namespaceOverride` | Namespace to deploy into | release namespace |

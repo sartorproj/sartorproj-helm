@@ -118,3 +118,9 @@ An uninstall and [going back to the controller](server-and-agents.md#back-to-the
 ```bash
 kubectl delete -n sartor-system --ignore-not-found pvc/sartor-postgresql pvc/sartor-postgresql-backup secret/sartor-postgresql secret/sartor-encryption-key secret/sartor-agent-ca secret/sartor-agent-identity
 ```
+
+If you used [forecasts](server-and-agents.md#scaling-on-a-forecast), take their triggers out of all ScaledObjects [before the uninstall](server-and-agents.md#turning-forecasts-off). The stored forecasts stay too:
+
+```bash
+kubectl delete -n sartor-system --ignore-not-found configmap/sartor-agent-forecasts-{0..7}
+```

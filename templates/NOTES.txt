@@ -30,6 +30,7 @@ Mode {{ $mode }}
 {{- if include "sartor.agentEnabled" . }}
   OOM patching:      {{ if (.Values.agent.oomPatching).enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
   node collection:   {{ if (.Values.agent.collectNodes).enabled }}ENABLED - the agent sends nodes, pods, disruption budgets and volumes to the server, and changes nothing{{ else }}disabled{{ end }}
+  forecasts:         {{ if (.Values.agent.forecast).enabled }}ENABLED - KEDA in the namespace {{ .Values.agent.forecast.kedaNamespace | default "keda" }} can read how many pods workloads need soon{{ else }}disabled{{ end }}
 {{- end }}
 {{- end }}
 {{- $server := printf "kubectl exec -n %s deploy/%s -- /server" $ns (include "sartor.server.fullname" .) }}

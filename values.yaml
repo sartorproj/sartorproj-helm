@@ -648,6 +648,23 @@ agent:
       # -- Name of the Cluster Autoscaler's status, its --status-config-map-name
       name: cluster-autoscaler-status
 
+  # Lets KEDA scale on a forecast of the load. Which workloads get one is up to their Tailorings and policies.
+  # KEDA 2.17 or newer is recommended. See "Scaling on a forecast" in the README.
+  forecast:
+    # -- Let the agent tell KEDA how many pods workloads need soon (--forecast-bind-address). Adds the Service
+    # sartor-forecast, whose name pull requests write into ScaledObjects, and a NetworkPolicy. Take the triggers out of
+    # all ScaledObjects before you turn it off.
+    enabled: false
+    # -- Address that pull requests write into ScaledObjects (--forecast-address), such as http://host:port. Empty uses
+    # that Service, http://sartor-forecast.<namespace>.svc:8082. Only used while enabled is true.
+    address: ""
+    # -- Namespace of KEDA. Only its pods may read the forecasts, if the cluster enforces NetworkPolicies.
+    kedaNamespace: keda
+    # -- Let the agent measure how long new pods take to be ready (--measure-pod-starts), so that forecasts know how early
+    # pods have to start. Without it, that is 15 minutes for every workload. Also grants list and watch on pods
+    # cluster-wide. Works without enabled, for forecasts that are only shown.
+    measurePodStarts: false
+
   # -- Extra agent arguments
   extraArgs: []
   # -- Extra environment variables, for example HTTPS_PROXY for a wss:// address
