@@ -744,7 +744,7 @@ Set it in the release that runs the agent of that cluster. It scales nothing by 
 | Has a `fallback` of your own | Sartor adds the trigger | Sartor doesn't add the trigger, and shows `KedaTooOld` |
 | Has other triggers, or is in Helm values | Sartor adds no `fallback`: pods are added, but none are removed | The same |
 
-Before 2.17, KEDA scales to the `fallback` after a single failed read, however high the load is. If Sartor can't tell the version, it treats it as old. After an update of KEDA, Sartor adds the `fallback` with a pull request. The oldest version that Sartor is tested with is 2.14.
+Before 2.17, KEDA scales to the `fallback` after a single failed read, however high the load is. If Sartor can't tell the version, it treats it as old. After an update of KEDA, Sartor adds the `fallback` with a pull request. Before you go back to a KEDA older than 2.17 where a policy requires [approvals](#approvals), take the `fallback` that Sartor added out by hand, because Sartor doesn't. The oldest version that Sartor is tested with is 2.14.
 
 **Update in this order:** KEDA, the server, the agents, and only then set `forecast: write`, for a few workloads first.
 
@@ -782,7 +782,7 @@ Before 2.17, KEDA scales to the `fallback` after a single failed read, however h
 **First take the trigger out of every ScaledObject, then set `enabled: false`.** The same goes for an uninstall and for going [back to the controller](#back-to-the-controller).
 
 1. Set `forecast` to `show` or `off` in the policies and Tailorings. From then on, the agent answers 1 pod, so the forecast adds none.
-2. Merge the pull requests that take the triggers out. If you changed the `fallback` that Sartor added, it stays, and the pull request says so. With only cpu and memory triggers left, take it out in the same change, also when you do all of it by hand. Otherwise KEDA 2.17 and newer refuse the ScaledObject with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
+2. Merge the pull requests that take the triggers out. Where a policy requires [approvals](#approvals), Sartor opens none, so take them out by hand. If you changed the `fallback` that Sartor added, it stays, and the pull request says so. With only cpu and memory triggers left, take it out in the same change, also when you do all of it by hand. Otherwise KEDA 2.17 and newer refuse the ScaledObject with `at least one trigger (that is not cpu or memory) has to have the AverageValue type`.
 3. Check that this shows nothing:
 
    ```bash
