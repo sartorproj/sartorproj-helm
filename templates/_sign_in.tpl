@@ -223,44 +223,21 @@ asks several times. Include with (dict "ctx" $ "ui" true) in the pod of the UI, 
   {{- end }}
 {{- end }}
 
-{{/*
-An older image of the UI has no page for signing in, and hides that it needs one.
-*/}}
-{{- define "sartor.signIn.checkUI" -}}
-- name: check-ui-image
+{{- define "sartor.signIn.checkCA" -}}
+- name: check-ca
   command:
     - sh
     - -c
     - |
-      {{- with .Values.server.auth.caSecret }}
       if [ ! -s /etc/sartor/sign-in-ca/ca.crt ]; then
-        echo "server.auth.caSecret: there is no Secret {{ . }} with the key ca.crt in this namespace"
+        echo "server.auth.caSecret: there is no Secret {{ .Values.server.auth.caSecret }} with the key ca.crt in this namespace"
         exit 1
       fi
-      {{- end }}
-      if ! grep -rqs SARTOR_SIGN_IN /docker-entrypoint.d /etc/nginx; then
-        echo "this image of the UI is too old for signing in: set ui.image.tag to a newer version"
-        exit 1
-      fi
-      {{- if include "sartor.signIn.scim" . }}
-      if ! grep -rqs scim /etc/nginx; then
-        echo "this image of the UI doesn't pass /scim/ on to the server: set ui.image.tag to a newer version"
-        exit 1
-      fi
-      {{- end }}
-      {{- if include "sartor.signIn.mcp" . }}
-      if ! grep -rqs oauth-protected-resource /etc/nginx; then
-        echo "this image of the UI doesn't pass /mcp on to the server: set ui.image.tag to a newer version"
-        exit 1
-      fi
-      {{- end }}
   {{- include "sartor.signIn.uiContainer" . | nindent 2 }}
-  {{- if .Values.server.auth.caSecret }}
   volumeMounts:
     - name: sign-in-ca
       mountPath: /etc/sartor/sign-in-ca
       readOnly: true
-  {{- end }}
 {{- end }}
 
 {{- define "sartor.signIn.uiContainer" -}}

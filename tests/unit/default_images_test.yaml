@@ -1,0 +1,22 @@
+suite: default images
+# That appVersion is the commit in files/crds/SARTOR_COMMIT is checked by scripts/sync-crds.sh --check.
+chart: {appVersion: 1234abc}
+set: {mode: all-in-one, postgresql.auth.existingSecret: own, server.webhooks.encryptionKey.existingSecret: enc, ui.enabled: true}
+tests:
+  - it: has one build for the server
+    template: server/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/sartorproj/sartor-server:1234abc"}
+  - it: has the same build for the agent
+    template: agent/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/sartorproj/sartor-agent:1234abc"}
+  - it: has the same build for the UI
+    template: ui/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/sartorproj/sartor-ui:1234abc"}
+  - it: has the same build for the controller
+    template: controller/deployment.yaml
+    set: {mode: controller, server.enabled: true}
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].image", value: "ghcr.io/sartorproj/sartor:1234abc"}

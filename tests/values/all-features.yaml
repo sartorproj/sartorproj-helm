@@ -1,6 +1,4 @@
 controller:
-  image:
-    tag: main # the default tag is too old for these features
   oomPatching:
     enabled: true
   gitWriteback:
@@ -12,8 +10,6 @@ argocd:
 flux:
   enabled: true
 server:
-  image:
-    tag: main
   enabled: true
   autoDiscover:
     enabled: true

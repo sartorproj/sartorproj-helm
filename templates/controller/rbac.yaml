@@ -62,7 +62,7 @@ rules:
   {{- if .Values.argocd.enabled }}
   - apiGroups: ["argoproj.io"]
     resources: ["applications"]
-    verbs: ["get", "list", "watch", "update", "patch"]
+    verbs: ["get", "list", "watch"]
   {{- end }}
   {{- if and $c.metrics.enabled $c.metrics.secure }}
   - apiGroups: ["authentication.k8s.io"]

@@ -534,6 +534,9 @@ Validate value combinations that the schema cannot express.
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and .Values.ui.enabled (not .Values.ui.apiUrl) }}
+{{- include "sartor.requireNewerImage" (dict "image" .Values.server.image "ctx" $ "component" "server" "effect" "has no API v2" "feature" "ui.enabled") }}
+{{- end }}
 {{- if $discover.enabled }}
 {{- include "sartor.requireNewerImage" (dict "image" .Values.server.image "ctx" $ "component" "server" "effect" "exits on the unknown flag" "feature" "server.autoDiscover") }}
 {{- end }}

@@ -1,0 +1,14 @@
+suite: access to Argo CD
+set: {argocd.enabled: true, server.enabled: true}
+tests:
+  - it: lets the controller only read Applications
+    template: controller/rbac.yaml
+    documentIndex: 1 # the ClusterRole
+    asserts:
+      - contains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch]}}
+  - it: gives the server no access to Applications
+    template: server/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - notContains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch, update, patch]}}
+      - notContains: {path: rules, content: {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch]}}

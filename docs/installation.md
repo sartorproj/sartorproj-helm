@@ -30,7 +30,7 @@ The flags are always rendered explicitly, except `--track-pull-requests`, which 
 The chart is published as an OCI artifact, so there is no repository to add. It needs Helm 3.8 or later:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system --create-namespace --wait
 ```
 
 From a checkout, use `.` instead of the address and the version. `--wait` is needed on the first install when the chart also creates the [Atelier](configuration.md#atelier).
@@ -49,7 +49,7 @@ metrics:
   url: http://prometheus.monitoring.svc:9090
 ```
 
-Add the image tags, discovery and the UI as in the [quick start](../README.md#quick-start). The checks that need the cluster are left out: a missing Secret shows as `CreateContainerConfigError` of the pod, and a wrong address in `clusters list`. Use the sync option `ServerSideApply=true`, because the CRDs are large.
+Add discovery and the UI as in the [quick start](../README.md#quick-start). The checks that need the cluster are left out: a missing Secret shows as `CreateContainerConfigError` of the pod, and a wrong address in `clusters list`. Use the sync option `ServerSideApply=true`, because the CRDs are large.
 
 - The two Secrets, `sartor-postgresql` and `sartor-encryption-key`, aren't part of the application, so it never prunes them. **Back them up.** If one is lost, the Job fails and says so in `kubectl logs -n sartor-system job/sartor-prepare -c secrets`.
 - If you set `postgresql.auth.existingSecret` or `server.webhooks.encryptionKey.existingSecret` for Argo CD before, keep them.
@@ -84,9 +84,9 @@ The controller gets:
 
 There is no cluster-wide access to Secrets, and no `list`/`watch` on Secrets anywhere. Credentials referenced by an Atelier (`prometheus.secretRef`, `metricsSource.clickhouse.secretRef`, `gitProvider.secretRef`, `argocd.secretRef`) must therefore live in the release namespace.
 
-Workload `update`/`patch` and `pods` read are granted only when `controller.oomPatching.enabled=true`. `argoproj.io` Applications access is granted only when `argocd.enabled=true`, and `get` on the HelmReleases and Kustomizations of Flux only when `flux.enabled=true`, in the ClusterRole `<fullname>-flux-reader`.
+Workload `update`/`patch` and `pods` read are granted only when `controller.oomPatching.enabled=true`. `get`/`list`/`watch` on the Applications of `argoproj.io` are granted only when `argocd.enabled=true`, and `get` on the HelmReleases and Kustomizations of Flux only when `flux.enabled=true`, in the ClusterRole `<fullname>-flux-reader`.
 
-The server, when enabled, gets read-only access to Sartor CRs, `get` on Secrets in the release namespace, and Applications access only when `argocd.enabled=true`.
+The server, when enabled, gets read-only access to Sartor CRs and `get` on Secrets in the release namespace.
 
 `server.autoDiscover.enabled=true` adds `list` on deployments/statefulsets/daemonsets, HPAs, VPAs, KEDA ScaledObjects, target kinds, resource quotas and limit ranges, and on Services unless the chart creates the Atelier. It is granted cluster-wide, or only in `server.autoDiscover.namespaces` when set. `server.autoDiscover.readNodes=true` adds `list` on nodes, always cluster-wide, in the ClusterRole `<fullname>-server-discovery-nodes`.
 

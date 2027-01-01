@@ -165,7 +165,7 @@ spec:
       volumes:
         {{- include "sartor.signIn.volumes" (dict "ctx" . "configMap" $name "check" true) | trim | nindent 8 }}
       {{- end }}
-{{- if and $signIn .Values.ui.enabled }}
+{{- if and $signIn .Values.ui.enabled .Values.server.auth.caSecret }}
 ---
 # Its own Job, so that the image of the UI gets none of the permissions of the other one. It runs before that, which
 # creates Secrets.
@@ -185,15 +185,13 @@ spec:
       {{- include "sartor.hook.podSpec" . | nindent 6 }}
       automountServiceAccountToken: false
       containers:
-        {{- include "sartor.signIn.checkUI" . | nindent 8 }}
-      {{- with .Values.server.auth.caSecret }}
+        {{- include "sartor.signIn.checkCA" . | nindent 8 }}
       volumes:
         - name: sign-in-ca
           secret:
-            secretName: {{ . }}
+            secretName: {{ .Values.server.auth.caSecret }}
             optional: true
             items:
               - {key: ca.crt, path: ca.crt}
-      {{- end }}
 {{- end }}
 {{- end }}

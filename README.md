@@ -11,15 +11,14 @@ Helm chart for [Sartor](https://github.com/sartorproj/sartor), which recommends 
 You need Helm 3.8 or later and the address of your metrics, in Prometheus or VictoriaMetrics. This installs the server, a database, the agent for this cluster and the UI, and shows what every workload could save. It only reads:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait \
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system --create-namespace --wait \
   --set mode=all-in-one \
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
-  --set ui.enabled=true \
-  --set-string server.image.tag=c1ff3ae --set-string agent.image.tag=c1ff3ae --set-string ui.image.tag=6b90660
+  --set ui.enabled=true
 ```
 
-The image tags are only needed until there is a [release of Sartor](docs/server-and-agents.md#images) with these modes. **This image of the UI is only for amd64 nodes**, while the server and the agent also run on arm64. In a cluster with both, add `--set ui.nodeSelector."kubernetes\.io/arch"=amd64`.
+The images are for amd64 and arm64 nodes. [All of them are one build of Sartor](docs/server-and-agents.md#images), so you don't need to set tags.
 
 **See the result** at <http://localhost:5173>. The first recommendations are there about a minute after the install:
 
@@ -29,12 +28,12 @@ kubectl port-forward -n sartor-system svc/sartor-ui 5173
 
 The UI has its own [API key](docs/sign-in.md#the-key-of-the-ui), which can only read and is renewed by itself. **Everyone who can open the UI can read what it shows**, so don't expose it publicly.
 
-**Without the UI,** for example because there are no amd64 nodes, leave out its two values and use the API:
+**Without the UI,** leave out `ui.enabled` and use the API:
 
 ```bash
 KEY=$(kubectl exec -n sartor-system deploy/sartor-server -- /server keys create --name me --role viewer)
 kubectl port-forward -n sartor-system svc/sartor-server 8080 &
-curl -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
+curl --retry 5 --retry-connrefused -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
 ```
 
 **Then, as you need it:** [more clusters](docs/server-and-agents.md#another-cluster), [pull requests](docs/server-and-agents.md#pull-requests), [sign-in](docs/sign-in.md#sign-in), [integrations](docs/configuration.md#integrations), [Argo CD](docs/installation.md#argo-cd).
@@ -48,15 +47,15 @@ curl -H "Authorization: Bearer $KEY" localhost:8080/api/v2/discovery/workloads
 | `server` | API server and PostgreSQL | A cluster that only runs the server |
 | `agent` | Agent | Each further cluster |
 
-Without `mode`, the chart installs the controller with the released image 0.2.0. It sizes the workloads that have a Tailoring:
+Without `mode`, the chart installs the controller. It sizes the workloads that have a Tailoring:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.16 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system --create-namespace --wait
 ```
 
 ### Images
 
-The other modes, and many settings of the controller, need newer images than that, and no release of Sartor has them yet. Set the tags of the server and the agent to the same build, such as `c1ff3ae`, always with quotes in YAML. [Which build has what](docs/server-and-agents.md#images).
+By default, the controller, the server, the agent and the UI have the same build of [Sartor](https://github.com/sartorproj/sartor), the one that the chart is tested with. To use another, set the same tag for all that you run, always with quotes in YAML. [Which build has what](docs/server-and-agents.md#images).
 
 ## Common tasks
 
@@ -74,7 +73,7 @@ It needs no values of its own. Use the sync option `ServerSideApply=true`, becau
 
 ### Upgrading
 
-Read [what to do for each version](docs/upgrading.md) in between. From 0.3.12 to 0.3.16, [nothing has to be done in most cases](docs/upgrading.md#from-0312-to-0316).
+Read [what to do for each version](docs/upgrading.md) in between. With 0.3.17, [the default images change](docs/upgrading.md#from-0316-to-0317).
 
 ### Uninstall
 

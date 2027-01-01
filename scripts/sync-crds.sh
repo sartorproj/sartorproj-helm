@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keep files/crds, files/target-kinds and files/agent identical to the CRDs, the
 # target kind presets and the admission policy of the agent in sartorproj/sartor.
-# All come from the same commit.
+# All come from the same commit, whose images are the default: appVersion in Chart.yaml.
 #
 #   scripts/sync-crds.sh <ref>     copy those of a branch, tag or commit and record its commit
 #   scripts/sync-crds.sh --check   fail unless they match the recorded commit, and values.yaml lists every preset
@@ -66,6 +66,10 @@ case $1 in
       echo "$chart_policy differs from sartor $commit. Don't edit it by hand; run: scripts/sync-crds.sh $commit" >&2
       exit 1
     fi
+    if ! grep -qx "appVersion: \"${commit:0:7}\"" "$chart/Chart.yaml"; then
+      echo "appVersion in Chart.yaml isn't ${commit:0:7}, the commit of the CRDs. Run: scripts/sync-crds.sh $commit" >&2
+      exit 1
+    fi
     check_values
     echo "files/crds, files/target-kinds and $chart_policy match sartor $commit"
     ;;
@@ -83,6 +87,8 @@ case $1 in
     mkdir -p "$chart/${chart_policy%/*}"
     cp "$tmp/sartor/$policy" "$chart/$chart_policy"
     echo "$commit" >"$recorded"
+    sed "s/^appVersion:.*/appVersion: \"${commit:0:7}\"/" "$chart/Chart.yaml" >"$tmp/Chart.yaml"
+    cat "$tmp/Chart.yaml" >"$chart/Chart.yaml"
     echo "files/crds, files/target-kinds and $chart_policy now match sartor $commit"
     sartor merge-base --is-ancestor "$commit" origin/main ||
       echo "This commit is not on sartor's main, so the check in CI fails until you sync from main." >&2

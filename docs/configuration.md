@@ -113,11 +113,11 @@ atelier:
       keepHigherGitValues: false # true by default
 ```
 
-With a server, this counts for all clusters. For only some of them, set `keepHigherGitValues` in the `settings` of a [policy](https://github.com/sartorproj/sartor/blob/main/docs/policies.md) instead. It needs the [newest image](server-and-agents.md#images). [Higher values in Git](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#higher-values-in-git) in sartor has the rules.
+With a server, this counts for all clusters. For only some of them, set `keepHigherGitValues` in the `settings` of a [policy](https://github.com/sartorproj/sartor/blob/main/docs/policies.md) instead. [Higher values in Git](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#higher-values-in-git) in sartor has the rules.
 
 ### GitLab
 
-Needs an image newer than 0.3.0 (the default is 0.2.0), and GitLab 16.0 or later for a self-hosted one.
+Needs an image newer than 0.3.0, such as the default, and GitLab 16.0 or later for a self-hosted one.
 
 ```yaml
 controller:
@@ -232,7 +232,7 @@ The application key needs the scope `timeseries_query`. Leave `metrics.url` out,
 
 ## Flux
 
-**The default image, 0.2.0, can't do this yet.** With images newer than 0.3.0, Sartor writes to the files of [HelmReleases](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-helmrelease) and [Kustomizations](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-kustomization), and shows in each Tailoring whether Flux or Argo CD [deploys the workload](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#who-deploys-a-workload). That needs no value and no permission.
+Sartor writes to the files of [HelmReleases](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-helmrelease) and [Kustomizations](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#flux-kustomization), and shows in each Tailoring whether Flux or Argo CD [deploys the workload](https://github.com/sartorproj/sartor/blob/main/docs/configuration.md#who-deploys-a-workload). That needs no value and no permission.
 
 `flux.enabled=true` also lets the controller read the HelmRelease or Kustomization in the cluster. Sartor then warns in the Tailoring, and in the pull or merge request, when it is suspended, not ready, or overrides the values that Sartor writes.
 
@@ -248,7 +248,7 @@ flux:
 
 ## HPAs and KEDA
 
-A target such as 70% cpu is a percentage of the request, so with a lower request pods are added earlier. Sartor sizes requests with that in mind. It can also replace the percentage with the amount it stands for, in the same commit as the new requests: 70% of `500m` becomes a fixed `350m`. **This is off by default, and needs no value of the chart and no other permission.** The default image, 0.2.0, can't do it and ignores the settings.
+A target such as 70% cpu is a percentage of the request, so with a lower request pods are added earlier. Sartor sizes requests with that in mind. It can also replace the percentage with the amount it stands for, in the same commit as the new requests: 70% of `500m` becomes a fixed `350m`. **This is off by default, and needs no value of the chart and no other permission.**
 
 For one workload, set it in the Tailoring:
 
@@ -285,7 +285,7 @@ All rules are in [the documentation of Sartor](https://github.com/sartorproj/sar
 
 ## Target kinds
 
-Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resources that own pods. This needs images newer than 0.3.0; the default tag, 0.2.0, is older. It changes the resource you own, not what an operator generates from it. Sartor has a preset for each of these, and all are on:
+Besides Deployments, StatefulSets and DaemonSets, Sartor can size other resources that own pods. It changes the resource you own, not what an operator generates from it. Sartor has a preset for each of these, and all are on:
 
 | Preset | Kinds |
 |--------|-------|
@@ -340,7 +340,7 @@ targetKinds:
 
 ## Discovery
 
-`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets, DaemonSets and [target kinds](#target-kinds), with or without a Tailoring, and serve what they could save on `/api/v1/discovery/report`. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
+`server.autoDiscover.enabled=true` lets the server scan all Deployments, StatefulSets, DaemonSets and [target kinds](#target-kinds), with or without a Tailoring, and serve what they could save on `/api/v2/discovery/workloads`. `/api/v2/discovery` has the totals, and `/api/v2/discovery/skipped` what it left out. It needs a server image newer than 0.3.0. A scan only reads, but sends about 13 queries per workload to the metrics backend.
 
 ```yaml
 server:

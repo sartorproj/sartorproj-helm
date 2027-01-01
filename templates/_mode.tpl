@@ -607,7 +607,6 @@ the other modes, so that going back only needs that one value.
 {{- if include "sartor.withDatabase" . }}
 {{- $postgresql := .Values.postgresql }}
 {{- if .Values.ui.enabled }}
-{{- include "sartor.requireNewerImage" (dict "image" .Values.ui.image "ctx" $ "component" "ui" "effect" "doesn't support it" "feature" $mode) }}
 {{- $key := .Values.ui.apiKey.value | default "" }}
 {{- $from := "ui.apiKey.value" }}
 {{- with .Values.ui.apiKey.existingSecret }}

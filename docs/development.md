@@ -18,6 +18,6 @@ Upgrades, rollbacks and every feature take about an hour, so `.github/workflows/
 
 When a check fails, the script shows the pods, events and logs. A command that doesn't end is stopped and named.
 
-`tests/install.sh` tests the modes with a server and an agent with the images of `files/crds/SARTOR_COMMIT`, or of the tag in `AGENT_IMAGE`. The UI has the tag in `UI_IMAGE`.
+`tests/install.sh` tests the modes with a server and an agent with the images of `files/crds/SARTOR_COMMIT`, or of the tag in `AGENT_IMAGE`. The UI has the tag in `UI_IMAGE`, with the same default.
 
-Don't edit `files/crds`, `files/target-kinds` and `files/agent` by hand. After sartor changed its CRDs, its presets or `config/agent/apply_policy.yaml`, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with. A new preset needs a line in `values.yaml` and in the [table of values](values.md), and a new field of the format one in `values.schema.json`.
+Don't edit `files/crds`, `files/target-kinds` and `files/agent` by hand. After sartor changed its CRDs, its presets or `config/agent/apply_policy.yaml`, run `scripts/sync-crds.sh main`; it also records the commit that CI compares with, and makes it the default tag of all images (`appVersion`). Take a commit whose four images are published. A new preset needs a line in `values.yaml` and in the [table of values](values.md), and a new field of the format one in `values.schema.json`.
