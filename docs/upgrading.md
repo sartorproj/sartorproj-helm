@@ -1,5 +1,15 @@
 # Upgrading
 
+## From 0.3.17 to 0.3.18
+
+**Nothing has to be done.** The default images move from `a059f07` to `d8b924b`, for all four components, so their pods restart. The CRDs, the values and the permissions stay the same.
+
+- New, and off until you add their keys: [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs). You can connect them and test the connection. Alerts don't read these logs yet.
+- **Alerts get a likely cause sooner.** The server now collects what explains an alert again after 15 seconds, and not only after 2 minutes. The agent can send a warning of Kubernetes, such as `BackOff`, a few seconds after the alert arrives.
+- **If you set the image tags yourself**, or upgrade with `--reuse-values` from values that have them, they stay as they are. Set all of them to `d8b924b`, or remove them.
+
+**To go back to chart 0.3.17**, use `helm rollback`.
+
 ## From 0.3.16 to 0.3.17
 
 **The default images change**: the controller, the server, the agent and the UI now all have the same build of Sartor, for amd64 and arm64. Until now, the default was release 0.2.0. The UI comes from the [sartor repository](https://github.com/sartorproj/sartor/tree/main/ui) now, and needs the API v2, which that server doesn't have. `--reuse-values` works.
@@ -7,7 +17,7 @@
 - **Remove `ui.image.tag` from your values**, or set it to the tag of the server. Images of the UI from before it moved are no longer supported, and may be removed from the registry. That also applies to the UI in older charts.
 - **Without `mode`, and without tags of your own, the controller and the server move from 0.2.0 to this build.** Read [what changes with images newer than 0.3.0](#newer-images) first, above all with pull requests turned on or a Secret with API keys. The controller also gets `get` and `list` on the [target kinds](configuration.md#target-kinds); with `rbac.create=false`, grant them yourself.
 - **With `argocd.enabled=true`, only the controller can read Applications, and the server gets no access to them.** The controller never used `update` and `patch`, and the API v1 routes that synced and refreshed Applications are gone. If you keep an older server tag (up to 0.3.0, or a build before `a059f07`) and use Sync or Refresh in the API v1, grant `get`, `list`, `watch`, `update` and `patch` on `argoproj.io` Applications to the server ServiceAccount yourself. For API changes, see [Upgrading from the API v1](https://github.com/sartorproj/sartor/blob/main/docs/api-v2.md#upgrading-from-the-api-v1).
-- **If you set the tags of the server and the agent before**, remove them too. `--reuse-values` keeps them, so with it set all three tags to `a059f07` instead. To stay on another build, set all three to that one. The chart refuses the UI with a server up to 0.3.0.
+- **If you set the tags of the server and the agent before**, remove them too. `--reuse-values` keeps them, so with it set all three tags to the `appVersion` of the new chart instead. To stay on another build, set all three to that one. The chart refuses the UI with a server up to 0.3.0.
 
 To keep the old controller, set `controller.image.tag=0.2.0`, and without the UI also `server.image.tag=0.2.0`.
 

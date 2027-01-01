@@ -30,7 +30,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | Sign-in with [SAML](sign-in.md#saml) | `6d8e6e5`. The chart checks it |
 | [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `c1ff3ae` |
 | [Integrations](configuration.md#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](configuration.md#datadog) | `c1ff3ae` |
-| [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs) | A build after `a059f07` that has them |
+| [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs) | `d8b924b` |
 
 ```yaml
 mode: all-in-one
@@ -85,7 +85,7 @@ kubectl exec -n sartor-system deploy/sartor-server -- /server clusters list
 3. On the other cluster, with the token as a value:
 
    ```bash
-   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system --create-namespace --wait \
+   helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.18 -n sartor-system --create-namespace --wait \
      --set mode=agent \
      --set 'agent.server.addresses={grpcs://sartor.example.com:8443}' \
      --set agent.token="$(cat token)" --set agent.server.caHash="$(cat ca-hash)" \
@@ -410,7 +410,7 @@ The server takes over what the controller knows from the status of each Tailorin
    ```
 
    ```bash
-   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.17 -n sartor-system -f values.yaml --wait
+   helm upgrade sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.18 -n sartor-system -f values.yaml --wait
    ```
 
    Pass your values with `-f`, or use `--reset-then-reuse-values`. Between this step and step 5, Sartor opens and updates no pull requests.

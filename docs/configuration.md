@@ -57,7 +57,7 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 
 ### Loki and ClickHouse for logs
 
-**Alerts don't read these logs yet.** They only have those that the [agent reads](server-and-agents.md#what-changed-and-logs-for-alerts). Today you can connect Loki and ClickHouse, and test the connection in the UI under Integrations, Connections. They need an image of the server that knows them; an older one ignores the keys.
+**Alerts don't read these logs yet.** They only have those that the [agent reads](server-and-agents.md#what-changed-and-logs-for-alerts). Today you can connect Loki and ClickHouse, and test the connection in the UI under Integrations, Connections. With an [older image](server-and-agents.md#images) of your own choice, the server ignores the keys.
 
 ```bash
 kubectl create secret generic sartor-integrations -n sartor-system \
