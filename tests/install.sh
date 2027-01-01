@@ -619,6 +619,20 @@ step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
 expect "Deployments" "$(kubectl get deploy,statefulset -n "$ns" -o name)" deployment.apps/sartor-controller
 expect "volume" "$(kubectl get pvc -n "$ns" -o name | tr '\n' ' ')" "persistentvolumeclaim/sartor-postgresql persistentvolumeclaim/sartor-postgresql-backup "
+# A failed change of the mode leaves parts of it in the Deployment of the UI.
+quiet kubectl create secret generic own-ui-key -n "$ns" --from-literal=api-key="$(openssl rand -hex 32)"
+with_ui=(--set ui.enabled=true --set-string "ui.image.tag=$UI_IMAGE" --set ui.apiKey.existingSecret=own-ui-key)
+controller=(--set mode=controller --set server.enabled=true "${new_images[@]}" "${with_ui[@]}")
+quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
+if helm upgrade sartor "$CHART" -n "$ns" --set mode=all-in-one "${agent_images[@]}" "${with_ui[@]}" \
+  --set 'server.extraArgs={--no-such-flag}' --wait --timeout 60s >/dev/null 2>&1; then
+  expect "the change with a wrong argument" worked failed
+fi
+quiet helm upgrade sartor "$CHART" -n "$ns" "${controller[@]}" --wait --timeout 3m
+quiet kubectl rollout status deploy/sartor-ui -n "$ns" --timeout=60s
+expect "the UI after a failed change of the mode" "$(kubectl get deploy -n "$ns" -o name | tr '\n' ' ')" \
+  "deployment.apps/sartor-controller deployment.apps/sartor-server deployment.apps/sartor-ui "
+quiet kubectl delete secret own-ui-key -n "$ns"
 modes
 expect "password" "$(secret sartor-postgresql password)" "$generated"
 expect "data" "$(keys)" first

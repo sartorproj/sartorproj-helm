@@ -157,6 +157,7 @@ The chart deploys into the release namespace (`namespaceOverride` changes it). I
 - New with `mode=all-in-one` and `server`: people can [sign in](#sign-in) with an identity provider, with `server.auth`, and `server.audit.retention` says how long audit events are kept. Both are off, or the default of the server, until you set them.
 - With these modes, a pod of the server now waits five seconds before it stops, so that a restart loses no requests. That needs Kubernetes 1.30 or later. The restart of this upgrade can still lose some, because the old pods don't wait yet.
 - With `ui.apiKey.generate=false`, a new install on a database that was kept also revokes the [key of the UI](#the-key-of-the-ui) from before.
+- With these modes, the liveness probe of the UI is now a command of the chart. From `ui.livenessProbe`, only `httpGet.path` and the times still count. A `tcpSocket`, `exec` or `grpc` of your own is replaced.
 
 **To go back to chart 0.3.10 or older**, [turn sign-in off](#turning-it-off) first, or use `helm rollback`. An older chart refuses the values in `server.auth`. If the upgrade to 0.3.11 itself fails, only use `helm rollback`, not an upgrade with the older chart.
 
@@ -1175,7 +1176,7 @@ Until a new server is ready, the old one and the old UI go on as before: people 
 - **Upgrade again**, with the values from before or with corrected ones.
 - **Go back** with `helm rollback`. `helm upgrade --atomic` does that by itself.
 
-If turning it off failed and you turn it on again, Helm can leave the Role, the RoleBinding and the ServiceAccount `<fullname>-ui-key` behind. Nothing uses them, and the next change between on and off removes them.
+If turning it off failed and you turn it on again, Helm can leave the Role, the RoleBinding and the ServiceAccount `<fullname>-ui-key` behind, and the other way round the ConfigMap `<fullname>-sign-in`. Nothing uses them, and the next change between on and off removes them. But if that change is a `helm rollback`, it can stop with an error such as `no ServiceAccount with the name "sartor-ui-key" found`, and everything stays as it was. Use `helm upgrade` then, or try the rollback again.
 
 ### Uninstall
 

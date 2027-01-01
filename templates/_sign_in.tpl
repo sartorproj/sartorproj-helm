@@ -155,6 +155,8 @@ asks several times. Include with (dict "ctx" $ "ui" true) in the pod of the UI, 
     - |
       {{- if $ctx.Values.ui.apiUrl }}
       echo "the server isn't part of this release"
+      {{- else if not (include "sartor.withDatabase" $ctx) }}
+      echo "nobody can sign in without a database"
       {{- else if include "sartor.signIn" $ctx }}
       echo "waiting until every server lets people sign in"
       n=0
