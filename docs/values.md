@@ -27,6 +27,7 @@
 | `agent.oomPatching.enabled` | `--enable-oom-patching` of the agent | `false` |
 | `agent.collectNodes.enabled` | `--collect-nodes` of the agent, see [What keeps nodes running](server-and-agents.md#what-keeps-nodes-running) | `false` |
 | `agent.collectNodes.clusterAutoscalerStatus.namespace` / `name` | The ConfigMap with the status of the Cluster Autoscaler | `kube-system` / `cluster-autoscaler-status` |
+| `agent.drainNodes.enabled` | `--drain-nodes` of the agent, see [Emptying nodes](server-and-agents.md#emptying-nodes). Needs `agent.collectNodes.enabled` | `false` |
 | `agent.apply.enabled` | [Changes without Git](server-and-agents.md#changes-without-git), after an approval, or automatically where a policy says so. Needs a cluster that can resize pods, by default from Kubernetes 1.33 | `false` |
 | `agent.apply.namespaces` | `--apply-namespaces`: the only namespaces where the agent may change pods | `[]` |
 | `agent.apply.maxDecreasePercent` | `--apply-max-decrease-percent`: how much less one change can give a container, from `0` to `90` | `50` |

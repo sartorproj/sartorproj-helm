@@ -57,6 +57,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.namespace
+            {{- if ($a.drainNodes).enabled }}
+            # It never empties the node that it runs on itself.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
             {{- with $a.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

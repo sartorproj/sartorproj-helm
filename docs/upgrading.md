@@ -1,5 +1,15 @@
 # Upgrading
 
+## From 0.3.19 to 0.3.20
+
+**Nothing has to be done** unless you want emptying nodes. The default images stay on the build of chart 0.3.19 until you upgrade again after the matching server and agent images are published. If you set their tags, `--reuse-values` keeps yours.
+
+- New, and off by default: [emptying nodes](server-and-agents.md#emptying-nodes) that Karpenter or the Cluster Autoscaler can then remove, with `agent.drainNodes.enabled`. It needs [newer images](server-and-agents.md#images) of the server and the agent. Without it, the agent gets no new permission.
+
+**To go back to chart 0.3.19**, use `helm rollback`, for each release.
+
+**To go back to chart 0.3.18 or older**, first [turn emptying nodes off](server-and-agents.md#emptying-nodes) for each cluster and wait until nothing runs. Otherwise a node can stay cordoned. Then use `helm rollback`, or `helm upgrade` with your values without `agent.drainNodes`.
+
 ## From 0.3.18 to 0.3.19
 
 The default images move from `13a4efd` to `bc09a48`, for all four components, so their pods restart. `--reuse-values` works. With `crds.install=false`, apply `files/crds` yourself first. The permissions stay the same.

@@ -21,6 +21,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 |---|---|
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
+| [Emptying nodes](#emptying-nodes), `agent.drainNodes.enabled` | `SARTOR_COMMIT` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
 | [Changes without Git](#changes-without-git), `agent.apply.enabled` | `c1ff3ae`. On Kubernetes before 1.36, or with `applyAutomatically`, `bc09a48` |
 | The [key of the UI](sign-in.md#the-key-of-the-ui) that the chart creates, or [Argo CD](installation.md#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
@@ -273,6 +274,26 @@ agent:
 - **When you turn it off**, the permissions are removed and the server deletes what the agent sent.
 
 [docs/agent.md](https://github.com/sartorproj/sartor/blob/main/docs/agent.md#nodes-and-pods) in sartor has the details.
+
+## Emptying nodes
+
+Sartor can empty a node whose pods fit elsewhere, so that Karpenter or the Cluster Autoscaler removes it: it cordons the node and evicts its pods, one after the other. It respects every PodDisruptionBudget, and never deletes a pod or a node.
+
+```yaml
+agent:
+  collectNodes:
+    enabled: true
+  drainNodes:
+    enabled: true
+```
+
+**That alone changes nothing.** An admin also has to turn it on for the cluster, in the UI under *Nodes, Emptying* or in the API. Begin with the dry run there, which shows the exact plan. After that, somebody who can [sign in](sign-in.md#sign-in) has to approve each plan.
+
+With this setting, the agent can `patch` nodes and create `pods/eviction` in the whole cluster, and use the Lease `sartor-consolidation` in `kube-system`. Kubernetes can't limit `patch` to the cordon. Without the setting, it has none of this.
+
+**Before you turn it off or uninstall the release**, set the mode of the cluster to `off`, and wait until nothing runs. Otherwise a node can stay cordoned, because the agent can't uncordon it without the permissions. `kubectl get nodes -l sartor.sartorproj.io/drain` lists such nodes, and `kubectl uncordon` ends it.
+
+[Emptying nodes](https://github.com/sartorproj/sartor/blob/main/docs/consolidation.md#emptying-nodes) in sartor has the rules, what keeps a node, and what rolling back does: evicted pods can't be put back.
 
 ## What changed, and logs for alerts
 
@@ -676,7 +697,7 @@ externalDatabase:
 
 ## Permissions
 
-- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](configuration.md#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.apply.enabled=true`, it can also change CPU and memory of pods in `agent.apply.namespaces`, with [these permissions](#changes-without-git), in the ClusterRoles `<fullname>-agent-apply` and `<fullname>-agent-apply-read`. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
+- **Agent:** `get`, `list` and `watch` on namespaces, `list` and `watch` on workloads, autoscalers, resource quotas, limit ranges and [target kinds](configuration.md#target-kinds), and on the HelmReleases and Kustomizations of Flux with `flux.enabled=true`. It reads Tailorings and FitProfiles, and writes only the status of Tailorings. With `agent.oomPatching.enabled=true`, it also reads pods and can `update` and `patch` Deployments, StatefulSets and DaemonSets in the whole cluster. With `agent.apply.enabled=true`, it can also change CPU and memory of pods in `agent.apply.namespaces`, with [these permissions](#changes-without-git), in the ClusterRoles `<fullname>-agent-apply` and `<fullname>-agent-apply-read`. With `agent.collectNodes.enabled=true`, it can also `list` pods, nodes, PodDisruptionBudgets, PersistentVolumeClaims, PersistentVolumes, CSINodes and Karpenter's NodePools in the whole cluster, and `get` the ConfigMap with the status of the Cluster Autoscaler, in the ClusterRole and the Role `<fullname>-agent-nodes`. With `agent.drainNodes.enabled=true`, it can also `patch` nodes and evict pods in the whole cluster, and use one Lease in `kube-system`, in the ClusterRole and the Role `<fullname>-agent-drain`. `agent.record`, `agent.logs` and `agent.collectKargo` add [what is listed there](#what-changed-and-logs-for-alerts), in roles with the names `<fullname>-agent-recorder`, `-config`, `-logs` and `-kargo`. With `agent.forecast.enabled=true`, it can create ConfigMaps in its namespace, and read and change only `sartor-agent-forecasts-0` to `-7`. With `agent.forecast.measurePodStarts=true`, it can also `list` and `watch` pods in the whole cluster. It can `list` the Lease `fd3f361c.sartorproj.io` in all namespaces, to find a controller. Without that permission, the cluster shows the problem `controllerUnknown` and is analysed anyway. In its namespace, it can create Secrets, and read and change only the one with its certificate.
 - **Server:** pull requests need no permission in the cluster. It reads the token of the Git provider from its own namespace, as the controller does.
 - **Jobs:** the one before an install can create Secrets in the namespace, and read and change only the certificate authority. The one after it can read and change only the Secret with the token. These permissions are deleted when the Jobs succeed. Without access to the cluster, as with Argo CD, the first one can also read the Secrets with the password and the encryption key, the volume of the database and the Deployment of the server. The Jobs for the key of the UI can read and change only its Secret, and stay. With [sign-in](sign-in.md#sign-in), they have no permissions, and neither has the Job `<fullname>-prepare-ui`, which checks the image of the UI.
 - With `rbac.create=false`, grant all of this yourself. The service accounts of the Jobs are `<fullname>-prepare`, `<fullname>-setup` and `<fullname>-ui-key`.

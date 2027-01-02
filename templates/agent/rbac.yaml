@@ -205,6 +205,73 @@ subjects:
     name: {{ include "sartor.agent.serviceAccountName" . }}
     namespace: {{ include "sartor.namespace" . }}
 {{- end }}
+{{- if ($a.drainNodes).enabled }}
+---
+# What agent.drainNodes needs, only while it is on: the cordon of a node, and evictions, which respect every
+# PodDisruptionBudget. It can't delete a pod or a node.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-drain
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-drain
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "sartor.agent.fullname" . }}-drain
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+---
+# The Lease sees to it that only one agent of the cluster empties a node, and has what the next one needs to uncordon it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-drain
+  namespace: kube-system
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["sartor-consolidation"]
+    verbs: ["get", "update"]
+  # A permission to create can't be limited to a name.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "sartor.agent.fullname" . }}-drain
+  namespace: kube-system
+  labels:
+    {{- include "sartor.agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "sartor.agent.fullname" . }}-drain
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "sartor.agent.serviceAccountName" . }}
+    namespace: {{ include "sartor.namespace" . }}
+{{- end }}
 {{- if ($a.record).changes }}
 {{- include "sartor.agent.access" (dict "ctx" $ "name" "recorder" "for" "agent.record.changes" "rules" (list
   (dict "apiGroups" (list "apps") "resources" (list "replicasets") "verbs" (list "list"))

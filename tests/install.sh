@@ -767,14 +767,17 @@ cluster_is connected
 webhook_says "$readable"
 
 step "all-in-one: write-back, OOM patching and nodes"
-modes --set server.gitWriteback.enabled=true --set agent.oomPatching.enabled=true --set agent.collectNodes.enabled=true
+modes --set server.gitWriteback.enabled=true --set agent.oomPatching.enabled=true --set agent.collectNodes.enabled=true --set agent.drainNodes.enabled=true
 cluster_is connected
 expect "agent may patch Deployments" "$(allowed agent patch deployments.apps)" true
 expect "agent may list nodes" "$(allowed agent list nodes.)" true
+expect "agent may cordon nodes" "$(allowed agent patch nodes.)" true
+expect "agent may not delete nodes" "$(allowed agent delete nodes.)" false
 expect "the backups stay" "$(kubectl get pvc,cronjob -n "$ns" -o name | grep backup)" persistentvolumeclaim/sartor-postgresql-backup
 modes
 expect "agent may not patch Deployments" "$(allowed agent patch deployments.apps)" false
 expect "agent may not list nodes" "$(allowed agent list nodes.)" false
+expect "agent may not cordon nodes" "$(allowed agent patch nodes.)" false
 
 step "all-in-one: back to the controller, to $WITHOUT_MODES, and forward again"
 quiet helm upgrade sartor "$CHART" -n "$ns" --reuse-values --set mode=controller --wait
