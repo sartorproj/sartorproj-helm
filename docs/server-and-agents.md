@@ -188,7 +188,7 @@ It needs no Git provider and no token. With `mode=server`, `metrics.url` and onl
 | `list` and `watch` `AppliedResources`, and `get` the admission policy and its binding | the whole cluster |
 | `list` nodes and pods, only with `agent.apply.readNodes=true` | the whole cluster |
 
-**Room on the nodes.** To give running pods more, the agent has to know if their node has room, and for that it must be able to list all nodes and pods. That is wider than the rest, so it's a separate setting, `agent.apply.readNodes`. `agent.collectNodes.enabled` grants the same. Without it, the agent only tries up to Kubernetes 1.37, and takes the values back if there is no room. From 1.38 on, it doesn't raise the requests of running pods at all. New pods get the values anyway. The notice `NodesNotReadable` in the UI and in `AppliedResources` says so.
+**Room on the nodes.** To give running pods more, the agent has to know if their node has room, and for that it must be able to list all nodes and pods. That is wider than the rest, so it's a separate setting, `agent.apply.readNodes`. `agent.collectNodes.enabled` grants the same. Without it, the agent only tries up to Kubernetes 1.37, and takes the values back if there is no room. From Kubernetes 1.38 on, without `readNodes`, no pod can try such a change, so new pods don't get it either, and it fails after an hour. Set `agent.apply.readNodes=true`. The notice `NodesNotReadable` in the UI and in `AppliedResources` says so.
 
 **To stop at once** in a namespace, also when the server or the agent is away:
 

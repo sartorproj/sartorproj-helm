@@ -30,7 +30,7 @@ Mode {{ $mode }}
 {{- if include "sartor.agentEnabled" . }}
   OOM patching:      {{ if (.Values.agent.oomPatching).enabled }}ENABLED - OOM-killed containers of workloads with a non-paused Tailoring get higher memory limits{{ else }}disabled{{ end }}
   node collection:   {{ if (.Values.agent.collectNodes).enabled }}ENABLED - the agent sends nodes, pods, disruption budgets and volumes to the server, and changes nothing{{ else }}disabled{{ end }}
-  changes to pods:   {{ if (.Values.agent.apply).enabled }}ENABLED - after an approval, the agent changes CPU and memory of pods in {{ join ", " .Values.agent.apply.namespaces }}{{ else }}disabled{{ end }}
+  changes to pods:   {{ if (.Values.agent.apply).enabled }}ENABLED - after an approval, or where a policy allows it without one, the agent changes CPU and memory of pods in {{ join ", " .Values.agent.apply.namespaces }}{{ else }}disabled{{ end }}
 {{- if (.Values.agent.apply).enabled }}
                      A policy with applyWith: agent says for which workloads.
 {{- if eq $mode "agent" }} The server needs sign-in and --enable-git-writeback.{{ end }}

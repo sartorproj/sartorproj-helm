@@ -670,7 +670,8 @@ agent:
     # -- The most a change can give a container (--apply-ceiling), such as {cpu: "8", memory: 32Gi}. Empty is no limit.
     ceiling: {}
     # -- Also grants it list on nodes and pods in the whole cluster, to see if a node has room for more. Without that,
-    # running pods may not get more, and from Kubernetes 1.38 on their requests are never raised.
+    # running pods may not get more. From Kubernetes 1.38 on, no pod can try a raise then, new pods don't get it either,
+    # and the change fails after an hour.
     readNodes: false
 
   record:

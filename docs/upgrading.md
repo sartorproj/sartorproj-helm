@@ -13,6 +13,7 @@ The default images move from `13a4efd` to `bc09a48`, for all four components, so
 - New and off by default: with [`applyAutomatically`](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#without-an-approval) in a policy, nobody has to approve what Sartor recommends. The chart has no value for it.
 - **When metrics for an autoscaler, or quotas and LimitRanges, can't be read, nothing is recommended or written** until they can, and the workload says what failed. Before, the workload was sized as if there were none.
 - **With changes without Git on, new pods get the values only after one running pod has had them for 10 minutes and is ready at the end.** The agent records when that happened. Proposals in Git for values that no pod could try say so.
+- **On Kubernetes 1.38 or later, without `agent.apply.readNodes`, no pod can try a raise of requests, so new pods don't get it either, and the change fails after an hour.** Set `agent.apply.readNodes=true` if you use changes without Git there. See [Room on the nodes](server-and-agents.md#changes-without-git).
 
 **To go back to chart 0.3.18**, use `helm rollback`, for each release. Before that:
 

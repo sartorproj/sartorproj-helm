@@ -325,6 +325,25 @@ like those of the one that reads.
 {{- fail (printf "integrations.existingSecret: the Secret %s has %s_PREVIOUS, but %s is missing or empty. Add it, or remove the one before" $.secret . .) }}
 {{- end }}
 {{- end }}
+{{- range list
+  (dict "api" "SARTOR_INCIDENTIO_API_KEY" "sign" "SARTOR_INCIDENTIO_SIGNING_SECRET" "poll" "SARTOR_INCIDENTIO_POLL_INTERVAL" "name" "incident.io")
+  (dict "api" "SARTOR_PAGERDUTY_API_KEY" "sign" "SARTOR_PAGERDUTY_SIGNING_SECRET" "poll" "SARTOR_PAGERDUTY_POLL_INTERVAL" "name" "PagerDuty") }}
+{{- if and (has .api $all) (not (has .sign $all)) }}
+{{- $pollKey := .poll }}
+{{- $poll := "" }}
+{{- if hasKey $.data $pollKey }}
+{{- with index $.data $pollKey }}
+{{- if . }}{{- $poll = . | b64dec | trim }}{{- end }}
+{{- end }}
+{{- end }}
+{{- range $.ctx.Values.server.extraEnv }}
+{{- if eq .name $pollKey }}{{- $poll = .value | trim }}{{- end }}
+{{- end }}
+{{- if eq $poll "0" }}
+{{- fail (printf "integrations.existingSecret: the Secret %s has %s with %s set to 0, but %s is missing or empty. Add the signing secret, or change the interval" $.secret .api $pollKey .sign) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 
 {{/*

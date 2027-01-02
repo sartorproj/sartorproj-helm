@@ -207,6 +207,7 @@ tests:
         - {apiVersion: v1, kind: Secret, metadata: {name: dd-half, namespace: sartor-system}, data: {SARTOR_DATADOG_SITE: eA==, SARTOR_DATADOG_API_KEY: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: am-half, namespace: sartor-system}, data: {SARTOR_ALERTMANAGER_CLUSTER: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: io-key, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-key-poll-zero, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_POLL_INTERVAL: MA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: io-polling, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_POLL_INTERVAL: NW0=, SARTOR_INCIDENTIO_POLL_LOOKBACK: MjE2MGg=}}
         - {apiVersion: v1, kind: Secret, metadata: {name: io-webhooks, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_SIGNING_SECRET: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: io-half, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_POLL_INTERVAL: NW0=}}
@@ -214,6 +215,7 @@ tests:
         - {apiVersion: v1, kind: Secret, metadata: {name: io-before, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: pd-half, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_REGION: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: pd-key, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_API_KEY: eA==, SARTOR_PAGERDUTY_REGION: ZXU=, SARTOR_PAGERDUTY_POLL_INTERVAL: NW0=, SARTOR_PAGERDUTY_POLL_LOOKBACK: MjE2MGg=}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-key-poll-zero, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_API_KEY: eA==, SARTOR_PAGERDUTY_POLL_INTERVAL: MA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: pd-webhooks, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_SIGNING_SECRET: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: pd-before, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_API_KEY: eA==, SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: forward, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_FORWARD_SOURCE_ID: eA==, SARTOR_INCIDENTIO_FORWARD_TOKEN: eA==, SARTOR_INCIDENTIO_FORWARD_API_KEY: eA==, SARTOR_INCIDENTIO_FORWARD_SEVERITIES: eA==, SARTOR_INCIDENTIO_FORWARD_MATCH: eA==, SARTOR_INCIDENTIO_FORWARD_LOG_LINES: MA==, SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY: eA==, SARTOR_PAGERDUTY_FORWARD_REGION: ZXU=, SARTOR_PAGERDUTY_FORWARD_SEVERITIES: eA==, SARTOR_PAGERDUTY_FORWARD_MATCH: eA==, SARTOR_PAGERDUTY_FORWARD_LOG_LINES: MA==}}
@@ -274,6 +276,11 @@ tests:
     kubernetesProvider: *cluster
     template: controller/deployment.yaml
     asserts: [{notFailedTemplate: {}}]
+  - it: "refuses incident.io with an API key, poll interval 0, and no signing secret"
+    set: {integrations.existingSecret: io-key-poll-zero}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'SARTOR_INCIDENTIO_POLL_INTERVAL set to 0, but SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty'}}]
   - it: accepts incident.io with only a signing secret
     set: {integrations.existingSecret: io-webhooks}
     kubernetesProvider: *cluster
@@ -309,6 +316,11 @@ tests:
     kubernetesProvider: *cluster
     template: controller/deployment.yaml
     asserts: [{notFailedTemplate: {}}]
+  - it: "refuses PagerDuty with an API key, poll interval 0, and no signing secret"
+    set: {integrations.existingSecret: pd-key-poll-zero}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'SARTOR_PAGERDUTY_POLL_INTERVAL set to 0, but SARTOR_PAGERDUTY_SIGNING_SECRET is missing or empty'}}]
   - it: "accepts PagerDuty with only a signing secret"
     set: {integrations.existingSecret: pd-webhooks}
     kubernetesProvider: *cluster

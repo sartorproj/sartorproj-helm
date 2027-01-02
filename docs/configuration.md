@@ -74,7 +74,7 @@ integrations:
 
 | Key | Default | What it does |
 |---|---|---|
-| `SARTOR_INCIDENTIO_POLL_INTERVAL` | `1m` | How often incidents are read, from `30s` to `1h`. `0` turns it off. Then the signing secret is needed |
+| `SARTOR_INCIDENTIO_POLL_INTERVAL` | `1m` | How often incidents are read, from `30s` to `1h`. `0` turns it off. Then the signing secret is needed. With [`integrations.existingSecret`](#integrations), Helm refuses an API key, interval `0`, and no signing secret |
 | `SARTOR_INCIDENTIO_POLL_LOOKBACK` | `720h` | How long ago an incident can have changed last to be read the first time, from `1h` to `2160h` |
 
 - **With both the API key and the signing secret**, Sartor reads incidents and receives webhooks. An install that has both already starts to read them with [the update to chart 0.3.19](upgrading.md#from-0318-to-0319). Set `SARTOR_INCIDENTIO_POLL_INTERVAL` to `0` if you don't want that.
@@ -89,7 +89,7 @@ It works like [incident.io](#incidentio), with a **Read-only API Key** as `SARTO
 
 | Key | Default | What it does |
 |---|---|---|
-| `SARTOR_PAGERDUTY_POLL_INTERVAL` | `1m` | How often incidents are read, from `30s` to `1h`. `0` turns it off. Then the signing secret is needed |
+| `SARTOR_PAGERDUTY_POLL_INTERVAL` | `1m` | How often incidents are read, from `30s` to `1h`. `0` turns it off. Then the signing secret is needed. With [`integrations.existingSecret`](#integrations), Helm refuses an API key, interval `0`, and no signing secret |
 | `SARTOR_PAGERDUTY_POLL_LOOKBACK` | `720h` | How long ago a change to an incident can be to be read the first time, from `1h` to `2160h` |
 
 **An install that has both keys already** starts to read incidents with [the update to chart 0.3.19](upgrading.md#from-0318-to-0319). Set `SARTOR_PAGERDUTY_POLL_INTERVAL` to `0` if you don't want that. The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/pagerduty.md) has the rest.
