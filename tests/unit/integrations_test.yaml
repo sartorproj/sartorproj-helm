@@ -206,7 +206,12 @@ tests:
         - {apiVersion: v1, kind: Secret, metadata: {name: teams-typo, namespace: sartor-system}, data: {SARTOR_TEAMS_URL: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: dd-half, namespace: sartor-system}, data: {SARTOR_DATADOG_SITE: eA==, SARTOR_DATADOG_API_KEY: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: am-half, namespace: sartor-system}, data: {SARTOR_ALERTMANAGER_CLUSTER: eA==}}
-        - {apiVersion: v1, kind: Secret, metadata: {name: io-half, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-key, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-polling, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_POLL_INTERVAL: NW0=, SARTOR_INCIDENTIO_POLL_LOOKBACK: MjE2MGg=}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-webhooks, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_SIGNING_SECRET: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-half, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_POLL_INTERVAL: NW0=}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-empty, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: "", SARTOR_INCIDENTIO_CLUSTER: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-before, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: pd-half, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_REGION: eA==}}
     template: controller/deployment.yaml
     asserts: [{notFailedTemplate: {}}]
@@ -251,11 +256,41 @@ tests:
     kubernetesProvider: *cluster
     template: controller/deployment.yaml
     asserts: [{failedTemplate: {errorPattern: 'but SARTOR_ALERTMANAGER_TOKEN is missing or empty'}}]
+  - it: accepts incident.io with only an API key
+    set: {integrations.existingSecret: io-key}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: accepts incident.io with only an API key and the settings for polling
+    set: {integrations.existingSecret: io-polling}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: accepts incident.io with only a signing secret
+    set: {integrations.existingSecret: io-webhooks}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
   - it: "refuses the incomplete Secret io-half"
     set: {integrations.existingSecret: io-half}
     kubernetesProvider: *cluster
     template: controller/deployment.yaml
-    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty'}}]
+    asserts: [{failedTemplate: {errorPattern: 'has SARTOR_INCIDENTIO_POLL_INTERVAL, but SARTOR_INCIDENTIO_API_KEY or SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty'}}]
+  - it: finds the API key of incident.io in server.extraEnv
+    set: {integrations.existingSecret: io-half, server.extraEnv: [{name: SARTOR_INCIDENTIO_API_KEY_FILE, value: /x}]}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: "refuses the incomplete Secret io-empty"
+    set: {integrations.existingSecret: io-empty}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_INCIDENTIO_API_KEY or SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty'}}]
+  - it: "refuses a signing secret before without the one of now"
+    set: {integrations.existingSecret: io-before}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'has SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS, but SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty'}}]
   - it: "refuses the incomplete Secret pd-half"
     set: {integrations.existingSecret: pd-half}
     kubernetesProvider: *cluster

@@ -278,7 +278,8 @@ the value out when it can hold a password.
 {{/*
 Finds integrations that are only half set. The server would leave them out and
 only say so in its log. Names are compared, and values never shown. A value can
-also be in a file, or in server.extraEnv.
+also be in a file, or in server.extraEnv. Of settings with a | between them, one
+is enough.
 */}}
 {{- define "sartor.validateIntegrations" -}}
 {{- $required := dict
@@ -286,7 +287,7 @@ also be in a file, or in server.extraEnv.
   "TEAMS" (list "WEBHOOK_URL")
   "DATADOG" (list "SITE" "API_KEY" "APP_KEY")
   "ALERTMANAGER" (list "TOKEN")
-  "INCIDENTIO" (list "SIGNING_SECRET")
+  "INCIDENTIO" (list "API_KEY|SIGNING_SECRET")
   "PAGERDUTY" (list "SIGNING_SECRET") }}
 {{- $names := list }}
 {{- range $key, $value := .data }}
@@ -304,12 +305,20 @@ also be in a file, or in server.extraEnv.
 {{- end }}
 {{- if $used }}
 {{- range $settings }}
-{{- $name := print $prefix . }}
-{{- if not (has $name $all) }}
-{{- fail (printf "integrations.existingSecret: the Secret %s has %s, but %s is missing or empty. Add it, or remove the other keys that start with %s" $.secret $used $name $prefix) }}
+{{- $found := false }}
+{{- $any := list }}
+{{- range splitList "|" . }}
+{{- $any = append $any (print $prefix .) }}
+{{- if has (print $prefix .) $all }}{{ $found = true }}{{ end }}
+{{- end }}
+{{- if not $found }}
+{{- fail (printf "integrations.existingSecret: the Secret %s has %s, but %s is missing or empty. Add it, or remove the other keys that start with %s" $.secret $used (join " or " $any) $prefix) }}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end }}
+{{- if and (has "SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS" $names) (not (has "SARTOR_INCIDENTIO_SIGNING_SECRET" $all)) }}
+{{- fail (printf "integrations.existingSecret: the Secret %s has SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS, but SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty. Add it, or remove the one before" $.secret) }}
 {{- end }}
 {{- end }}
 

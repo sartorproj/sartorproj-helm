@@ -1,13 +1,20 @@
 # Upgrading
 
-## From 0.3.17 to 0.3.18
+## From 0.3.18 to 0.3.19
 
-**Nothing has to be done**, except with `crds.install=false`: then apply `files/crds` yourself. `--reuse-values` works, except for tags that you set yourself: move the server and the agent together.
+The default images move from `13a4efd` to `a4a3522`, for all four components, so their pods restart. `--reuse-values` works. With `crds.install=false`, apply `files/crds` yourself first. The permissions stay the same.
 
+- **Update the agents too, in every cluster**, after the server. An agent in [another cluster](server-and-agents.md#another-cluster) is a release of its own. If you set the image tags yourself, set all of them to `a4a3522`, or remove them.
+- **If the Secret for [integrations](configuration.md#incidentio) has both an API key and a signing secret of incident.io, Sartor starts to read incidents every minute**, without another setting. Webhooks go on as before, and nothing is there twice. To prevent it, add `SARTOR_INCIDENTIO_POLL_INTERVAL` with the value `0` to the Secret before the upgrade.
+- New: an API key alone is enough for incident.io. Nothing has to reach the server then.
 - [Changes without Git](server-and-agents.md#changes-without-git) now work in every cluster that can resize pods, by default from Kubernetes 1.33 instead of 1.36. The chart no longer refuses `agent.apply.enabled` on older ones, and leaves out the admission policy where the cluster doesn't have `MutatingAdmissionPolicy` in v1. With `agent.apply.enabled=false`, the default, the agent still has no permission to change a pod.
 - New and off by default: with [`applyAutomatically`](https://github.com/sartorproj/sartor/blob/main/docs/policies.md#without-an-approval) in a policy, nobody has to approve what Sartor recommends. The chart has no value for it.
+- **When metrics for an autoscaler, or quotas and LimitRanges, can't be read, nothing is recommended or written** until they can, and the workload says what failed. Before, the workload was sized as if there were none.
 
-**To go back to chart 0.3.17 or older** on Kubernetes before 1.36, first [turn changes without Git off](server-and-agents.md#turning-changes-without-git-off). The older chart refuses them there.
+**To go back to chart 0.3.18**, use `helm rollback`, for each release. Before that:
+
+- On Kubernetes before 1.36, [turn changes without Git off](server-and-agents.md#turning-changes-without-git-off). The older chart refuses them there.
+- If the Secret has an API key of incident.io without a signing secret, remove the keys that start with `SARTOR_INCIDENTIO_`. The older chart refuses that in an upgrade, and the older server can't use it.
 
 ## From 0.3.16 to 0.3.17
 

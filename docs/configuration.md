@@ -36,7 +36,7 @@ integrations:
 | [Loki](#loki-and-clickhouse-for-logs), for logs | `SARTOR_LOKI_URL` | `SARTOR_LOKI_USERNAME` and `SARTOR_LOKI_PASSWORD`, or `SARTOR_LOKI_TOKEN`. `SARTOR_LOKI_TENANT`, `SARTOR_LOKI_CLUSTER`, and the names of the labels: `SARTOR_LOKI_NAMESPACE_LABEL`, `SARTOR_LOKI_POD_LABEL`, `SARTOR_LOKI_CONTAINER_LABEL`, `SARTOR_LOKI_CLUSTER_LABEL` |
 | [ClickHouse](#loki-and-clickhouse-for-logs), for logs | `SARTOR_CLICKHOUSE_URL` | `SARTOR_CLICKHOUSE_USERNAME`, `SARTOR_CLICKHOUSE_PASSWORD`, `SARTOR_CLICKHOUSE_DATABASE`, `SARTOR_CLICKHOUSE_TABLE`, `SARTOR_CLICKHOUSE_CLUSTER`, and the names of the columns: `SARTOR_CLICKHOUSE_TIME_COLUMN`, `SARTOR_CLICKHOUSE_SECONDS_COLUMN`, `SARTOR_CLICKHOUSE_BODY_COLUMN`, `SARTOR_CLICKHOUSE_NAMESPACE_COLUMN`, `SARTOR_CLICKHOUSE_POD_COLUMN`, `SARTOR_CLICKHOUSE_CONTAINER_COLUMN`, `SARTOR_CLICKHOUSE_CLUSTER_COLUMN` |
 | Alertmanager | `SARTOR_ALERTMANAGER_TOKEN`, 32 random characters or more | `SARTOR_ALERTMANAGER_TOKEN_PREVIOUS`, `SARTOR_ALERTMANAGER_CLUSTER_LABEL`, `SARTOR_ALERTMANAGER_CLUSTER` |
-| incident.io | `SARTOR_INCIDENTIO_SIGNING_SECRET` | `SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS`, `SARTOR_INCIDENTIO_API_KEY`, `SARTOR_INCIDENTIO_CLUSTER_LABEL`, `SARTOR_INCIDENTIO_CLUSTER` |
+| [incident.io](#incidentio) | `SARTOR_INCIDENTIO_API_KEY` to read incidents, or `SARTOR_INCIDENTIO_SIGNING_SECRET` for webhooks, or both | `SARTOR_INCIDENTIO_POLL_INTERVAL`, `SARTOR_INCIDENTIO_POLL_LOOKBACK`, `SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS`, `SARTOR_INCIDENTIO_CLUSTER_LABEL`, `SARTOR_INCIDENTIO_CLUSTER` |
 | PagerDuty | `SARTOR_PAGERDUTY_SIGNING_SECRET` | `SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS`, `SARTOR_PAGERDUTY_API_KEY`, `SARTOR_PAGERDUTY_REGION` (`us` or `eu`) |
 
 A tool is on when its keys are there, and off without them. For metrics from Datadog, see [Datadog](#datadog), and for metrics from ClickHouse [Metrics](#metrics).
@@ -50,10 +50,34 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 - **Alertmanager in this cluster:** set `SARTOR_ALERTMANAGER_CLUSTER` to the value of `cluster.name`, by default `local`. It is the cluster of alerts that have no label with one. Leave it out if Alertmanager gets alerts from several clusters, and give them that label instead.
 - **A service on a private address** that Sartor itself calls also needs its network in `server.webhooks.allowedNetworks`, for example `["10.20.0.0/16"]`.
 
-**Alertmanager, incident.io and PagerDuty send to the server**, to `/api/v2/alert-receivers/alertmanager`, `…/incidentio` and `…/pagerduty`. These paths need no API key, but check the token or the signature.
+**Alertmanager and PagerDuty send to the server, and incident.io can**, to `/api/v2/alert-receivers/alertmanager`, `…/incidentio` and `…/pagerduty`. These paths need no API key, but check the token or the signature.
 
 - Alertmanager in the cluster uses the Service: `http://sartor-server.sartor-system.svc:8080/api/v2/alert-receivers/alertmanager`.
-- incident.io and PagerDuty send from the internet, so they need an address with a public certificate, such as with `server.ingress`. Expose only the path `/api/v2/alert-receivers/` there, and not the whole API.
+- PagerDuty and the webhooks of incident.io send from the internet, so they need an address with a public certificate, such as with `server.ingress`. Expose only the path `/api/v2/alert-receivers/` there, and not the whole API.
+
+### incident.io
+
+With an API key, Sartor reads the incidents itself, by default every minute. incident.io doesn't have to reach the server, so you need no public address and no webhook. Create a key under **Settings → API keys** in incident.io with the permission **View data**:
+
+```bash
+kubectl create secret generic sartor-integrations -n sartor-system --from-literal=SARTOR_INCIDENTIO_API_KEY="$INCIDENT_IO_API_KEY"
+```
+
+```yaml
+integrations:
+  existingSecret: sartor-integrations
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `SARTOR_INCIDENTIO_POLL_INTERVAL` | `1m` | How often incidents are read, from `30s` to `1h`. `0` turns it off. Then the signing secret is needed |
+| `SARTOR_INCIDENTIO_POLL_LOOKBACK` | `720h` | How long ago an incident can have changed last to be read the first time, from `1h` to `2160h` |
+
+- **With both the API key and the signing secret**, Sartor reads incidents and receives webhooks. An install that has both already starts to read them with [the update to chart 0.3.19](upgrading.md#from-0318-to-0319). Set `SARTOR_INCIDENTIO_POLL_INTERVAL` to `0` if you don't want that.
+- **Alerts** of incident.io only come with webhooks. Most installs get theirs from Alertmanager.
+- The server has to reach `api.incident.io` on port 443.
+
+The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/incident-io.md) has the rest, such as private incidents and limits.
 
 ### Loki and ClickHouse for logs
 
@@ -85,7 +109,7 @@ The chart only has a NetworkPolicy for its PostgreSQL, and limits nothing else. 
 
 | Direction | For | Allow |
 |---|---|---|
-| In | Alertmanager, incident.io, PagerDuty | Port 8080, from Alertmanager and from your ingress controller |
+| In | Alertmanager, PagerDuty, and incident.io with webhooks | Port 8080, from Alertmanager and from your ingress controller |
 | Out | Slack | `slack.com`, port 443 |
 | Out | Microsoft Teams | The host in the URL of your workflow, port 443 |
 | Out | Datadog | `api.` and your site, such as `api.datadoghq.eu`, port 443 |
