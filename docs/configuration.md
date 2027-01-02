@@ -57,10 +57,15 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 
 ### incident.io
 
-With an API key, Sartor reads the incidents itself, by default every minute. incident.io doesn't have to reach the server, so you need no public address and no webhook. Create a key under **Settings → API keys** in incident.io with the permission **View data**:
+> [!WARNING]
+> **Keep the webhooks on with the default image of this chart, `a4a3522`. Reading incidents with only an API key isn't recommended with it.** The reading has known bugs that can stop it, for example after an incident that is larger than 1 MiB. A later version will fix them.
+
+With a signing secret, incident.io sends its incidents to the server as webhooks. With an API key, Sartor also reads the incidents itself, by default every minute. An API key alone is accepted too: then incident.io doesn't have to reach the server, so you need no public address and no webhook. Create a key under **Settings → API keys** in incident.io with the permission **View data**:
 
 ```bash
-kubectl create secret generic sartor-integrations -n sartor-system --from-literal=SARTOR_INCIDENTIO_API_KEY="$INCIDENT_IO_API_KEY"
+kubectl create secret generic sartor-integrations -n sartor-system \
+  --from-literal=SARTOR_INCIDENTIO_API_KEY="$INCIDENT_IO_API_KEY" \
+  --from-literal=SARTOR_INCIDENTIO_SIGNING_SECRET="$INCIDENT_IO_SIGNING_SECRET"
 ```
 
 ```yaml
