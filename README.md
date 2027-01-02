@@ -11,7 +11,7 @@ Helm chart for [Sartor](https://github.com/sartorproj/sartor), which recommends 
 You need Helm 3.8 or later and the address of your metrics, in Prometheus or VictoriaMetrics. This installs the server, a database, the agent for this cluster and the UI, and shows what every workload could save. It only reads:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.18 -n sartor-system --create-namespace --wait \
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.19 -n sartor-system --create-namespace --wait \
   --set mode=all-in-one \
   --set metrics.url=http://prometheus.monitoring.svc:9090 \
   --set server.autoDiscover.enabled=true \
@@ -50,7 +50,7 @@ curl --retry 5 --retry-connrefused -H "Authorization: Bearer $KEY" localhost:808
 Without `mode`, the chart installs the controller. It sizes the workloads that have a Tailoring:
 
 ```bash
-helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.18 -n sartor-system --create-namespace --wait
+helm install sartor oci://ghcr.io/sartorproj/charts/sartor --version 0.3.19 -n sartor-system --create-namespace --wait
 ```
 
 ### Images
