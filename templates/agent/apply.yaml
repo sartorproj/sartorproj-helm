@@ -1,6 +1,7 @@
 {{- if and (include "sartor.agentEnabled" .) (.Values.agent.apply).enabled }}
 {{- $a := .Values.agent }}
 {{- $name := printf "%s-apply" (include "sartor.agent.fullname" .) }}
+{{- if include "sartor.agent.policyForNewPods" . }}
 # Gives new pods the values of the approved changes, also while the agent is away. Its name is fixed, and the agent changes
 # nothing while the policy isn't the one of its own version, or while the binding has other namespaces.
 {{- range $document := splitList "\n---\n" (.Files.Get "files/agent/apply_policy.yaml") }}
@@ -11,6 +12,7 @@
 {{- end }}
 ---
 {{ toYaml $object }}
+{{- end }}
 {{- end }}
 {{- if .Values.rbac.create }}
 ---

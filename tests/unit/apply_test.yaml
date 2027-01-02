@@ -100,11 +100,31 @@ tests:
     template: agent/apply.yaml
     asserts:
       - hasDocuments: {count: 7}
-  - it: refuses an older Kubernetes
+  - it: leaves out the policy for new pods before Kubernetes 1.36, and grants the same
     capabilities: {majorVersion: 1, minorVersion: 35}
-    template: controller/deployment.yaml
+    template: agent/apply.yaml
     asserts:
-      - failedTemplate: {errorPattern: "needs Kubernetes 1.36 or newer, and this is v1.35.0. If you render the chart without a cluster, pass its version with --kube-version"}
+      - hasDocuments: {count: 5}
+      - equal: {path: kind, value: ClusterRole}
+        documentIndex: 0
+      - notMatchRegexRaw: {pattern: "kind: MutatingAdmissionPolicy"}
+      - contains: {path: rules, content: {apiGroups: [""], resources: [pods/resize], verbs: [patch]}}
+        documentIndex: 2
+  - it: starts the agent there too
+    capabilities: {majorVersion: 1, minorVersion: 32}
+    template: agent/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--apply-namespaces=shop,checkout"}
+  - it: installs the policy where an older cluster has its API
+    capabilities: {majorVersion: 1, minorVersion: 35, apiVersions: [v1/Pod, admissionregistration.k8s.io/v1/MutatingAdmissionPolicy]}
+    template: agent/apply.yaml
+    asserts:
+      - hasDocuments: {count: 7}
+  - it: leaves it out where a newer cluster doesn't have it
+    capabilities: {majorVersion: 1, minorVersion: 36, apiVersions: [v1/Pod, admissionregistration.k8s.io/v1beta1/MutatingAdmissionPolicy]}
+    template: agent/apply.yaml
+    asserts:
+      - hasDocuments: {count: 5}
   - it: refuses to start without namespaces
     set: {agent.apply.namespaces: []}
     template: controller/deployment.yaml
