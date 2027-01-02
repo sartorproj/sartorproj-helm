@@ -213,6 +213,14 @@ tests:
         - {apiVersion: v1, kind: Secret, metadata: {name: io-empty, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: "", SARTOR_INCIDENTIO_CLUSTER: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: io-before, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS: eA==}}
         - {apiVersion: v1, kind: Secret, metadata: {name: pd-half, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_REGION: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-key, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_API_KEY: eA==, SARTOR_PAGERDUTY_REGION: ZXU=, SARTOR_PAGERDUTY_POLL_INTERVAL: NW0=, SARTOR_PAGERDUTY_POLL_LOOKBACK: MjE2MGg=}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-webhooks, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_SIGNING_SECRET: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-before, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_API_KEY: eA==, SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: forward, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_FORWARD_SOURCE_ID: eA==, SARTOR_INCIDENTIO_FORWARD_TOKEN: eA==, SARTOR_INCIDENTIO_FORWARD_API_KEY: eA==, SARTOR_INCIDENTIO_FORWARD_SEVERITIES: eA==, SARTOR_INCIDENTIO_FORWARD_MATCH: eA==, SARTOR_INCIDENTIO_FORWARD_LOG_LINES: MA==, SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY: eA==, SARTOR_PAGERDUTY_FORWARD_REGION: ZXU=, SARTOR_PAGERDUTY_FORWARD_SEVERITIES: eA==, SARTOR_PAGERDUTY_FORWARD_MATCH: eA==, SARTOR_PAGERDUTY_FORWARD_LOG_LINES: MA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-forward-half, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_API_KEY: eA==, SARTOR_INCIDENTIO_FORWARD_SOURCE_ID: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: io-forward-key, namespace: sartor-system}, data: {SARTOR_INCIDENTIO_FORWARD_API_KEY: eA==, SARTOR_INCIDENTIO_FORWARD_TOKEN: eA==}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-forward-half, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_API_KEY: eA==, SARTOR_PAGERDUTY_FORWARD_REGION: ZXU=}}
+        - {apiVersion: v1, kind: Secret, metadata: {name: pd-only-forward, namespace: sartor-system}, data: {SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY: eA==, SARTOR_PAGERDUTY_REGION: ZXU=}}
     template: controller/deployment.yaml
     asserts: [{notFailedTemplate: {}}]
   - it: accepts the keys of Loki and ClickHouse for logs
@@ -295,7 +303,47 @@ tests:
     set: {integrations.existingSecret: pd-half}
     kubernetesProvider: *cluster
     template: controller/deployment.yaml
-    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_PAGERDUTY_SIGNING_SECRET is missing or empty'}}]
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_PAGERDUTY_API_KEY or SARTOR_PAGERDUTY_SIGNING_SECRET is missing or empty'}}]
+  - it: "accepts PagerDuty with only an API key and the settings for polling"
+    set: {integrations.existingSecret: pd-key}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: "accepts PagerDuty with only a signing secret"
+    set: {integrations.existingSecret: pd-webhooks}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: "refuses a signing secret of PagerDuty before without the one of now"
+    set: {integrations.existingSecret: pd-before}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'has SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS, but SARTOR_PAGERDUTY_SIGNING_SECRET is missing or empty'}}]
+  - it: "accepts what sends alerts on without what reads incidents"
+    set: {integrations.existingSecret: forward}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{notFailedTemplate: {}}]
+  - it: "refuses the incomplete Secret io-forward-half"
+    set: {integrations.existingSecret: io-forward-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'has SARTOR_INCIDENTIO_FORWARD_SOURCE_ID, but SARTOR_INCIDENTIO_FORWARD_TOKEN is missing or empty. Add it, or remove the other keys that start with SARTOR_INCIDENTIO_FORWARD_$'}}]
+  - it: "refuses the incomplete Secret io-forward-key"
+    set: {integrations.existingSecret: io-forward-key}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'but SARTOR_INCIDENTIO_FORWARD_SOURCE_ID is missing or empty'}}]
+  - it: "refuses the incomplete Secret pd-forward-half"
+    set: {integrations.existingSecret: pd-forward-half}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'has SARTOR_PAGERDUTY_FORWARD_REGION, but SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY is missing or empty'}}]
+  - it: "does not count what sends alerts on as what reads incidents"
+    set: {integrations.existingSecret: pd-only-forward}
+    kubernetesProvider: *cluster
+    template: controller/deployment.yaml
+    asserts: [{failedTemplate: {errorPattern: 'has SARTOR_PAGERDUTY_REGION, but SARTOR_PAGERDUTY_API_KEY or SARTOR_PAGERDUTY_SIGNING_SECRET is missing or empty. Add it, or remove the other keys that start with SARTOR_PAGERDUTY_, but not with SARTOR_PAGERDUTY_FORWARD_$'}}]
   - it: "refuses a missing Secret for Datadog"
     set: {atelier.spec.metricsSource.datadog.secretRef.name: none}
     kubernetesProvider: *cluster

@@ -37,7 +37,9 @@ integrations:
 | [ClickHouse](#loki-and-clickhouse-for-logs), for logs | `SARTOR_CLICKHOUSE_URL` | `SARTOR_CLICKHOUSE_USERNAME`, `SARTOR_CLICKHOUSE_PASSWORD`, `SARTOR_CLICKHOUSE_DATABASE`, `SARTOR_CLICKHOUSE_TABLE`, `SARTOR_CLICKHOUSE_CLUSTER`, and the names of the columns: `SARTOR_CLICKHOUSE_TIME_COLUMN`, `SARTOR_CLICKHOUSE_SECONDS_COLUMN`, `SARTOR_CLICKHOUSE_BODY_COLUMN`, `SARTOR_CLICKHOUSE_NAMESPACE_COLUMN`, `SARTOR_CLICKHOUSE_POD_COLUMN`, `SARTOR_CLICKHOUSE_CONTAINER_COLUMN`, `SARTOR_CLICKHOUSE_CLUSTER_COLUMN` |
 | Alertmanager | `SARTOR_ALERTMANAGER_TOKEN`, 32 random characters or more | `SARTOR_ALERTMANAGER_TOKEN_PREVIOUS`, `SARTOR_ALERTMANAGER_CLUSTER_LABEL`, `SARTOR_ALERTMANAGER_CLUSTER` |
 | [incident.io](#incidentio) | `SARTOR_INCIDENTIO_API_KEY` to read incidents, or `SARTOR_INCIDENTIO_SIGNING_SECRET` for webhooks, or both | `SARTOR_INCIDENTIO_POLL_INTERVAL`, `SARTOR_INCIDENTIO_POLL_LOOKBACK`, `SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS`, `SARTOR_INCIDENTIO_CLUSTER_LABEL`, `SARTOR_INCIDENTIO_CLUSTER` |
-| PagerDuty | `SARTOR_PAGERDUTY_SIGNING_SECRET` | `SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS`, `SARTOR_PAGERDUTY_API_KEY`, `SARTOR_PAGERDUTY_REGION` (`us` or `eu`) |
+| [PagerDuty](#pagerduty) | `SARTOR_PAGERDUTY_API_KEY` to read incidents, or `SARTOR_PAGERDUTY_SIGNING_SECRET` for webhooks, or both | `SARTOR_PAGERDUTY_REGION` (`us` or `eu`), `SARTOR_PAGERDUTY_POLL_INTERVAL`, `SARTOR_PAGERDUTY_POLL_LOOKBACK`, `SARTOR_PAGERDUTY_SIGNING_SECRET_PREVIOUS` |
+| [Alerts to incident.io](#send-alerts-on) | `SARTOR_INCIDENTIO_FORWARD_SOURCE_ID`, `SARTOR_INCIDENTIO_FORWARD_TOKEN` | `SARTOR_INCIDENTIO_FORWARD_API_KEY`, and `…_SEVERITIES`, `…_MATCH` and `…_LOG_LINES` with `SARTOR_INCIDENTIO_FORWARD` in front |
+| [Alerts to PagerDuty](#send-alerts-on) | `SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY` | `SARTOR_PAGERDUTY_FORWARD_REGION` (`us` or `eu`), and `…_SEVERITIES`, `…_MATCH` and `…_LOG_LINES` with `SARTOR_PAGERDUTY_FORWARD` in front |
 
 A tool is on when its keys are there, and off without them. For metrics from Datadog, see [Datadog](#datadog), and for metrics from ClickHouse [Metrics](#metrics).
 
@@ -50,17 +52,17 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 - **Alertmanager in this cluster:** set `SARTOR_ALERTMANAGER_CLUSTER` to the value of `cluster.name`, by default `local`. It is the cluster of alerts that have no label with one. Leave it out if Alertmanager gets alerts from several clusters, and give them that label instead.
 - **A service on a private address** that Sartor itself calls also needs its network in `server.webhooks.allowedNetworks`, for example `["10.20.0.0/16"]`.
 
-**Alertmanager and PagerDuty send to the server, and incident.io can**, to `/api/v2/alert-receivers/alertmanager`, `…/incidentio` and `…/pagerduty`. These paths need no API key, but check the token or the signature.
+**Alertmanager sends to the server, and incident.io and PagerDuty can**, to `/api/v2/alert-receivers/alertmanager`, `…/incidentio` and `…/pagerduty`. These paths need no API key, but check the token or the signature.
 
 - Alertmanager in the cluster uses the Service: `http://sartor-server.sartor-system.svc:8080/api/v2/alert-receivers/alertmanager`.
-- PagerDuty and the webhooks of incident.io send from the internet, so they need an address with a public certificate, such as with `server.ingress`. Expose only the path `/api/v2/alert-receivers/` there, and not the whole API.
+- The webhooks of incident.io and PagerDuty come from the internet, so they need an address with a public certificate, such as with `server.ingress`. Expose only the path `/api/v2/alert-receivers/` there, and not the whole API.
 
 ### incident.io
 
 > [!WARNING]
 > **Keep the webhooks on with the default image of this chart, `a4a3522`. Reading incidents with only an API key isn't recommended with it.** The reading has known bugs that can stop it, for example after an incident that is larger than 1 MiB. A later version will fix them.
 
-With a signing secret, incident.io sends its incidents to the server as webhooks. With an API key, Sartor also reads the incidents itself, by default every minute. An API key alone is accepted too: then incident.io doesn't have to reach the server, so you need no public address and no webhook. Create a key under **Settings → API keys** in incident.io with the permission **View data**:
+With a signing secret, incident.io sends its incidents to the server as webhooks. With an API key, Sartor also reads the incidents itself, by default every minute. An API key alone is accepted too: then incident.io doesn't have to reach the server, so you need no public address and no webhook. Create a key under **Settings → API keys** in incident.io with the permission **View data**, and with **View on-call resources** too if you have webhooks or [send alerts there](#send-alerts-on):
 
 ```bash
 kubectl create secret generic sartor-integrations -n sartor-system \
@@ -83,6 +85,48 @@ integrations:
 - The server has to reach `api.incident.io` on port 443.
 
 The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/incident-io.md) has the rest, such as private incidents and limits.
+
+### PagerDuty
+
+It works like [incident.io](#incidentio), with a **Read-only API Key** as `SARTOR_PAGERDUTY_API_KEY`, a signing secret of webhooks as `SARTOR_PAGERDUTY_SIGNING_SECRET`, or both. If the address of your account has `eu` in it, also set `SARTOR_PAGERDUTY_REGION` to `eu`.
+
+| Key | Default | What it does |
+|---|---|---|
+| `SARTOR_PAGERDUTY_POLL_INTERVAL` | `1m` | How often incidents are read, from `30s` to `1h`. `0` turns it off. Then the signing secret is needed |
+| `SARTOR_PAGERDUTY_POLL_LOOKBACK` | `720h` | How long ago a change to an incident can be to be read the first time, from `1h` to `2160h` |
+
+**An install that has both keys already** starts to read incidents with [the update to chart 0.3.19](upgrading.md#from-0318-to-0319). Set `SARTOR_PAGERDUTY_POLL_INTERVAL` to `0` if you don't want that. The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/pagerduty.md) has the rest.
+
+### Send alerts on
+
+Sartor can send the alerts of Alertmanager to incident.io or PagerDuty, with what it found out about them: the likely cause, changes, events and log lines. This is off without these keys, and apart from reading incidents, so the one works without the other. Connect Alertmanager first.
+
+> [!WARNING]
+> **This calls people,** and was tested with copies of both services, not with real accounts. Try it with a service that calls nobody, or with `…_SEVERITIES` and `…_MATCH`, before you take incident.io or PagerDuty out of the routes of Alertmanager. Until you do, people hear of each alert twice. Keep an alert that says when Sartor or Alertmanager is down, and that Alertmanager sends itself.
+
+```bash
+kubectl create secret generic sartor-integrations -n sartor-system \
+  --from-literal=SARTOR_ALERTMANAGER_TOKEN="$ALERTMANAGER_TOKEN" \
+  --from-literal=SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY="$ROUTING_KEY" \
+  --from-literal=SARTOR_PAGERDUTY_FORWARD_SEVERITIES=critical
+```
+
+| Key | Default | What it is |
+|---|---|---|
+| `SARTOR_INCIDENTIO_FORWARD_SOURCE_ID` | | The id of an alert source of the type **HTTP**, the last part of its address |
+| `SARTOR_INCIDENTIO_FORWARD_TOKEN` | | The token of this alert source |
+| `SARTOR_INCIDENTIO_FORWARD_API_KEY` | | A key with only **View data** and **View on-call resources**. With it, Sartor adds to an alert what it finds out later |
+| `SARTOR_PAGERDUTY_FORWARD_ROUTING_KEY` | | The key of the integration **Events API v2** of a service, or of an event orchestration |
+| `SARTOR_PAGERDUTY_FORWARD_REGION` | `us` | `eu` if the address of your account has `eu` in it |
+| `…_FORWARD_SEVERITIES` | all | Only these, such as `critical,warning`. There are `critical`, `warning`, `info` and `unknown` |
+| `…_FORWARD_MATCH` | all | Only alerts with these labels, such as `team="shop",env!="dev"`, as in Alertmanager |
+| `…_FORWARD_LOG_LINES` | `10` | How many log lines are sent along, up to 50. `0` sends none |
+
+- Names of workloads, labels, events and log lines go to that service. Sartor removes the secrets that it recognizes, which can't be all.
+- For links to the alert in Sartor, set `server.publicUrl`.
+- Alerts that fire already aren't sent when you turn it on. Those that are open there stay open when you turn it off.
+
+The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/docs/alert-enrichment.md) says how alerts are sent, and what to do when one doesn't arrive.
 
 ### Loki and ClickHouse for logs
 
@@ -114,12 +158,13 @@ The chart only has a NetworkPolicy for its PostgreSQL, and limits nothing else. 
 
 | Direction | For | Allow |
 |---|---|---|
-| In | Alertmanager, PagerDuty, and incident.io with webhooks | Port 8080, from Alertmanager and from your ingress controller |
+| In | Alertmanager, and incident.io and PagerDuty with webhooks | Port 8080, from Alertmanager and from your ingress controller |
 | Out | Slack | `slack.com`, port 443 |
 | Out | Microsoft Teams | The host in the URL of your workflow, port 443 |
 | Out | Datadog | `api.` and your site, such as `api.datadoghq.eu`, port 443 |
-| Out | incident.io, with an API key | `api.incident.io`, port 443 |
+| Out | incident.io, with an API key or to send alerts there | `api.incident.io`, port 443 |
 | Out | PagerDuty, with an API key | `api.pagerduty.com`, or `api.eu.pagerduty.com` with the region `eu`, port 443 |
+| Out | PagerDuty, to send alerts there | `events.pagerduty.com`, or `events.eu.pagerduty.com` with the region `eu`, port 443 |
 | Out | Services in your network or cluster that Sartor calls, such as a webhook receiver, Prometheus, Loki or ClickHouse | Their pods or addresses, and the port of the pod, not of the Service |
 
 A NetworkPolicy can't name hosts, and the addresses of these services change. Allow port 443 to all public addresses, or use a network plugin that knows host names. Sartor doesn't use a proxy for them. The agent needs none of this: it only connects to the server, the Kubernetes API and the metrics in its cluster.

@@ -279,7 +279,8 @@ the value out when it can hold a password.
 Finds integrations that are only half set. The server would leave them out and
 only say so in its log. Names are compared, and values never shown. A value can
 also be in a file, or in server.extraEnv. Of settings with a | between them, one
-is enough.
+is enough. What sends alerts on is a tool of its own, although its names begin
+like those of the one that reads.
 */}}
 {{- define "sartor.validateIntegrations" -}}
 {{- $required := dict
@@ -288,7 +289,9 @@ is enough.
   "DATADOG" (list "SITE" "API_KEY" "APP_KEY")
   "ALERTMANAGER" (list "TOKEN")
   "INCIDENTIO" (list "API_KEY|SIGNING_SECRET")
-  "PAGERDUTY" (list "SIGNING_SECRET") }}
+  "INCIDENTIO_FORWARD" (list "SOURCE_ID" "TOKEN")
+  "PAGERDUTY" (list "API_KEY|SIGNING_SECRET")
+  "PAGERDUTY_FORWARD" (list "ROUTING_KEY") }}
 {{- $names := list }}
 {{- range $key, $value := .data }}
 {{- if $value }}{{ $names = append $names (trimSuffix "_FILE" $key) }}{{ end }}
@@ -301,7 +304,7 @@ is enough.
 {{- $prefix := printf "SARTOR_%s_" $tool }}
 {{- $used := "" }}
 {{- range $names }}
-{{- if hasPrefix $prefix . }}{{ $used = . }}{{ end }}
+{{- if and (hasPrefix $prefix .) (not (hasPrefix (print $prefix "FORWARD_") .)) }}{{ $used = . }}{{ end }}
 {{- end }}
 {{- if $used }}
 {{- range $settings }}
@@ -312,13 +315,15 @@ is enough.
 {{- if has (print $prefix .) $all }}{{ $found = true }}{{ end }}
 {{- end }}
 {{- if not $found }}
-{{- fail (printf "integrations.existingSecret: the Secret %s has %s, but %s is missing or empty. Add it, or remove the other keys that start with %s" $.secret $used (join " or " $any) $prefix) }}
+{{- fail (printf "integrations.existingSecret: the Secret %s has %s, but %s is missing or empty. Add it, or remove the other keys that start with %s%s" $.secret $used (join " or " $any) $prefix (ternary (printf ", but not with %sFORWARD_" $prefix) "" (hasKey $required (print $tool "_FORWARD")))) }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if and (has "SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS" $names) (not (has "SARTOR_INCIDENTIO_SIGNING_SECRET" $all)) }}
-{{- fail (printf "integrations.existingSecret: the Secret %s has SARTOR_INCIDENTIO_SIGNING_SECRET_PREVIOUS, but SARTOR_INCIDENTIO_SIGNING_SECRET is missing or empty. Add it, or remove the one before" $.secret) }}
+{{- range list "SARTOR_INCIDENTIO_SIGNING_SECRET" "SARTOR_PAGERDUTY_SIGNING_SECRET" }}
+{{- if and (has (print . "_PREVIOUS") $names) (not (has . $all)) }}
+{{- fail (printf "integrations.existingSecret: the Secret %s has %s_PREVIOUS, but %s is missing or empty. Add it, or remove the one before" $.secret . .) }}
+{{- end }}
 {{- end }}
 {{- end }}
 
