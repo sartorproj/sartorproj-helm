@@ -2,10 +2,10 @@ apiVersion: v2
 name: sartor
 description: A Helm chart for Sartor - Kubernetes resource optimization via GitOps
 type: application
-version: 0.3.17
+version: 0.3.18
 # The sartor commit in files/crds/SARTOR_COMMIT: the default tag of the controller, the server, the agent and the UI.
 # scripts/sync-crds.sh sets it.
-appVersion: "a059f07"
+appVersion: "13a4efd"
 keywords:
   - kubernetes
   - resource-optimization

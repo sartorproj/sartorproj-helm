@@ -1,5 +1,20 @@
 # Upgrading
 
+## From 0.3.17 to 0.3.18
+
+The default images move from `a059f07` to `13a4efd`, for all four components, so their pods restart. The CRDs, the values and the permissions stay the same.
+
+- **Update the agents too, in every cluster.** An agent in [another cluster](server-and-agents.md#another-cluster) is a release of its own, and doesn't change with the one of the server. Update the server first. Until an agent has the new build, it analyzes as before: queries over the memory limit of the metrics still fail there, and a workload without pods is still reported as one that wasn't found.
+- **If Datadog is connected for logs, Sartor starts to read and store log lines from it**, without another setting. Before, it only tested the connection. Alerts read them when the agent can't read a pod's logs itself, also for alerts that are firing and began less than 6 hours ago. The server keeps them for 7 days, encrypted if it has an encryption key. `agent.logs.namespaces` doesn't limit this. To prevent it, remove the `SARTOR_DATADOG_` keys from the Secret in [`integrations.existingSecret`](configuration.md#integrations) before the upgrade.
+- New, and off until you add their keys: [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs), for the same alerts.
+- **Alerts get a likely cause sooner.** The server now collects what explains an alert again after 15 seconds, and not only after 2 minutes. The agent can send a warning of Kubernetes, such as `BackOff`, a few seconds after the alert arrives.
+- **A pull request with too little memory is closed again**, also when a request for approval of the higher values was already waiting. Before, it could stay open.
+- **Queries that are too large** for Prometheus are read in shorter parts. The result is never lower than that of the whole window, so a recommendation can be a little higher than before.
+- **With several clusters, the UI shows more of what is wrong:** deleted workloads, clusters that don't report, and missing FitProfiles. Deleted workloads no longer count in the savings that are still possible, so totals can change.
+- **If you set the image tags yourself**, or upgrade with `--reuse-values` from values that have them, they stay as they are. Set all of them to `13a4efd`, or remove them.
+
+**To go back to chart 0.3.17**, use `helm rollback`, for each release. Log lines that were stored from Datadog, Loki or ClickHouse are deleted after 7 days by either version.
+
 ## From 0.3.16 to 0.3.17
 
 **The default images change**: the controller, the server, the agent and the UI now all have the same build of Sartor, for amd64 and arm64. Until now, the default was release 0.2.0. The UI comes from the [sartor repository](https://github.com/sartorproj/sartor/tree/main/ui) now, and needs the API v2, which that server doesn't have. `--reuse-values` works.
@@ -7,7 +22,7 @@
 - **Remove `ui.image.tag` from your values**, or set it to the tag of the server. Images of the UI from before it moved are no longer supported, and may be removed from the registry. That also applies to the UI in older charts.
 - **Without `mode`, and without tags of your own, the controller and the server move from 0.2.0 to this build.** Read [what changes with images newer than 0.3.0](#newer-images) first, above all with pull requests turned on or a Secret with API keys. The controller also gets `get` and `list` on the [target kinds](configuration.md#target-kinds); with `rbac.create=false`, grant them yourself.
 - **With `argocd.enabled=true`, only the controller can read Applications, and the server gets no access to them.** The controller never used `update` and `patch`, and the API v1 routes that synced and refreshed Applications are gone. If you keep an older server tag (up to 0.3.0, or a build before `a059f07`) and use Sync or Refresh in the API v1, grant `get`, `list`, `watch`, `update` and `patch` on `argoproj.io` Applications to the server ServiceAccount yourself. For API changes, see [Upgrading from the API v1](https://github.com/sartorproj/sartor/blob/main/docs/api-v2.md#upgrading-from-the-api-v1).
-- **If you set the tags of the server and the agent before**, remove them too. `--reuse-values` keeps them, so with it set all three tags to `a059f07` instead. To stay on another build, set all three to that one. The chart refuses the UI with a server up to 0.3.0.
+- **If you set the tags of the server and the agent before**, remove them too. `--reuse-values` keeps them, so with it set all three tags to the `appVersion` of the new chart instead. To stay on another build, set all three to that one. The chart refuses the UI with a server up to 0.3.0.
 
 To keep the old controller, set `controller.image.tag=0.2.0`, and without the UI also `server.image.tag=0.2.0`.
 
