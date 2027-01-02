@@ -22,7 +22,7 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | The modes, without what is below | `51b994d` |
 | [What keeps nodes running](#what-keeps-nodes-running), `agent.collectNodes.enabled` | `8c71bf4` |
 | [Forecasts](#scaling-on-a-forecast) that are only shown, and `agent.forecast.measurePodStarts` | `3183539` |
-| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `c1ff3ae`. On Kubernetes before 1.36, or with `applyAutomatically`, `a4a3522` |
+| [Changes without Git](#changes-without-git), `agent.apply.enabled` | `c1ff3ae`. On Kubernetes before 1.36, or with `applyAutomatically`, `bc09a48` |
 | The [key of the UI](sign-in.md#the-key-of-the-ui) that the chart creates, or [Argo CD](installation.md#argo-cd) without Secrets of your own | `169b3ff`. With an older one, use your own Secrets |
 | [Sign-in](sign-in.md#sign-in) with OIDC | `dc9580a`. The chart checks it |
 | [Approvals](#approvals) of changes | `b3b3694`, and sign-in |
@@ -30,8 +30,9 @@ If the controller runs in your cluster now, see [From the controller to the serv
 | Sign-in with [SAML](sign-in.md#saml) | `6d8e6e5`. The chart checks it |
 | [Forecasts](#scaling-on-a-forecast) that KEDA uses, `agent.forecast.enabled` | `c1ff3ae` |
 | [Integrations](configuration.md#integrations), `server.publicUrl`, [what changed, and logs for alerts](#what-changed-and-logs-for-alerts), [Datadog](configuration.md#datadog) | `c1ff3ae` |
-| [incident.io](configuration.md#incidentio) with only an API key | `a4a3522`, but with that one [keep the webhooks on](configuration.md#incidentio) |
-| [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs) | A build after `a059f07` that has them |
+| [incident.io](configuration.md#incidentio) with only an API key | `bc09a48` |
+| [PagerDuty](configuration.md#pagerduty) with only an API key | `bc09a48` |
+| [Loki and ClickHouse for logs](configuration.md#loki-and-clickhouse-for-logs) | `d8b924b`. For alerts that read them, or the logs of Datadog, `13a4efd` |
 
 ```yaml
 mode: all-in-one

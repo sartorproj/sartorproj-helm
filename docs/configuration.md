@@ -59,9 +59,6 @@ A tool is on when its keys are there, and off without them. For metrics from Dat
 
 ### incident.io
 
-> [!WARNING]
-> **Keep the webhooks on with the default image of this chart, `a4a3522`. Reading incidents with only an API key isn't recommended with it.** The reading has known bugs that can stop it, for example after an incident that is larger than 1 MiB. A later version will fix them.
-
 With a signing secret, incident.io sends its incidents to the server as webhooks. With an API key, Sartor also reads the incidents itself, by default every minute. An API key alone is accepted too: then incident.io doesn't have to reach the server, so you need no public address and no webhook. Create a key under **Settings → API keys** in incident.io with the permission **View data**, and with **View on-call resources** too if you have webhooks or [send alerts there](#send-alerts-on):
 
 ```bash
@@ -130,7 +127,7 @@ The [documentation of Sartor](https://github.com/sartorproj/sartor/blob/main/doc
 
 ### Loki and ClickHouse for logs
 
-**Alerts don't read these logs yet.** They only have those that the [agent reads](server-and-agents.md#what-changed-and-logs-for-alerts). Today you can connect Loki and ClickHouse, and test the connection in the UI under Integrations, Connections. They need an image of the server that knows them; an older one ignores the keys.
+**Alerts read these logs, and those of Datadog, when the [agent](server-and-agents.md#what-changed-and-logs-for-alerts) can't read a pod's logs itself**: there is no agent, its access to logs is off, or the pod is gone. The server then stores the lines for 7 days, encrypted if it has an encryption key. `agent.logs.namespaces` doesn't limit this: if the logs of a namespace must not be in Sartor, don't let the login for the service read them. You can test the connection in the UI under Integrations, Connections. With an [older image](server-and-agents.md#images) of your own choice, the server ignores the keys.
 
 ```bash
 kubectl create secret generic sartor-integrations -n sartor-system \
