@@ -1,4 +1,4 @@
-# The agent changes pods without Git. It needs people who can sign in and approve, and Kubernetes 1.36 or newer.
+# The agent changes pods without Git. It needs people who can sign in and approve.
 mode: all-in-one
 metrics: {url: "http://prometheus.monitoring.svc:9090"}
 server:
